@@ -31,9 +31,12 @@ export function ClassesTab({
   release,
   onChanged,
   onEditClasses,
+  onAddClasses,
 }: {
   release: ReleaseInfo;
   onChanged: () => void;
+  /** Add classes to the dataset's work in progress. */
+  onAddClasses?: () => void;
   /** Rename, merge or drop classes: that makes a new version. */
   onEditClasses?: () => void;
 }) {
@@ -82,6 +85,11 @@ export function ClassesTab({
         </div>
         <div className="head-actions">
           <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="클래스 찾기" aria-label="클래스 찾기" />
+          {onAddClasses && (
+            <button onClick={onAddClasses} title="작업 중에 새 클래스를 더합니다. 있는 라벨과 이 버전은 그대로입니다">
+              클래스 더하기
+            </button>
+          )}
           {onEditClasses && (
             <button onClick={onEditClasses} title="클래스 이름을 바꾸거나 합치거나 빼서 새 버전을 만듭니다">
               이름 바꾸기 · 합치기

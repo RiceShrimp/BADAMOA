@@ -2,6 +2,7 @@ import { MigrationPanel } from "./Migration";
 import { VectorStorePanel } from "./VectorStore";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { GpuBusyPanel, HubAutostartPanel, MyAccount, UsersPanel } from "./AdminSettings";
+import { ModulesPanel } from "./Modules";
 import { DockerRegistry, ImageInRegistry, useRegistryImages } from "./DockerRegistry";
 import { fileSize } from "./Files";
 import { type NodeInfo, type User, api, apiUpload } from "./api";
@@ -145,6 +146,7 @@ function TrialLine({ t }: { t: Template }) {
 const SECTIONS: { id: string; label: string; admin?: boolean }[] = [
   { id: "templates", label: "모델 종류" },
   { id: "environments", label: "환경" },
+  { id: "modules", label: "모듈", admin: true },
   { id: "projects", label: "프로젝트 기본값", admin: true },
   { id: "gpu", label: "GPU 배정" },
   { id: "storage", label: "Hub 저장 공간" },
@@ -186,6 +188,7 @@ export function Settings({ isAdmin, nodes, user, sub }: { isAdmin: boolean; node
       {part === "environments" && isAdmin && <DockerRegistry />}
       {part === "environments" && <Environments isAdmin={isAdmin} nodes={nodes ?? []} />}
       {part === "environments" && <Packages isAdmin={isAdmin} />}
+      {part === "modules" && <ModulesPanel />}
       {part === "projects" && <ProjectDefaults />}
       {part === "gpu" && <GpuBusyPanel isAdmin={isAdmin} />}
       {part === "storage" && <StorageUsage isAdmin={isAdmin} />}

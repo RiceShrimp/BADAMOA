@@ -21,6 +21,7 @@ from . import disk_space, resources, services
 from .config import HubSettings
 from .db import iso, utcnow
 from .models import GpuSpan, Job, Node
+from .module_models import ModuleRun
 from .services import ServiceError
 from .train_models import ModelJob, ModelVersion, Run
 
@@ -52,6 +53,11 @@ def _job_label(db: Session, job: Job, now: datetime) -> dict[str, Any]:
                 "label": f"{ACTION_LABEL.get(op.kind, op.kind)} · {model.name} v{model.version}",
                 "href": f"#/models/{model.id}",
             }
+    if job.type == "module.run":
+        run = db.scalar(select(ModuleRun).where(ModuleRun.job_id == job.id))
+        if run is not None:
+            title = str(((job.params or {}).get("module") or {}).get("title") or run.module)
+            return {"label": f"{title} · {run.name}", "href": f"#/autolabel/module/{run.module}"}
     spec = BUILTIN_JOB_TYPES.get(job.type)
     return {"label": spec.title if spec else job.type, "href": "#/jobs"}
 
@@ -147,6 +153,9 @@ def board(db: Session, settings: HubSettings) -> dict[str, Any]:
                 # environments, work folders and fetched files: where (as set, and in use)
                 "work_dir": node.work_dir or "",
                 "work": metrics.get("work") or None,
+                # pictures taken from videos, originals of datasets: where (as set, and in use)
+                "data_dir": node.data_dir or "",
+                "data": metrics.get("data") or None,
                 # disks BADAMOA writes to there that are nearly full (an away node's numbers are old)
                 "disk_alerts": disk_space.alerts(metrics, node.storage) if status == "online" else [],
                 "serve": metrics.get("serve") or None,

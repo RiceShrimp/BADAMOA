@@ -11,9 +11,9 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
-from badamoa.core.protocol import ImportBegin, ImportChunk, ImportProgress, ImportSame
+from badamoa.core.protocol import ImportBegin, ImportChunk, ImportFinish, ImportProgress, ImportSame
 
-from . import catalog, checks, dataset_move, drafts, item_lists, originals, overview, purge, qa, review, services
+from . import catalog, checks, dataset_move, drafts, frames, item_lists, originals, overview, purge, qa, review, services
 from . import trash as trash_box
 from .catalog_models import Dataset, Item
 from .deps import Hub, admin_user, current_node, current_user, db_session, get_hub
@@ -147,6 +147,7 @@ class EmptyTrash(BaseModel):
     runs: list[str] | None = None
     models: list[str] | None = None
     templates: list[str] | None = None  # the id of any version of each
+    frames: bool = False  # the pictures taken from videos only these held go from their servers too
 
 
 @router.post("/trash/empty")
@@ -275,6 +276,9 @@ class ImportRequest(BaseModel):
     unlabelled: str = "auto"
     classes: list[str] = []  # class names for a folder that names none (images to label)
     full_read: bool = False  # read every file, even those the project holds unchanged
+    # format "video" (a folder of videos): every (seconds between pictures, 2), skip_same (leave out one nearly the
+    # same as the last, true), max_frames (at most from one video, 200; 0: no limit), start, end (seconds or "1:30")
+    video: dict[str, Any] | None = None
 
 
 @router.post("/projects/{project_id}/imports")
@@ -297,12 +301,50 @@ def start_import(
         unlabelled=body.unlabelled,
         classes=body.classes,
         full_read=body.full_read,
+        video=body.video,
         label_space=body.label_space,
         note=body.note,
         base_release_id=body.base_release_id,
         task=body.task,
         via="ui",
     )
+    db.commit()
+    return services.job_view(db, hub.settings, job)
+
+
+@router.get("/nodes/{node_id}/videos")
+def survey_videos(
+    node_id: str,
+    path: str,
+    _: User = Depends(current_user),
+    db: Session = Depends(db_session),
+    hub: Hub = Depends(get_hub),
+) -> dict[str, Any]:
+    """How many videos and images a folder on a node has, below it too (``partial``: it took too long to count all)."""
+    return frames.survey(db, hub.settings, node_id, path)
+
+
+@router.get("/projects/{project_id}/label-spaces")
+def label_spaces(project_id: str, _: User = Depends(current_user), db: Session = Depends(db_session)) -> list[dict]:
+    """The project's class lists, the newest first: picked from for images nobody has labelled yet."""
+    return catalog.label_spaces(db, project_id)
+
+
+class LookAtVideos(BaseModel):
+    path: str
+
+
+@router.post("/nodes/{node_id}/videos")
+def look_at_videos(
+    node_id: str,
+    body: LookAtVideos,
+    user: User = Depends(current_user),
+    db: Session = Depends(db_session),
+    hub: Hub = Depends(get_hub),
+) -> dict[str, Any]:
+    """A job that measures a folder's videos: its result says how many there are, how long (``lengths``: seconds and
+    bytes of a picture, each), which cannot be read and the room left where their pictures go."""
+    job = frames.look(db, user, node_id, body.path, via="ui")
     db.commit()
     return services.job_view(db, hub.settings, job)
 
@@ -360,8 +402,13 @@ def import_items(
 
 
 @agent_router.post("/finish")
-def import_finish(job_id: str, node: Node = Depends(current_node), db: Session = Depends(db_session)) -> dict[str, Any]:
-    result = catalog.import_finish(db, node, job_id)
+def import_finish(
+    job_id: str,
+    body: ImportFinish | None = None,
+    node: Node = Depends(current_node),
+    db: Session = Depends(db_session),
+) -> dict[str, Any]:
+    result = catalog.import_finish(db, node, job_id, body.video if body else None)
     db.commit()
     return result
 
@@ -397,6 +444,7 @@ def item_filters(
     rules: str = "",  # 검수: the box checks' thresholds, e.g. duplicate:0.9,tiny:5 (the defaults when left out)
     picks: str = "",  # 검수: several checks at once, e.g. rule:duplicate,model:extra (with suspect for a model's)
     ids: str = "",  # only these images, in this order (comma separated): 이미지 탐색's results
+    hidden: str = "",  # yes: only images with places to hide · no: only those without
 ) -> dict[str, Any]:
     """The conditions a version's list of images is asked with: the version screen's filters and 검수's checks."""
     return {
@@ -419,6 +467,7 @@ def item_filters(
         "at": qa.limits(rules),
         "picks": [p for p in picks.split(",") if p.strip()],
         "ids": [int(i) for i in ids.split(",") if i.strip().isdigit()],
+        "hidden": hidden,
     }
 
 
@@ -486,7 +535,9 @@ class NewRelease(BaseModel):
     filter: dict[str, Any] | None = None  # the version screen's filters: split, state, class_id (1 or more), site, camera, q
     exclude: bool = False  # all items but those matching the filter
     split: dict[str, float] | None = None  # deal out again, e.g. {"train": 80, "val": 10, "test": 10}
-    group_by: str = ""  # "", "site" or "camera": one group, one split
+    # "site" or "camera": one group (of images taken from videos, a video), one split; "": image by image.
+    # Left out: "camera" for images taken from videos, else image by image
+    group_by: str | None = None
     classes: dict[str, str] | None = None  # {old class id: new name}: same name merges, "" drops
     dry_run: bool = False
 
@@ -530,6 +581,21 @@ def release_models(
 
 class ClassColor(BaseModel):
     color: str = ""  # #rrggbb; empty: back to the automatic colour
+
+
+class NewClasses(BaseModel):
+    names: list[str]
+
+
+@router.post("/releases/{release_id}/classes")
+def add_classes(
+    release_id: str, body: NewClasses, user: User = Depends(current_user), db: Session = Depends(db_session)
+) -> dict[str, Any]:
+    """Add classes to the dataset's work in progress (``release_id``: it, or the newest version). Images labelled
+    before were not looked at for them, and say so."""
+    result = drafts.add_classes(db, user, release_id, body.names)
+    db.commit()
+    return result
 
 
 @router.put("/releases/{release_id}/classes/{class_id}")
@@ -665,6 +731,8 @@ class Labels(BaseModel):
     parent_revision_id: int | None = None  # the labels the fix started from: refused if someone saved in between
     force: bool = False  # save over a fix someone else made in between
     label_set: str = ""  # labelled as part of this labeling set: it counts as done there
+    # places to hide, [[class or -1, cx, cy, w, h], …]: painted grey for trainings. Left out: they stay as they are
+    hidden: list[list[float]] | None = None
 
 
 @router.put("/releases/{release_id}/items/{item_id}/labels")
@@ -681,6 +749,7 @@ def save_labels(
         parent_id=body.parent_revision_id,
         force=body.force,
         label_set=body.label_set,
+        hidden=body.hidden,
     )
     db.commit()
     return result

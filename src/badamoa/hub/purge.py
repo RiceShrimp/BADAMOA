@@ -3,6 +3,8 @@
 What goes with a project: its datasets, versions, image records and labels, runs (metrics, files,
 checkpoints), models and their evaluations, exports and tests, searches and tags. The images
 themselves stay where they were registered; BADAMOA never wrote them and does not remove them.
+Pictures BADAMOA took from videos are registered images too and stay as well, unless whoever empties the trash says
+they go (``frames``); then those no other dataset points at are removed from their servers (``frames.let_go``).
 A run goes with its metrics, files, checkpoint and tags; a model with its weights, evaluations,
 exports and tests; a template with every version of its code (runs made with it keep their record
 but can no longer be started again).
@@ -26,6 +28,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from . import catalog, cleanup, node_data, services, trash
+from . import frames as video_frames
 from .catalog_models import Dataset, Item, ItemPrediction, Project, Release, ReleaseItem
 from .config import HubSettings
 from .db import utcnow
@@ -177,6 +180,7 @@ def empty_trash(
     runs: list[str] | None = None,
     models: list[str] | None = None,
     templates: list[str] | None = None,
+    frames: bool = False,
     older_than_days: int = 0,
     via: str = "ui",
 ) -> dict[str, Any]:
@@ -184,7 +188,8 @@ def empty_trash(
 
     ``older_than_days`` keeps what went to the trash more recently (the Hub's own pass under the
     retention policy). What something still points at, and what has work under way, stays.
-    A template is named by the id of any of its versions.
+    A template is named by the id of any of its versions. ``frames``: pictures taken from videos that only what is
+    removed here pointed at go from their servers too (asked of the admin; never of itself).
     """
     from . import hub_storage
 
@@ -226,6 +231,7 @@ def empty_trash(
 
     kept: list[dict[str, str]] = []
     candidates: set[str] = set()
+    places: set[str] = set()
     done = dict.fromkeys(KINDS, 0)
     for model in picked["models"]:
         running = [
@@ -253,6 +259,7 @@ def empty_trash(
             kept.append({"id": project.id, "name": project.name, "reason": f"{', '.join(busy)} 진행 중"})
             continue
         candidates |= _project_blobs(db, project.id)
+        places |= video_frames.places_of(db, project=project) if frames else set()
         versions = select(Release.id).join(Dataset, Dataset.id == Release.dataset_id)
         # copies other servers received of its versions go too
         node_data.forget(db, list(db.scalars(versions.where(Dataset.project_id == project.id))), user and user.id, via)
@@ -266,6 +273,7 @@ def empty_trash(
             kept.append({"id": release.id, "name": f"{dataset.name} {release.version}", "reason": reason})
             continue
         node_data.forget(db, [release.id], user and user.id, via)
+        places |= video_frames.places_of(db, release=release) if frames else set()
         candidates |= _drop_release(db, release)
         done["releases"] += 1
     for group in picked["templates"]:
@@ -282,7 +290,8 @@ def empty_trash(
         db.execute(delete(Template).where(Template.id.in_([t.id for t in group])))
         done["templates"] += 1
     db.flush()
+    swept = video_frames.let_go(db, user.id if user else None, places, via=via)
     files, freed = _remove_unused(settings, db, candidates)
     if any(done.values()):
         services.audit(db, user.id if user else None, via, "trash.empty", "", **done, files=files, bytes=freed)
-    return {**done, "files": files, "bytes": freed, "kept": kept}
+    return {**done, "files": files, "bytes": freed, "kept": kept, "frames": swept}

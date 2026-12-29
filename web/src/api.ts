@@ -71,7 +71,13 @@ export async function apiUpload<T>(path: string, file: Blob, contentType = "appl
 }
 
 /** Send a multipart form (several files with fields), reporting how much of it went up: big uploads take minutes. */
-export function apiForm<T>(path: string, form: FormData, onProgress?: (sent: number, total: number) => void): Promise<T> {
+export const apiForm = <T>(path: string, form: FormData, onProgress?: (sent: number, total: number) => void) => sendBody<T>(path, form, onProgress);
+
+/** Send one big file as the raw request body, reporting how much of it went up. */
+export const apiFile = <T>(path: string, file: Blob, onProgress?: (sent: number, total: number) => void) =>
+  sendBody<T>(path, file.slice(0, file.size, "application/octet-stream"), onProgress);
+
+function sendBody<T>(path: string, body: FormData | Blob, onProgress?: (sent: number, total: number) => void): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `/api${path}`);
@@ -92,7 +98,7 @@ export function apiForm<T>(path: string, form: FormData, onProgress?: (sent: num
       }
     };
     xhr.onerror = () => reject(new ApiError(0, "Hub에 연결하지 못했습니다. 네트워크를 확인하고 다시 올리세요."));
-    xhr.send(form);
+    xhr.send(body);
   });
 }
 

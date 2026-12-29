@@ -59,6 +59,17 @@ _ADDED_COLUMNS = [
     ("item_predictions", "missed_near", "REAL DEFAULT 1"),
     ("items", "mtime_ns", "INTEGER DEFAULT 0"),
     ("model_versions", "source", "JSON DEFAULT '{}'"),
+    ("label_revisions", "hidden", "JSON DEFAULT '[]'"),
+    ("label_revisions", "hidden_count", "INTEGER DEFAULT 0"),
+    ("items", "frame_ms", "INTEGER"),
+    ("storage_locations", "source", "VARCHAR(1024) DEFAULT ''"),
+    ("storage_locations", "leftover", "BOOLEAN DEFAULT 0"),
+    ("nodes", "data_dir", "VARCHAR(512) DEFAULT ''"),
+    ("module_runs", "paint_unsure", "BOOLEAN DEFAULT 1"),
+    ("module_run_items", "open", "BOOLEAN DEFAULT 0"),
+    ("module_run_items", "hides", "BOOLEAN DEFAULT 0"),
+    ("module_run_items", "unnamed", "INTEGER DEFAULT 0"),
+    ("module_run_items", "lost", "INTEGER DEFAULT 0"),
 ]
 
 
@@ -108,6 +119,9 @@ _ADDED_INDEXES = [
     ("ix_label_set_items_item", "label_set_items", "item_id"),
     ("ix_qa_results_item", "qa_results", "item_id"),
     ("ix_qa_scores_item", "qa_scores", "item_id"),
+    ("ix_label_revisions_hidden", "label_revisions", "hidden_count"),
+    ("ix_items_location", "items", "location_id, rel_path"),
+    ("ix_module_run_items_counts", "module_run_items", "run_id, open, hides, unnamed, lost, decided_at"),
 ]
 
 
@@ -137,7 +151,7 @@ class Database:
         self.Session = sessionmaker(self.engine, expire_on_commit=False)
 
     def create_all(self) -> None:
-        from . import catalog_models, models, train_models  # noqa: F401  (register tables)
+        from . import catalog_models, models, module_models, train_models  # noqa: F401  (register tables)
 
         Base.metadata.create_all(self.engine)
         self._add_missing_columns()
@@ -212,6 +226,8 @@ class Database:
                 conn.execute(text(f"CREATE INDEX IF NOT EXISTS {name} ON {table} ({columns})"))
             if ("model_versions", "aliases") in added:  # the one alias a version could have had before
                 conn.execute(text("""UPDATE model_versions SET aliases = '["' || alias || '"]' WHERE alias != ''"""))
+            if ("module_run_items", "hides") in added:
+                self._what_module_runs_hide(conn)
             if ("datasets", "task") in added:  # 0.34.0: the task moved from the project to each dataset
                 conn.execute(
                     text("UPDATE datasets SET task = (SELECT task FROM projects WHERE projects.id = datasets.project_id)")
@@ -221,6 +237,21 @@ class Database:
             # (one without the columns 0.38.0 added, or older still: without the dataset task of 0.34.0).
             if ("label_revisions", "parent_id") in added or ("datasets", "task") in added:
                 self._unlabelled_is_background(conn)
+
+    @staticmethod
+    def _what_module_runs_hide(conn) -> None:
+        """Module results from before 0.124.0 was finished: which images have unsure boxes nobody decided about, and
+        which have places to hide (``ModuleRunItem.open``, ``hides``)."""
+        found = conn.execute(text("SELECT run_id, item_id, row, decision FROM module_run_items WHERE done")).all()
+        for run_id, item_id, raw, said in found:
+            row = json.loads(raw) if isinstance(raw, str) else raw or {}
+            decided = json.loads(said) if isinstance(said, str) else said
+            hides = bool((decided if decided is not None else row).get("hide"))
+            loose = decided is None and bool(row.get("unsure"))
+            conn.execute(
+                text("UPDATE module_run_items SET open = :o, hides = :h WHERE run_id = :r AND item_id = :i"),
+                {"o": loose, "h": hides, "r": run_id, "i": item_id},
+            )
 
     @staticmethod
     def _unlabelled_is_background(conn) -> None:

@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { api } from "./api";
-import { type TrashInfo, announceTrash, bytesLabel, taskLabel } from "./catalogTypes";
-import { Icon, timeAgo, usePolling } from "./ui";
+import { type TakenFrames, type TrashInfo, announceTrash, bytesLabel, taskLabel } from "./catalogTypes";
+import { Icon, Modal, timeAgo, usePolling } from "./ui";
 
 // ---- the trash: everything deleted, to bring back or remove for good ------------------------------
 
@@ -33,11 +33,57 @@ const GOES: Record<Kind, string> = {
 };
 const GOES_ALL = "기록과 Hub의 파일이 지워집니다. 노드에 등록한 이미지 파일은 그대로 남습니다.";
 
+type Purged = Partial<Record<Kind, string[]>>;
+
 type Emptied = Record<Kind, number> & {
   files: number;
   bytes: number;
   kept: { id: string; name: string; reason: string }[];
+  frames?: number; // folders of images taken from videos their servers go through
 };
+
+/** Removing for good what holds images MOA took from videos: whether those files go too. */
+function FramesDialog({
+  question,
+  goes,
+  frames,
+  onClose,
+  onRemove,
+}: {
+  question: string;
+  goes: string;
+  frames: TakenFrames;
+  onClose: () => void;
+  onRemove: (withFrames: boolean) => void;
+}) {
+  const [too, setToo] = useState(false);
+  return (
+    <Modal title="완전히 지우기" onClose={onClose}>
+      <p>{question}</p>
+      <p className="muted small">{too ? goes.replace(" 노드에 등록한 이미지 파일은 그대로 남습니다.", "") : goes} 되돌릴 수 없습니다.</p>
+      <label className="check">
+        <input type="checkbox" checked={too} onChange={(e) => setToo(e.target.checked)} />
+        영상에서 뽑은 이미지 파일도 서버에서 지우기{" "}
+        <span className="muted small">
+          — {frames.items.toLocaleString()}장 · {bytesLabel(frames.bytes)}
+        </span>
+      </label>
+      <p className="muted small">
+        {too
+          ? "다른 데이터셋이나 버전이 쓰는 이미지는 남깁니다. 원본 영상은 건드리지 않습니다."
+          : "이미지 파일은 서버에 그대로 남습니다. 같은 영상 폴더를 다시 가져오면 그 파일을 다시 쓰고, 나중에 노드의 저장 공간에서 지울 수도 있습니다."}
+      </p>
+      <div className="modal-actions">
+        <button type="button" onClick={onClose}>
+          취소
+        </button>
+        <button type="button" className="danger" onClick={() => onRemove(too)}>
+          완전히 지우기
+        </button>
+      </div>
+    </Modal>
+  );
+}
 
 const KINDS = Object.keys(KIND_LABEL) as Kind[];
 const keyOf = (kind: Kind, id: string) => `${kind}:${id}`;
@@ -77,6 +123,8 @@ export function TrashPage({ isAdmin }: { isAdmin: boolean }) {
   const [emptied, setEmptied] = useState<Emptied | null>(null);
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
+  // removing for good what holds images taken from videos: asked whether those files go from their server too
+  const [asking, setAsking] = useState<{ question: string; goes: string; body: Purged; frames: TakenFrames } | null>(null);
 
   // Members bring back their own projects and runs; the rest is for admins.
   const canPick = (kind: Kind) => isAdmin || kind === "projects" || kind === "runs";
@@ -115,8 +163,24 @@ export function TrashPage({ isAdmin }: { isAdmin: boolean }) {
     await refresh();
   };
   // Removing for good: the records and the Hub's files only they used.
-  const purge = async (question: string, goes: string, body: Partial<Record<Kind, string[]>>) => {
+  const purge = async (question: string, goes: string, body: Purged) => {
+    const all = Object.keys(body).length === 0;
+    const held = trash
+      ? [
+          ...trash.projects.filter((p) => all || body.projects?.includes(p.id)),
+          ...trash.releases.filter((r) => (all || body.releases?.includes(r.id)) && r.in_use.length === 0),
+        ].flatMap((x) => (x.frames ? [x.frames] : []))
+      : [];
+    if (held.length > 0) {
+      const sum = held.reduce((a, b) => ({ items: a.items + b.items, bytes: a.bytes + b.bytes }));
+      setAsking({ question, goes, body, frames: sum });
+      return;
+    }
     if (!window.confirm(`${question}\n\n${goes} 되돌릴 수 없습니다.`)) return;
+    await remove(body);
+  };
+  const remove = async (body: Purged & { frames?: boolean }) => {
+    setAsking(null);
     start();
     setBusy(true);
     try {
@@ -131,7 +195,7 @@ export function TrashPage({ isAdmin }: { isAdmin: boolean }) {
     }
   };
   const purgeChosen = () => {
-    const body: Partial<Record<Kind, string[]>> = {};
+    const body: Purged = {};
     for (const kind of KINDS) if (chosenOf(kind).length) body[kind] = chosenOf(kind);
     const counted = KINDS.filter((k) => body[k]).map((k) => `${KIND_LABEL[k]} ${body[k]?.length}개`);
     const goes = KINDS.filter((k) => body[k]).length === 1 ? GOES[KINDS.find((k) => body[k]) as Kind] : GOES_ALL;
@@ -218,6 +282,15 @@ export function TrashPage({ isAdmin }: { isAdmin: boolean }) {
           )}
         </div>
       )}
+      {asking && (
+        <FramesDialog
+          question={asking.question}
+          goes={asking.goes}
+          frames={asking.frames}
+          onClose={() => setAsking(null)}
+          onRemove={(frames) => void remove({ ...asking.body, frames })}
+        />
+      )}
       {failed && <div className="error lines">{failed}</div>}
       {note && <div className="notice lines">{note}</div>}
       {emptied && (
@@ -228,6 +301,7 @@ export function TrashPage({ isAdmin }: { isAdmin: boolean }) {
                 ? `Hub 파일 ${emptied.files.toLocaleString()}개 (${bytesLabel(emptied.bytes)})를 비웠습니다.`
                 : "함께 비울 Hub 파일은 없었습니다 (같은 파일을 다른 곳에서 쓰는 경우 등).")
             : "지운 것이 없습니다."}
+          {(emptied.frames ?? 0) > 0 && " 영상에서 뽑은 이미지는 그 서버가 지금 지웁니다."}
           {emptied.kept.map((k) => (
             <div key={k.id} className="small">
               남김: {k.name} — {k.reason}

@@ -1,0 +1,17 @@
+contract = 1
+name = "fake-labeler"
+title = "가짜 라벨러"
+version = "1.0.0"
+description = "시험에 쓰는 모듈입니다. 정해진 자리에 박스를 그립니다"
+kind = "labeler"
+license = "MIT"
+
+[environment]
+requirements = []
+
+[entrypoints]
+describe = "python main.py module describe --config {config}"
+run = "python main.py module run --config {config}"
+
+[screen]
+entry = "web/module.html"

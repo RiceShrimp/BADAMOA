@@ -13,6 +13,7 @@ import {
   keypointsOf,
   taskLabel,
 } from "./catalogTypes";
+import { Places } from "./Hidden";
 import { MoveDatasetDialog } from "./DatasetMove";
 import { ImportProgress, useImports } from "./Imports";
 import { OrderReset, SortHandle, SortItem, Sortable, useOrder } from "./Order";
@@ -26,6 +27,7 @@ export interface Shot {
   height: number;
   boxes: number[][]; // [class, cx, cy, w, h] as fractions
   task?: string; // its dataset's: what follows each box (an outline, keypoints)
+  hidden?: number[][]; // places to hide, hatched grey
 }
 
 export interface ProjectCardInfo {
@@ -133,6 +135,7 @@ export function Shot({
   return (
     <svg className="shot" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="xMidYMid slice" aria-hidden="true">
       <image href={shot.url} width={w} height={h} preserveAspectRatio="xMidYMid slice" />
+      {shot.hidden && <Places places={shot.hidden} width={w} height={h} line={line} />}
       {boxes &&
         shot.boxes.map((b, i) => {
           if (b.length < 5) return null;

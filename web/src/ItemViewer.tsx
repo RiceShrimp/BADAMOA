@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "./api";
+import { postClasses } from "./AddClasses";
 import {
   type ItemDetail,
   type ItemPage,
@@ -28,6 +29,7 @@ import {
   polygonShape,
   withKeypoints,
 } from "./LabelEditor";
+import { NO_CLASS, PLACE_COLOR, PLACE_NAME, Places, isPlace, labelsOf, placeChanges, placeClass, placesOf, toPlace, together } from "./Hidden";
 import { CHANGE_LABEL, diffLabels } from "./labelDiff";
 import { Icon } from "./ui";
 
@@ -161,7 +163,7 @@ export function ItemViewer({
   total,
   onClose,
   colorOf = classColor,
-  classes = [],
+  classes: versionClasses = [],
   task = "detect",
   onSaved,
   checkOp,
@@ -175,6 +177,8 @@ export function ItemViewer({
   const [index, setIndex] = useState(start);
   const [reloads, setReloads] = useState(0); // the list changed under the same index: load it again
   const [item, setItem] = useState<ItemDetail | null>(null);
+  // to label with: the work in progress may have more classes than the version open
+  const classes = item?.edit.allowed && item.edit.classes ? item.edit.classes : versionClasses;
   const [error, setError] = useState<string | null>(null);
   const [revisionId, setRevisionId] = useState<number | null>(null);
   const [compareId, setCompareId] = useState<number | null>(null);
@@ -231,6 +235,7 @@ export function ItemViewer({
   const [hoverFrame, setHoverFrame] = useState<string | null>(null);
   // a prediction pointed at in "지금 라벨에 없는 예측": where it is ([class, cx, cy, w, h] and a tag)
   const [hoverMissing, setHoverMissing] = useState<{ box: number[]; tag: string } | null>(null);
+  const [showPlaces, setShowPlaces] = useState(true); // places to hide from trainings, hatched grey
   const [showDiff, setShowDiff] = useState(true); // what the work in progress changed, over the image
 
   // ---- zoom: 1 fits the image; pan is where the zoomed image sits inside its frame (screen pixels)
@@ -261,6 +266,7 @@ export function ItemViewer({
   const [selected, setSelected] = useState<number | null>(null);
   const [point, setPoint] = useState<number | null>(null); // outline corner or keypoint of the selected label
   const [drawing, setDrawing] = useState(false);
+  const [hiding, setHiding] = useState(false); // while drawing: what is drawn is a place to hide
   const [sketch, setSketch] = useState<Pt[]>([]); // corners of an outline being drawn
   const [placing, setPlacing] = useState<number | null>(null); // pose: the keypoint the next click places
   const [drawClass, setDrawClass] = useState<number>(classes[0]?.id ?? 0);
@@ -268,8 +274,19 @@ export function ItemViewer({
   const [note, setNote] = useState<{ kind: "saved" | "error" | "conflict"; text: string } | null>(null);
   const clip = useRef<Box | null>(null);
   const dirty = editing && JSON.stringify(boxes) !== baseline;
+  // classes added since someone last looked at this image: whether they are in it nobody has said
+  const startRevision = item?.revisions.find((r) => r.id === item.edit.revision_id);
+  const looked = startRevision?.labelled_classes ?? [];
+  const unseen =
+    startRevision && startRevision.state !== "unlabelled" && (looked.length > 0 || startRevision.state === "labelled")
+      ? classes.filter((c) => !looked.includes(c.name))
+      : [];
   const shapes = task !== "classify"; // labels with a place in the image (not a class for the whole image)
   const kind = task === "segment" ? "outline" : task === "pose" ? "pose" : "box";
+  // Labels and places to hide are fixed side by side (``boxes`` holds both, a place under a class of its own).
+  const labels = useMemo(() => labelsOf(boxes), [boxes]);
+  const places = useMemo(() => boxes.filter(isPlace), [boxes]);
+  const colorHere = (cls: number) => (isPlace([cls]) ? PLACE_COLOR : colorOf(cls));
   const keypointNames = (cls: number) => classes.find((c) => c.id === cls)?.keypoints ?? [];
 
   useEffect(() => {
@@ -286,14 +303,14 @@ export function ItemViewer({
   useEffect(() => {
     if (!labeling?.autolabel || !editing || !item || prefilled?.item === item.id) return;
     const start = item.revisions.find((r) => r.id === item.edit.revision_id);
-    if ((start && start.state !== "unlabelled") || boxes.length > 0) return;
+    if ((start && start.state !== "unlabelled") || labels.length > 0) return;
     let live = true;
     api<{ model: { name: string; version: number } | null; labels: number[][] }>(
       `/label-sets/${labeling.setId}/items/${item.id}/autolabel`,
     )
       .then((found) => {
         if (!live || found.labels.length === 0) return;
-        setBoxes(found.labels as Box[]);
+        setBoxes((now) => [...(found.labels as Box[]), ...now.filter(isPlace)]);
         setPrefilled({ item: item.id, n: found.labels.length, model: found.model ? `${found.model.name} v${found.model.version}` : "모델" });
       })
       .catch(() => {
@@ -314,7 +331,7 @@ export function ItemViewer({
   /** Begin fixing this image from the labels of the work in progress (or this version's). */
   const startFrom = (detail: ItemDetail) => {
     const rev = detail.revisions.find((r) => r.id === detail.edit.revision_id);
-    const begin = copy(rev?.boxes ?? []);
+    const begin = together(copy(rev?.boxes ?? []), rev?.hidden ?? []);
     setBoxes(begin);
     setBaseline(JSON.stringify(begin));
     setUndo([]);
@@ -461,17 +478,32 @@ export function ItemViewer({
     replace(selected, withKeypoints(b, kps));
     setPoint(seen === 0 ? null : at);
   };
+  /** A label becomes a place to hide (it keeps in mind what it was thought to be), and a place a label. */
+  const hideSelected = () => {
+    if (selected == null || isPlace(boxes[selected])) return;
+    replace(selected, toPlace(boxes[selected]));
+    setPoint(null);
+    setPlacing(null);
+  };
+  const labelPlace = (id: number) => {
+    if (selected == null || !isPlace(boxes[selected])) return;
+    const box = [id, ...boxes[selected].slice(1, 5)];
+    replace(selected, kind === "pose" ? [...box, ...Array.from({ length: keypointNames(id).length * 3 }, () => 0)] : box);
+  };
   const pickClass = (id: number) => {
     setDrawClass(id);
+    setHiding(false);
     if (task === "classify") {
       if (boxes[0]?.[0] !== id) apply([[id]]);
+    } else if (selected != null && boxes[selected] && isPlace(boxes[selected])) {
+      labelPlace(id);
     } else if (selected != null && boxes[selected] && boxes[selected][0] !== id) {
       replace(selected, [id, ...boxes[selected].slice(1)]);
     }
   };
   const toBackground = () => {
-    if (!boxes.length) return;
-    apply([]);
+    if (!labels.length) return;
+    apply(places); // what is hidden stays hidden
     select(null);
   };
   const paste = () => {
@@ -486,8 +518,9 @@ export function ItemViewer({
     setSketch([]);
     select(boxes.length);
   };
-  const toggleDrawing = (on: boolean) => {
+  const toggleDrawing = (on: boolean, place = false) => {
     setDrawing(on);
+    setHiding(on && place);
     setSketch([]);
     setPlacing(null);
     if (on) select(null);
@@ -502,7 +535,7 @@ export function ItemViewer({
       return;
     }
     const rev = item.revisions.find((r) => r.id === item.edit.revision_id);
-    const begin = copy(rev?.boxes ?? []);
+    const begin = together(copy(rev?.boxes ?? []), rev?.hidden ?? []);
     startFrom(item);
     setBoxes(add(begin));
     setUndo([begin]); // one undo step brings the labels back as they were
@@ -530,7 +563,7 @@ export function ItemViewer({
     setSaving(true);
     setNote(null);
     try {
-      const body = { boxes, parent_revision_id: item.edit.revision_id, force, label_set: labeling?.setId ?? "" };
+      const body = { boxes: labels, hidden: placesOf(boxes), parent_revision_id: item.edit.revision_id, force, label_set: labeling?.setId ?? "" };
       const saved = await api<Saved>(`/releases/${releaseId}/items/${item.id}/labels`, { method: "PUT", body });
       if (saved.set) setInSet((s) => ({ note: s?.note ?? "", state: saved.set!.state }));
       if (labeling) void refreshProgress();
@@ -547,6 +580,16 @@ export function ItemViewer({
     } finally {
       setSaving(false);
     }
+  };
+  /** More classes, into the work in progress; what is being drawn stays. */
+  const addClasses = async (names: string[]) => {
+    if (!item) return;
+    const made = await postClasses(releaseId, names);
+    await load(item.id);
+    const id = made.classes.find((c) => c.name === made.added[0])?.id;
+    if (id != null) setDrawClass(id);
+    setNote({ kind: "saved", text: `작업 중에 클래스를 더했습니다: ${made.added.join(", ")}` });
+    onSaved?.();
   };
   const lookAtTheirs = async () => {
     if (!item) return;
@@ -572,7 +615,7 @@ export function ItemViewer({
   const finishAndNext = async () => {
     if (!labeling || !item) return;
     const startedAs = item.revisions.find((r) => r.id === item.edit.revision_id)?.state;
-    if (dirty || (editing && startedAs === "unlabelled")) {
+    if (dirty || (editing && (startedAs === "unlabelled" || unseen.length > 0))) {
       // nothing drawn on an image nobody had labelled: it is background now (looked at, nothing to find)
       if (!(await save())) return;
     } else if (inSet?.state !== "approved") {
@@ -618,9 +661,10 @@ export function ItemViewer({
     if (dirty && !(await save())) return;
     setIndex(to);
   };
-  const close = () => {
-    if (dirty && !window.confirm("저장하지 않은 고친 내용이 있습니다. 버리고 닫을까요?")) return;
+  const close = (): boolean => {
+    if (dirty && !window.confirm("저장하지 않은 고친 내용이 있습니다. 버리고 닫을까요?")) return false;
     onClose();
+    return true;
   };
 
   // ---- zoom and pan
@@ -751,7 +795,13 @@ export function ItemViewer({
         return;
       }
       if (key === "b" && shapes) {
-        toggleDrawing(!drawing);
+        toggleDrawing(!drawing || hiding);
+        return;
+      }
+      if (key === "h" && shapes) {
+        // the picked label is hidden; with none picked, the next box drawn is a place to hide
+        if (selected != null && !isPlace(boxes[selected])) hideSelected();
+        else toggleDrawing(!(drawing && hiding), true);
         return;
       }
       if (key === "v") {
@@ -791,6 +841,7 @@ export function ItemViewer({
     else if (key === "n") setShowNames((v) => !v);
     else if (key === "f") setFill((v) => !v);
     else if (key === "p") setShowPred((v) => !v);
+    else if (key === "h") setShowPlaces((v) => !v);
     else if (key === "q") setShowFlagged((v) => !v);
     else if (key === "d") setShowDiff((v) => !v);
     else if (key === "o" && qaCheck) void judge();
@@ -830,12 +881,14 @@ export function ItemViewer({
   const foreign = (r: Revision | null) => Boolean(r && item && r.label_space.id !== item.release_label_space_id);
   const namesOf = (r: Revision) => Object.fromEntries(r.classes.map((c) => [c.id, c.name])) as Record<number, string>;
   const colorIn = (r: Revision, cls: number) => {
+    if (isPlace([cls])) return PLACE_COLOR;
     if (!foreign(r)) return colorOf(cls);
     const same = here.get(namesOf(r)[cls]);
     return same != null ? colorOf(same) : classColor(cls);
   };
   const shownBox = (r: Revision, b: number[]) => {
-    const name = namesOf(r)[b[0]] ?? String(b[0]);
+    const name = isPlace(b) ? PLACE_NAME : (namesOf(r)[b[0]] ?? String(b[0]));
+    if (isPlace(b)) return !hidden.has(name);
     return !hidden.has(name) && !(onlyHere && foreign(r) && classes.length > 0 && !here.has(name));
   };
   const visible = (r: Revision) => r.boxes.filter((b) => shownBox(r, b));
@@ -853,7 +906,7 @@ export function ItemViewer({
     if (!shownRevision) return [];
     const names = Object.fromEntries(shownRevision.classes.map((c) => [c.id, c.name])) as Record<number, string>;
     for (const box of shownRevision.boxes) {
-      const name = names[box[0]] ?? String(box[0]);
+      const name = isPlace(box) ? PLACE_NAME : (names[box[0]] ?? String(box[0]));
       map.set(name, { n: (map.get(name)?.n ?? 0) + 1, id: box[0] });
     }
     return [...map.entries()].sort((a, b) => b[1].n - a[1].n);
@@ -875,7 +928,7 @@ export function ItemViewer({
     return (
       <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none">
         {r.boxes.map((b, i) => {
-          if (!shownBox(r, b) || boxOff(r, i)) return null;
+          if (!shownBox(r, b) || boxOff(r, i) || isPlace(b)) return null; // places: hatched, under the labels
           // A classification label has no geometry: it is drawn as a frame around the whole image.
           const [cls, cx = 0.5, cy = 0.5, bw = 1, bh = 1] = b;
           const x = (cx - bw / 2) * w;
@@ -970,6 +1023,18 @@ export function ItemViewer({
             </g>
           );
         })}
+      </svg>
+    );
+  };
+
+  /** Places to hide, hatched under the labels: the revision's, or the ones being fixed. */
+  const drawPlaces = (r: Revision) => {
+    const at = editing ? boxes.map((b, i) => ({ b, i })).filter(({ b, i }) => isPlace(b) && shownBox(r, b) && !boxOff(r, i)) : [];
+    const shownPlaces = editing ? at.map(({ b }) => b) : (r.hidden ?? []);
+    const lit = editing && hoverBox != null ? at.findIndex(({ i }) => i === hoverBox) : null;
+    return (
+      <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="places">
+        <Places places={shownPlaces} width={w} height={h} line={font * 0.12} lit={lit} />
       </svg>
     );
   };
@@ -1106,12 +1171,18 @@ export function ItemViewer({
   const baseFound = item?.edit.base_revision_id != null ? item.revisions.find((r) => r.id === item.edit.base_revision_id) : undefined;
   // An image the base version had no labels for (labelling it from scratch): every label would read "추가".
   const baseRevision = baseFound && baseFound.boxes.length > 0 ? baseFound : undefined;
-  const afterLabels = editing ? boxes : revision && revision.id !== baseRevision?.id ? revision.boxes : null;
+  const afterLabels = editing ? labels : revision && revision.id !== baseRevision?.id ? revision.boxes : null;
   const changes =
     baseRevision && afterLabels && (editing || revision?.label_space.id === baseRevision.label_space.id)
       ? diffLabels(baseRevision.boxes, afterLabels)
       : null;
   const changeCount = changes ? changes.added.length + changes.removed.length + changes.moved.length + changes.reclassed.length : 0;
+  const hiddenNow = editing ? placesOf(boxes) : (revision?.hidden ?? []);
+  const placesChanged =
+    baseFound && (editing || (revision && revision.id !== baseFound.id && revision.label_space.id === baseFound.label_space.id))
+      ? placeChanges(baseFound.hidden ?? [], hiddenNow)
+      : { added: 0, removed: 0 };
+  const placesMoved = placesChanged.added + placesChanged.removed > 0;
   /** Added in green, removed as red dashes, moved with its old place dashed, reclassed in orange with old → new. */
   const drawChanges = (before: number[][], after: number[][]) => {
     if (!changes) return null;
@@ -1190,7 +1261,7 @@ export function ItemViewer({
     </svg>
   );
   // A run's predictions the labels (as they are now) do not have yet, at least as sure as asked: worth taking.
-  const current = editing ? boxes : revision && !foreign(revision) ? revision.boxes : [];
+  const current = editing ? labels : revision && !foreign(revision) ? revision.boxes : [];
   const missingOf = (run: PredictionRun) =>
     (run.labels ?? [])
       .map((label, i) => ({ label, score: run.scores?.[i] ?? 0 }))
@@ -1214,10 +1285,12 @@ export function ItemViewer({
   const hint = (() => {
     if (task === "classify") return "이 이미지의 클래스를 고르세요. 숫자키 1~9로도 고르고, ← →로 저장하고 넘깁니다.";
     if (placing != null && picked) return `"${keypointNames(picked[0])[placing] ?? `점 ${placing + 1}`}" 자리를 누르세요. Esc로 그만 놓습니다.`;
+    if (drawing && hiding) return "무엇인지 정할 수 없는 자리를 끌어서 그립니다. 학습할 때 회색으로 칠해 배경으로 배우지 않게 합니다.";
     if (drawing && kind === "outline")
       return sketch.length >= 3 ? "점을 더 찍거나, 첫 점을 누르거나 Enter로 닫습니다. Backspace는 마지막 점을 지웁니다." : "윤곽을 따라 눌러 점을 찍습니다.";
     if (drawing && kind === "pose") return "끌어서 박스를 그리면, 이어서 점을 차례로 놓습니다.";
     if (drawing) return "끌어서 박스를 그립니다. 아래에서 고른 클래스로 그려집니다.";
+    if (picked && isPlace(picked)) return "학습할 때 회색으로 칠할 자리입니다. 라벨 박스와 겹친 곳은 칠하지 않습니다. 무엇인지 알면 아래에서 클래스를 골라 라벨로 바꿉니다.";
     if (picked && kind === "outline") return "점을 끌어 옮기고, 선을 두 번 눌러 점을 더합니다. 점을 고르고 Delete로 그 점을 지웁니다.";
     if (picked && kind === "pose") return "점을 끌어 옮깁니다. 아래 목록에서 점마다 보임 · 가려짐 · 없음을 정하고, 없는 점은 눌러서 놓습니다.";
     if (picked) return "끌어서 옮기거나 모서리로 크기를 바꿉니다. 클래스는 아래에서 바꿉니다.";
@@ -1255,6 +1328,7 @@ export function ItemViewer({
                         onError={() => setFull("error")}
                       />
                     )}
+                    {(showPlaces || editing) && r && task !== "classify" && drawPlaces(r)}
                     {(showLabels || editing) && r && task !== "classify" && drawBoxes(r)}
                     {showPred && n === 0 && task !== "classify" && overlays.map(({ run, style }) => drawPredictions(run.labels ?? [], run.scores ?? [], style))}
                     {anyFound && showFlagged && !editing && n === 0 && item && drawChecks(r && r.id === item.revision_id ? r.boxes : null)}
@@ -1276,11 +1350,12 @@ export function ItemViewer({
                         drawing={drawing}
                         sketch={sketch}
                         placing={placing}
-                        drawClass={drawClass}
+                        drawClass={hiding ? NO_CLASS : drawClass}
+                        plain={hiding}
                         keypointCount={keypointNames(drawClass).length}
                         scale={w / (fitWidth * zoom)}
                         ignore={space || grabbing}
-                        colorOf={colorOf}
+                        colorOf={colorHere}
                         onSelect={(i, at = null) => select(i, at)}
                         onChange={setBoxes}
                         onCommit={commit}
@@ -1288,7 +1363,7 @@ export function ItemViewer({
                         onClose={closeSketch}
                         onDrawn={(i) => {
                           select(i);
-                          if (kind === "pose" && keypointNames(drawClass).length) setPlacing(0);
+                          if (kind === "pose" && !hiding && keypointNames(drawClass).length) setPlacing(0);
                         }}
                         onPlaced={setPlacing}
                       />
@@ -1554,7 +1629,8 @@ export function ItemViewer({
         {item && !editing && revision && revision.source.startsWith("model:") && (
           <section className="model-labels">
             <div className="notice small">
-              지금 라벨은 <strong>모델이 그린 것</strong>입니다 ({revision.source.slice(6)}, 오토라벨에서 확신도가 높아 바로 넣음). 아직 사람이
+              지금 라벨은 <strong>모델이 그린 것</strong>입니다 ({revision.source.slice(6)}
+              {/ v\d+$/.test(revision.source) ? ", 오토라벨에서 확신도가 높아 바로 넣음" : ", 모듈의 결과로 넣음"}). 아직 사람이
               확인하지 않았습니다. 고치면 사람이 고친 라벨이 됩니다.
             </div>
           </section>
@@ -1614,8 +1690,16 @@ export function ItemViewer({
                 <button className={!drawing ? "active" : ""} onClick={() => toggleDrawing(false)} aria-pressed={!drawing}>
                   고르기 <kbd>V</kbd>
                 </button>
-                <button className={drawing ? "active" : ""} onClick={() => toggleDrawing(true)} aria-pressed={drawing}>
+                <button className={drawing && !hiding ? "active" : ""} onClick={() => toggleDrawing(true)} aria-pressed={drawing && !hiding}>
                   {drawTool} <kbd>B</kbd>
+                </button>
+                <button
+                  className={drawing && hiding ? "active" : ""}
+                  onClick={() => toggleDrawing(true, true)}
+                  aria-pressed={drawing && hiding}
+                  title="무엇인지 정할 수 없는 자리: 학습할 때 회색으로 칠합니다"
+                >
+                  가릴 곳 <kbd>H</kbd>
                 </button>
               </div>
             )}
@@ -1626,7 +1710,7 @@ export function ItemViewer({
                 <button
                   className="link small"
                   onClick={() => {
-                    setBoxes([]);
+                    setBoxes(places);
                     setPrefilled({ ...prefilled, n: 0 });
                   }}
                 >
@@ -1641,11 +1725,18 @@ export function ItemViewer({
             )}
             <ClassPicker
               classes={classes}
-              current={task === "classify" ? (boxes[0]?.[0] ?? null) : picked ? picked[0] : drawClass}
+              current={task === "classify" ? (boxes[0]?.[0] ?? null) : picked ? (isPlace(picked) ? null : picked[0]) : hiding ? null : drawClass}
               colorOf={colorOf}
               onPick={pickClass}
+              onAdd={addClasses}
             />
-            {kind === "pose" && picked && keypointList(picked).length > 0 && (
+            {unseen.length > 0 && (
+              <p className="muted small">
+                이 이미지에서 아직 찾아보지 않은 클래스: {unseen.slice(0, 5).map((c) => c.name).join(", ")}
+                {unseen.length > 5 ? ` 외 ${unseen.length - 5}개` : ""}. 있으면 그리고, 없으면 그대로 저장하세요.
+              </p>
+            )}
+            {kind === "pose" && picked && !isPlace(picked) && keypointList(picked).length > 0 && (
               <div>
                 <div className="eyebrow">점</div>
                 <KeypointList
@@ -1666,7 +1757,7 @@ export function ItemViewer({
                 />
               </div>
             )}
-            {kind === "outline" && picked && (
+            {kind === "outline" && picked && !isPlace(picked) && (
               <p className="muted small">윤곽 점 {outlineOf(picked).length}개{point != null && ` · ${point + 1}번 점 고름`}</p>
             )}
             <div className="row-actions">
@@ -1683,11 +1774,21 @@ export function ItemViewer({
               )}
               {selected != null && (
                 <button onClick={removeSelected} title={point == null ? "Delete" : undefined}>
-                  {task === "classify" ? "지우기" : "라벨 지우기"}
+                  {task === "classify" ? "지우기" : picked && isPlace(picked) ? "가릴 곳 지우기" : "라벨 지우기"}
+                </button>
+              )}
+              {picked && shapes && !isPlace(picked) && (
+                <button onClick={hideSelected} title="무엇인지 정할 수 없는 물체면: 라벨에서 빼고 학습할 때 회색으로 칠합니다 (H)">
+                  가릴 곳으로
+                </button>
+              )}
+              {picked && isPlace(picked) && (
+                <button onClick={() => labelPlace(placeClass(picked) >= 0 ? placeClass(picked) : drawClass)} title="이 자리를 라벨로 바꿉니다">
+                  라벨로 ({className(placeClass(picked) >= 0 ? placeClass(picked) : drawClass)})
                 </button>
               )}
               {task !== "classify" && (
-                <button onClick={toBackground} disabled={!boxes.length} title="라벨을 모두 지우고 '찾을 것이 없는 이미지'로">
+                <button onClick={toBackground} disabled={!labels.length} title="라벨을 모두 지우고 '찾을 것이 없는 이미지'로">
                   배경으로
                 </button>
               )}
@@ -1706,7 +1807,7 @@ export function ItemViewer({
               </div>
             )}
             <div className="edit-actions">
-              <button className="primary" onClick={() => void save()} disabled={saving || !dirty}>
+              <button className="primary" onClick={() => void save()} disabled={saving || (!dirty && !unseen.length)}>
                 저장 <kbd>Ctrl S</kbd>
               </button>
               <button onClick={stopEdit}>그만 고치기</button>
@@ -1717,6 +1818,27 @@ export function ItemViewer({
               </button>
             )}
             <p className="muted small">← → 저장하고 넘기기 · Esc 고르기 풀기 · Ctrl+C / Ctrl+V 복사 · 휠 확대 · 0 맞추기</p>
+          </section>
+        )}
+
+        {item && !editing && shapes && hiddenNow.length > 0 && (
+          <section className="places-panel">
+            <div className="eyebrow">가릴 곳 {hiddenNow.length}개</div>
+            <p className="muted small">
+              무엇인지 정하지 못한 자리입니다. 학습하고 평가할 때 회색으로 칠한 사본을 써서 배경으로 배우지 않게 합니다. 라벨 박스와 겹친 부분은
+              남기고(다른 클래스의 박스 안에 든 자리는 칠함), 원본 이미지는 그대로입니다.
+            </p>
+          </section>
+        )}
+
+        {item && placesMoved && (
+          <section className="change-panel">
+            <div className="eyebrow">가릴 곳 · 바탕 버전과 비교</div>
+            <div className="small">
+              {placesChanged.added > 0 && <>추가 <strong>{placesChanged.added}</strong></>}
+              {placesChanged.added > 0 && placesChanged.removed > 0 && " · "}
+              {placesChanged.removed > 0 && <>뺌 <strong>{placesChanged.removed}</strong></>}
+            </div>
           </section>
         )}
 
@@ -1877,6 +1999,13 @@ export function ItemViewer({
               <span>박스 채우기</span>
               <kbd>F</kbd>
             </label>
+            {shapes && hiddenNow.length > 0 && (
+              <label className="check" title="학습할 때 회색으로 칠할 자리를 빗금으로 보입니다">
+                <input type="checkbox" checked={showPlaces || editing} disabled={editing} onChange={(e) => setShowPlaces(e.target.checked)} />
+                <span>가릴 곳</span>
+                <kbd>H</kbd>
+              </label>
+            )}
             {anyFound && (
               <label className="check" title="검수가 걸린 라벨(또는 모델의 박스)에 두른 노란 테두리와 번호">
                 <input type="checkbox" checked={showFlagged} onChange={(e) => setShowFlagged(e.target.checked)} />
@@ -1957,8 +2086,8 @@ export function ItemViewer({
                   />
                   <div className="revision-body" onClick={() => !editing && setRevisionId(r.id)}>
                     <div>
-                      <strong title={`라벨 개정 ${r.rev}`}>{revisionName(r)}</strong> ·{r.state === "labelled" ? `박스 ${r.box_count}개` : STATE_LABEL[r.state]} ·{" "}
-                      {r.label_space.name}
+                      <strong title={`라벨 개정 ${r.rev}`}>{revisionName(r)}</strong> ·{r.state === "labelled" ? `박스 ${r.box_count}개` : STATE_LABEL[r.state]}
+                      {(r.hidden?.length ?? 0) > 0 && ` · 가릴 곳 ${r.hidden.length}개`} · {r.label_space.name}
                       {r.id === item.revision_id && <span className="tag accent">이 버전</span>}
                     </div>
                     <div className="muted small">
@@ -1995,8 +2124,8 @@ export function ItemViewer({
                 </dd>
                 <dt>사이트</dt>
                 <dd>{item.site || "–"}</dd>
-                <dt>카메라</dt>
-                <dd>{item.camera || "–"}</dd>
+                <dt>{item.frame_at ? "영상" : "카메라"}</dt>
+                <dd>{item.frame_at ? `${item.camera} · ${item.frame_at}` : item.camera || "–"}</dd>
                 <dt>split</dt>
                 <dd>{SPLIT_LABEL[item.split] ?? item.split}</dd>
                 <dt>sha256</dt>
@@ -2083,7 +2212,7 @@ function LabelList({
     list.current?.querySelector(`[data-label="${picked}"]`)?.scrollIntoView({ block: "nearest" });
   }, [picked]);
   const rows = revision.boxes
-    .map((b, i) => ({ b, i, name: names[b[0]] ?? String(b[0]) }))
+    .map((b, i) => ({ b, i, name: isPlace(b) ? PLACE_NAME : (names[b[0]] ?? String(b[0])) }))
     .filter(({ b }) => b.length >= 5)
     .sort((a, z) => order.indexOf(a.name) - order.indexOf(z.name) || a.b[2] - z.b[2] || a.b[1] - z.b[1]);
   const seen = new Map<string, number>();
@@ -2096,7 +2225,10 @@ function LabelList({
   return (
     <section className="label-list-panel">
       <div className="label-list-head">
-        <div className="eyebrow">라벨 {rows.length}개</div>
+        <div className="eyebrow">
+          라벨 {rows.filter(({ b }) => !isPlace(b)).length}개
+          {rows.some(({ b }) => isPlace(b)) && ` · 가릴 곳 ${rows.filter(({ b }) => isPlace(b)).length}개`}
+        </div>
         {!editing && turnedOff > 0 && (
           <button className="link small" onClick={onShowAll}>
             끈 {turnedOff}개 다시 보이기

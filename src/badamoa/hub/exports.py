@@ -6,7 +6,9 @@
 
 With ``images=False`` the zip holds the labels only, and a list matching them to the
 registered files. The release pins the labels, so the zip has the labels the release
-recorded, not whatever sits next to the images today. A zip is kept ``KEEP_DAYS`` days;
+recorded, not whatever sits next to the images today. Images with places to hide go in
+painted (as trainings get them) unless asked otherwise; then ``hidden.json`` lists the
+places. A zip is kept ``KEEP_DAYS`` days;
 after that the regular storage cleanup removes it and the export can simply be run again.
 """
 
@@ -31,7 +33,11 @@ MAX_EXPORT_BYTES = 64 * 1024**3
 LISTED = 10
 
 
-def start_export(db: Session, user: User, release_id: str, fmt: str, images: bool = True, via: str = "api") -> Job:
+def start_export(
+    db: Session, user: User, release_id: str, fmt: str, images: bool = True, via: str = "api", paint: bool = True
+) -> Job:
+    """``paint``: images with places to hide go in with them painted grey, as trainings get them; otherwise as they
+    are, with the places listed in ``hidden.json``."""
     release = catalog.get_release(db, release_id)
     catalog.require_ready(release, "끝난 뒤에 내려받으세요.")
     task = catalog.release_task(db, release)
@@ -40,7 +46,10 @@ def start_export(db: Session, user: User, release_id: str, fmt: str, images: boo
         offered = ", ".join(FORMAT_LABEL[f] for f in formats)
         raise ServiceError(400, f"이 버전은 {offered} 형식으로 받을 수 있습니다.")
     node = training.data_node(db, release.id)
-    params = {"release_id": release.id, "format": fmt, "images": bool(images), "task": task}
+    why = training.cannot_hide(release, node)
+    if why:
+        raise ServiceError(400, why)
+    params = {"release_id": release.id, "format": fmt, "images": bool(images), "task": task, "paint": bool(paint)}
     job = services.create_job(db, user, "data.export", params, node.id, via=via)
     services.audit(db, user.id, via, "release.export", release.id, format=fmt, images=bool(images))
     return job
@@ -53,9 +62,16 @@ def _export_job(db: Session, node: Node, job_id: str) -> Job:
     return job
 
 
-def manifest(db: Session, node: Node, job_id: str, after: int = 0, limit: int = 2000) -> dict[str, Any]:
+def manifest(
+    db: Session, node: Node, job_id: str, after: int = 0, limit: int = 2000, paints: bool = False
+) -> dict[str, Any]:
     job = _export_job(db, node, job_id)
-    return training.release_manifest(db, node, catalog.get_release(db, job.params["release_id"]), after, limit)
+    release = catalog.get_release(db, job.params["release_id"])
+    training.require_painting(db, release, paints)
+    page = training.release_manifest(db, node, release, after, limit)
+    if catalog.from_videos(release):  # the README says how to split them
+        page["videos"] = release.stats["frames"]["videos"]
+    return page
 
 
 def check_upload(db: Session, node: Node, job_id: str) -> None:
@@ -71,6 +87,9 @@ def _view(settings: HubSettings, job: Job) -> dict[str, Any]:
         "status": job.status,
         "format": job.params.get("format"),
         "images": bool(job.params.get("images", True)),
+        "paint": bool(job.params.get("paint", True)),
+        "painted": result.get("painted") or 0,  # images that went in painted
+        "covered": result.get("covered") or 0,  # images whose places are listed instead (hidden.json)
         "created_at": iso(job.created_at),
         "finished_at": iso(job.finished_at),
         "expires_at": iso(expires) if ready else None,

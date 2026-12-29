@@ -44,6 +44,25 @@ export function keypointsOf(box: number[]): [number, number, number][] {
   return out;
 }
 
+/** What became of the places to hide a folder lists (hidden.json) when it was imported, or, without a list, of those
+ * the version before had. */
+export interface HiddenListed {
+  put?: number; // places put in …
+  put_images?: number; // … on so many images
+  unmatched?: number; // images it lists that the folder does not have
+  unmatched_places?: number;
+  unmatched_examples?: string[];
+  bad?: number; // places not written as they should be
+  bad_examples?: string[];
+  unread?: number; // places of images that could not be read
+  twice?: number; // places of an image the folder has twice, of the one not used
+  unnamed?: number; // of a class the version does not have: put in without a name
+  unnamed_examples?: string[];
+  kept?: number; // no list: places the version before had for the same images
+  kept_images?: number;
+  not_read?: string; // the node's version, too old to read a list
+}
+
 export interface ReleaseStats {
   items?: number;
   bytes?: number;
@@ -52,7 +71,21 @@ export interface ReleaseStats {
   states?: Record<string, number>;
   classes?: Record<string, { boxes: number; items: number }>;
   sites?: string[];
-  cameras?: string[];
+  cameras?: string[]; // of images taken from videos, the videos
+  frames?: { items: number; videos: number }; // images taken from videos
+  /** The import that took them: what each video gave, and which were left out and why. */
+  video?: {
+    source: string;
+    settings: { every: number; skip_same: boolean; max_frames: number; start: number; end: number };
+    found: number;
+    used: number;
+    left_out: number;
+    videos: { name: string; seconds: number; frames: number; same: number; note?: string }[];
+    skipped: { name: string; reason: string }[];
+  };
+  hidden?: { items: number; places: number }; // images with places to hide (none: left out)
+  hidden_list?: HiddenListed; // of an import: what the folder's hidden.json gave
+  partial?: number; // images labelled for some of the classes only: trainings leave them out
 }
 
 /** A dataset's work in progress ("작업 중"): fixed labels not yet made a version. */
@@ -61,6 +94,8 @@ export interface DraftInfo {
   base: { id: string; version: string } | null;
   edited: number;
   editors: string[];
+  modules?: string[]; // whose labels are in it that nobody decided about
+  added_classes?: string[]; // classes its base version has not
   created_at: string;
   /** A newer version came in after it was started: it can be moved onto that one. */
   behind: { id: string; version: string } | null;
@@ -95,9 +130,10 @@ export interface GridItem {
   box_count: number;
   thumb_url: string | null;
   boxes: number[][]; // [class, cx, cy, w, h] as fractions, for drawing over the thumbnail
+  hidden?: number[][]; // places to hide, [class or -1, cx, cy, w, h]: painted grey for trainings
   pred?: { labels: number[][]; scores: number[] }; // what the run picked over the grid predicted for it
   fixed?: boolean; // changed in the work in progress
-  change?: ChangeCounts; // how: labels added, removed, moved, reclassed against the base version
+  change?: ChangeCounts & { hidden?: number }; // how: labels added, removed, moved, reclassed against the base version
   check?: { found: number; missed: number; extra: number; reclass?: number }; // sorted by an evaluation: its mistakes on this image
   set?: { state: SetState; note: string; part: number }; // in a labeling set: how far it got
   // flagged by a label check (검수): which labels, why; for 라벨이 없는 물체 the model's boxes and how sure
@@ -256,6 +292,7 @@ export interface Revision {
   label_space: { id: string; name: string; classes: number };
   labelled_classes: string[];
   boxes: number[][];
+  hidden: number[][]; // places to hide, [class or -1, cx, cy, w, h]
   classes: LabelClass[];
 }
 
@@ -268,6 +305,8 @@ export interface ItemDetail {
   sha256: string;
   site: string;
   camera: string;
+  frame_ms?: number | null; // taken from a video (camera: which): when in it, in milliseconds
+  frame_at?: string; // the same as "1:23"; "" for an image of no video
   rel_path: string;
   split: string;
   revision_id: number;
@@ -288,6 +327,7 @@ export interface ItemEdit {
   reason: string;
   latest: { id: string; version: string } | null;
   draft_id: string | null;
+  classes?: LabelClass[]; // to label with: the work in progress may have more than this version
   revision_id: number | null; // the work in progress's labels, else this version's
   fixed: boolean; // fixed in the work in progress (looking at its base version)
   base_revision_id: number | null; // the base version's labels: what a fix is compared with
@@ -295,6 +335,7 @@ export interface ItemEdit {
 
 export type ChangeKind = "added" | "removed" | "moved" | "reclassed";
 export type ChangeCounts = Record<ChangeKind, number>;
+export type ChangeFilter = ChangeKind | "hidden" | ""; // the grid's: a kind of change, places to hide, or any
 
 /** What a work in progress changed against its base version, like a commit's summary. */
 export interface DraftChanges {
@@ -303,14 +344,22 @@ export interface DraftChanges {
   images: number;
   boxes: ChangeCounts; // labels
   images_by_kind: ChangeCounts; // images with at least one such change
+  hidden: { added: number; removed: number; images: number }; // places to hide that came and went
   class_changes: { from: string; to: string; count: number }[];
   states: { from: string; to: string; count: number }[];
   editors: { name: string; images: number }[];
+  modules?: { name: string; images: number }[]; // labelled by a module, decided by nobody
 }
 
 /** Everything deleted, to bring back or remove for good. */
+/** Images taken from videos: files MOA made on the server, which may go with what holds them. */
+export interface TakenFrames {
+  items: number;
+  bytes: number;
+}
+
 export interface TrashInfo {
-  projects: { id: string; name: string; folder: string; deleted_at: string; releases: number; items: number }[];
+  projects: { id: string; name: string; folder: string; deleted_at: string; releases: number; items: number; frames?: TakenFrames }[];
   releases: {
     id: string;
     dataset: string;
@@ -318,6 +367,7 @@ export interface TrashInfo {
     project: { id: string; name: string };
     deleted_at: string;
     items: number;
+    frames?: TakenFrames;
     in_use: string[]; // what still points at it, e.g. "학습 1개": it cannot be removed for good
   }[];
   runs: {
@@ -354,8 +404,9 @@ export interface TrashInfo {
 }
 
 export interface CompareResult {
-  release: { id: string; version: string; items: number; boxes: number };
-  other: { id: string; version: string; items: number; boxes: number };
+  release: { id: string; version: string; items: number; boxes: number; hidden: number };
+  other: { id: string; version: string; items: number; boxes: number; hidden: number };
+  hidden: { added: number; removed: number; images: number }; // places to hide, on the images in both
   added: number;
   removed: number;
   relabelled: number;

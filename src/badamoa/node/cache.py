@@ -127,8 +127,10 @@ def tally(root: Path, items: Iterable[dict[str, Any]], needed: set[str]) -> dict
     return {"items": count, "bytes": size}
 
 
-def sweep(root: Path, needed: set[str], clean: bool, since: float | None = None) -> dict[str, dict[str, int]]:
-    """The files none of the images in ``needed`` is; removed with ``clean``.
+def sweep(
+    root: Path, needed: set[str], clean: bool, since: float | None = None, gone: set[str] | None = None
+) -> dict[str, dict[str, int]]:
+    """The files none of the images in ``needed`` is; removed with ``clean`` (their hashes added to ``gone``).
 
     A file that arrived at ``since`` or later is left alone: it belongs to a transfer that began
     after the list of what to keep was made.
@@ -158,4 +160,6 @@ def sweep(root: Path, needed: set[str], clean: bool, since: float | None = None)
                     continue
                 removed["files"] += 1
                 removed["bytes"] += stat.st_size
+                if gone is not None:
+                    gone.add(name.split(".", 1)[0])
     return {"unknown": unknown, "removed": removed}

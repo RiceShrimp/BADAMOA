@@ -26,6 +26,7 @@ media_router = APIRouter(prefix="/media")
 class ExportRequest(BaseModel):
     format: str = "yolo"  # yolo | coco | imagefolder
     images: bool = True  # False: the labels only
+    paint: bool = True  # images with places to hide: those painted grey, or (False) as they are with a list of them
 
 
 @router.post("/releases/{release_id}/exports")
@@ -36,7 +37,7 @@ def start_export(
     db: Session = Depends(db_session),
     hub: Hub = Depends(get_hub),
 ) -> dict[str, Any]:
-    job = exports.start_export(db, user, release_id, body.format, body.images, via="ui")
+    job = exports.start_export(db, user, release_id, body.format, body.images, via="ui", paint=body.paint)
     db.commit()
     return services.job_view(db, hub.settings, job)
 
@@ -50,9 +51,14 @@ def list_exports(
 
 @agent_router.get("/manifest")
 def manifest(
-    job_id: str, after: int = 0, limit: int = 2000, node: Node = Depends(current_node), db: Session = Depends(db_session)
+    job_id: str,
+    after: int = 0,
+    limit: int = 2000,
+    paints: int = 0,  # the node paints the places to hide
+    node: Node = Depends(current_node),
+    db: Session = Depends(db_session),
 ) -> dict[str, Any]:
-    return exports.manifest(db, node, job_id, after, limit)
+    return exports.manifest(db, node, job_id, after, limit, bool(paints))
 
 
 @agent_router.put("/file")

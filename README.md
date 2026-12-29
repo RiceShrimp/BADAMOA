@@ -422,6 +422,7 @@ tests/                 단위 · API · E2E
 
 - [docs/MANUAL.md](docs/MANUAL.md) — 사용 설명서: 화면마다 할 수 있는 것과 순서, 관리자 설정, 단축키 (앱의 **설명서**에서도 봄)
 - [docs/TEMPLATE_GUIDE.md](docs/TEMPLATE_GUIDE.md) — 템플릿 가이드: 팀의 학습 코드를 모델 종류로 만들어 확인하고 올리는 방법
+- [docs/MODULES.md](docs/MODULES.md) — 모듈: 밖에서 만든 라벨링 프로그램을 설치 파일로 붙이는 방법과 규격
 - [CHANGELOG.md](CHANGELOG.md) — 버전별 변경 (앱 안의 릴리즈 노트와 같은 내용)
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — 목표, 설계 원칙, 구조
 - [docs/ROADMAP.md](docs/ROADMAP.md) — 단계별 계획과 체크리스트

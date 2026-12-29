@@ -66,6 +66,20 @@ BUILTIN_JOB_TYPES: dict[str, JobTypeSpec] = {
             params_schema={"type": "object", "properties": {"clean": {"type": "boolean", "default": False}}},
         ),
         JobTypeSpec(
+            type="data.videos",
+            title="영상 살펴보기",
+            description="폴더의 영상이 몇 개이고 얼마나 긴지 재서, 가져오면 이미지가 몇 장쯤 나올지 알려 줍니다.",
+            hidden=True,
+            params_schema={"type": "object", "properties": {"path": {"type": "string"}}},
+        ),
+        JobTypeSpec(
+            type="data.frames",
+            title="영상에서 뽑은 이미지 정리",
+            description="영상에서 뽑은 이미지 가운데 어느 데이터셋도 쓰지 않는 것을 노드에서 지웁니다.",
+            hidden=True,
+            params_schema={"type": "object", "properties": {"folders": {"type": "array", "default": []}}},
+        ),
+        JobTypeSpec(
             type="system.info",
             title="시스템 정보",
             description="노드의 OS, CPU, 메모리, 디스크, GPU, 드라이버 정보를 수집합니다.",
@@ -81,7 +95,7 @@ BUILTIN_JOB_TYPES: dict[str, JobTypeSpec] = {
         JobTypeSpec(
             type="data.import",
             title="데이터셋 가져오기",
-            description="노드에 있는 YOLO/COCO 형식 데이터셋을 복사 없이 등록합니다.",
+            description="노드에 있는 YOLO/COCO 형식 데이터셋을 복사 없이 등록합니다. 영상 폴더는 이미지를 뽑아 등록합니다.",
             hidden=True,
             params_schema={
                 "type": "object",
@@ -102,6 +116,8 @@ BUILTIN_JOB_TYPES: dict[str, JobTypeSpec] = {
                     "resume": {"type": "string", "default": ""},
                     # read every file, even those the project holds unchanged (same path, size and modification time)
                     "full_read": {"type": "boolean", "default": False},
+                    # a folder of videos: every, skip_same, max_frames, start, end (``badamoa.video.DEFAULTS``)
+                    "video": {"type": "object"},
                 },
             },
         ),
@@ -116,6 +132,7 @@ BUILTIN_JOB_TYPES: dict[str, JobTypeSpec] = {
                     "release_id": {"type": "string"},
                     "format": {"type": "string", "default": "yolo"},  # yolo | coco | imagefolder
                     "images": {"type": "boolean", "default": True},  # False: the labels only
+                    "paint": {"type": "boolean", "default": True},  # places to hide painted grey (else hidden.json)
                     "task": {"type": "string", "default": "detect"},
                 },
             },
@@ -171,6 +188,25 @@ BUILTIN_JOB_TYPES: dict[str, JobTypeSpec] = {
                     "split": {"type": "string"},
                     "splits": {"type": "array"},  # an evaluation of several, one after the other
                     "class_ids": {"type": "array"},
+                },
+            },
+        ),
+        JobTypeSpec(
+            type="module.run",
+            title="모듈 작업",
+            description="설치한 모듈을 서버에서 돌립니다: 할 수 있는 것을 묻거나(describe), 버전의 이미지에 돌립니다(run).",
+            hidden=True,
+            params_schema={
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "action": {"type": "string"},  # describe | run
+                    "module": {"type": "object"},  # name, title, version, sha256, entrypoint
+                    "environment": {"type": "object"},
+                    "run_id": {"type": "string"},
+                    "release_id": {"type": "string"},
+                    "request": {"type": "object"},  # models, labels, compare, settings
+                    "gpus": {"type": "integer", "default": 0},  # how many were reserved for it (0: it sees none)
                 },
             },
         ),

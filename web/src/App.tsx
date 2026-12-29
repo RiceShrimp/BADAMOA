@@ -338,7 +338,7 @@ function Shell({
           {page === "datasets" && <Datasets sub={sub} arg={arg} isAdmin={isAdmin} />}
           {page === "labeling" && <Labeling setId={sub} arg={arg} />}
           {page === "review" && <Review sub={sub} arg={arg} />}
-          {page === "autolabel" && <Autolabel sub={sub} arg={arg} />}
+          {page === "autolabel" && <Autolabel sub={sub} arg={arg} user={user.username} isAdmin={isAdmin} />}
           {page === "training" && <Training runId={sub} arg={arg} />}
           {page === "models" && <Models modelId={sub} arg={arg} isAdmin={isAdmin} />}
           {page === "pipelines" && <Pipelines sub={sub} arg={arg} />}

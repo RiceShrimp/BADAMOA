@@ -905,7 +905,7 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
                 <span className="thumb-image">
                   {item.thumb_url ? (
                     <Shot
-                      shot={{ url: item.thumb_url, width: item.width, height: item.height, boxes: item.boxes }}
+                      shot={{ url: item.thumb_url, width: item.width, height: item.height, boxes: item.boxes, hidden: item.hidden }}
                       colorOf={colorOf}
                       task={task}
                       boxes={showBoxes}

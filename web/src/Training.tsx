@@ -224,7 +224,7 @@ function RunList({
         }
       />
 
-      {creating && (
+      {creating && projectId && (
         <NewRun
           projectId={projectId}
           task={task}
@@ -540,6 +540,8 @@ const VAL_SOURCE: Record<string, string> = {
   release: "버전의 val split",
   test: "버전의 test split",
   holdout: "train에서 떼어 냄",
+  video: "train에서 영상째로 떼어 냄",
+  "video-end": "영상의 뒤쪽을 떼어 냄",
   train: "train으로 검증 (지표가 높게 나옴)",
 };
 
@@ -673,7 +675,7 @@ function RunView({ runId }: { runId: string }) {
   }
   const items = run.export.items ?? {};
   const excluded = run.export.excluded ?? {};
-  const leftOut = (excluded.unlabelled ?? 0) + (excluded.partial ?? 0) + (excluded.missing ?? 0);
+  const leftOut = (excluded.unlabelled ?? 0) + (excluded.partial ?? 0) + (excluded.missing ?? 0) + (excluded.over_half ?? 0) + (excluded.unreadable ?? 0);
   const classRows = [...run.class_metrics].sort((a, b) => classScore(b) - classScore(a));
   // Basic settings and anything the user changed; detailed settings left at their default are folded.
   const shownSettings = run.settings.filter((s) => !s.advanced || s.changed);
@@ -845,10 +847,18 @@ function RunView({ runId }: { runId: string }) {
                       excluded.unlabelled ? `라벨 없음 ${excluded.unlabelled}` : "",
                       excluded.partial ? `일부 클래스만 라벨 ${excluded.partial}` : "",
                       excluded.missing ? `파일 없음 ${excluded.missing}` : "",
+                      excluded.over_half ? `절반 넘게 가려야 함 ${excluded.over_half}` : "",
+                      excluded.unreadable ? `칠하려고 열지 못함 ${excluded.unreadable}` : "",
                     ]
                       .filter(Boolean)
                       .join(" · ")}
               </dd>
+              {(run.export.painted ?? 0) > 0 && (
+                <>
+                  <dt>회색으로 칠함</dt>
+                  <dd>{run.export.painted?.toLocaleString()}장 (애매한 곳을 칠한 사본, 원본은 그대로)</dd>
+                </>
+              )}
               {(run.export.as_background ?? 0) > 0 && (
                 <>
                   <dt>배경으로 넣음</dt>

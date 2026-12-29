@@ -52,11 +52,12 @@ from .catalog_models import (
 )
 from .db import write_lock
 from .models import Job, User
+from .module_models import ModuleRun, ModuleRunItem
 from .services import ServiceError
 from .train_models import ModelJob, ModelVersion, Pipeline, PipelineRun, Run, Sweep
 
 CHUNK = 800  # values bound at once; SQLite takes up to 999
-JOB_WHAT = {"train.run": "학습", "data.export": "내려받기", "data.sync": "서버로 이미지 보내기"}
+JOB_WHAT = {"train.run": "학습", "data.export": "내려받기", "data.sync": "서버로 이미지 보내기", "module.run": "모듈 실행"}
 OP_WHAT = {"eval": "평가", "autolabel": "오토라벨", "export": "모델 내보내기", "predict": "모델 테스트"}
 
 
@@ -233,7 +234,9 @@ def _remap(db: Session, table: Table, where: Any, items: dict[int, int], revisio
         for row in rows:
             row["item_id"] = items[row["item_id"]]
             if revisions is not None:
-                row["revision_id"] = revisions.get(row["revision_id"], row["revision_id"])
+                for key in ("revision_id", "applied_id"):  # applied_id: what a module's run put in for the image
+                    if row.get(key) is not None:
+                        row[key] = revisions.get(row[key], row[key])
         db.execute(delete(table).where(*condition))
         db.execute(insert(table), rows)
         moved += len(rows)
@@ -286,6 +289,7 @@ def _copy_images(
             bytes=item.bytes,
             site=item.site,
             camera=item.camera,
+            frame_ms=item.frame_ms,
             location_id=item.location_id,
             rel_path=item.rel_path,
             mtime_ns=item.mtime_ns,
@@ -324,6 +328,8 @@ def _copy_images(
                 state=rev.state,
                 box_count=rev.box_count,
                 boxes=rev.boxes,
+                hidden=rev.hidden or [],
+                hidden_count=rev.hidden_count or 0,
                 labelled_class_ids=rev.labelled_class_ids,
                 digest=rev.digest,
                 batch_id=rev.batch_id,
@@ -436,7 +442,7 @@ def _settle_spaces(db: Session, dataset: Dataset, source_id: str, target_id: str
             update(Release).where(Release.dataset_id == dataset.id, Release.label_space_id == old).values(label_space_id=new)
         )
         moved = db.execute(
-            select(LabelRevision.id, LabelRevision.state, LabelRevision.boxes)
+            select(LabelRevision.id, LabelRevision.state, LabelRevision.boxes, LabelRevision.hidden)
             .join(Item, Item.id == LabelRevision.item_id)
             .where(Item.project_id == target_id, LabelRevision.label_space_id == old)
         ).all()
@@ -445,7 +451,10 @@ def _settle_spaces(db: Session, dataset: Dataset, source_id: str, target_id: str
                 update(LabelRevision.__table__)
                 .where(LabelRevision.__table__.c.id == bindparam("rid"))
                 .values(label_space_id=new, digest=bindparam("fingerprint")),
-                [{"rid": rid, "fingerprint": catalog._digest(new, state, boxes or [])} for rid, state, boxes in chunk],
+                [
+                    {"rid": rid, "fingerprint": catalog._digest(new, state, boxes or [], hidden)}
+                    for rid, state, boxes, hidden in chunk
+                ],
             )
     for space in unused:
         db.delete(space)
@@ -490,6 +499,9 @@ def move(db: Session, user: User, dataset_id: str, project_id: str, name: str = 
         _remap(db, QaDismissal.__table__, QaDismissal.__table__.c.dataset_id == dataset.id, item_map, rev_map)
         ops = select(ModelJob.id).where(ModelJob.release_id.in_(_releases(dataset)))
         _remap(db, ItemPrediction.__table__, ItemPrediction.__table__.c.op_id.in_(ops), item_map)
+        module_runs = select(ModuleRun.id).where(ModuleRun.dataset_id == dataset.id)
+        read = ModuleRunItem.__table__
+        _remap(db, read, read.c.run_id.in_(module_runs), item_map, rev_map)
     dropped = _leave_behind(db, copied, rev_map) if copied else 0
     alone = [i for i in items if i not in item_map]
     for chunk in _chunks(alone):
@@ -502,6 +514,7 @@ def move(db: Session, user: User, dataset_id: str, project_id: str, name: str = 
     batches = select(Release.batch_id).where(Release.dataset_id == dataset.id, Release.batch_id.is_not(None))
     db.execute(update(Batch).where(Batch.id.in_(batches)).values(project_id=target.id))
     db.execute(update(LabelSet).where(LabelSet.dataset_id == dataset.id).values(project_id=target.id))
+    db.execute(update(ModuleRun).where(ModuleRun.dataset_id == dataset.id).values(project_id=target.id))
     pipelines = db.scalars(select(Pipeline).where(Pipeline.dataset_id == dataset.id)).all()
     if pipelines:
         from . import pipelines as pipeline_names  # noqa: PLC0415  (it imports this module's neighbours)

@@ -7,11 +7,14 @@
     templates      template code fetched from the Hub (``cache/templates/<sha256>``)
     template_data  what template code keeps between runs, mostly pretrained weights (``cache/template-data/<name>``)
     runs           work folders of jobs (a finished run leaves nothing; a stopped or failed one stays for continuing)
+    painted        copies of images with their places to hide painted grey (``cache/painted``)
+    frames         pictures taken from videos: registered originals (``frames``), listed so an admin sees what they are,
+                   never removed here
     uv             uv's download cache, which builds the virtual environments (the server user's, shared;
                    the node's own in the work folder when uv's is on another disk)
 
-Everything but images, Docker images and uv's own cache is in the node's work folder (``places``); what is
-still in a folder the node used before (its home) is listed too, with its own ``path``.
+Everything but images, pictures from videos, Docker images and uv's own cache is in the node's work folder
+(``places``); what is still in a folder the node used before (its home) is listed too, with its own ``path``.
 
 The node sends the report with a heartbeat after measuring; the Hub adds what each item belongs to
 and whether a job uses it now, and asks the node to remove items (``clean``).
@@ -28,9 +31,9 @@ from pathlib import Path
 from typing import Any
 
 from badamoa.core import sysinfo
-from badamoa.node import cache, containers, envs, places
+from badamoa.node import cache, containers, envs, frames, paint, places
 
-KINDS = ("images", "envs", "containers", "models", "templates", "template_data", "runs", "uv")
+KINDS = ("images", "envs", "containers", "models", "templates", "template_data", "runs", "painted", "frames", "uv")
 
 
 def _iso(seconds: float | None) -> str | None:
@@ -118,7 +121,7 @@ def _placed(item: dict[str, Any], path: Path, in_work: bool) -> dict[str, Any]:
     return item if in_work else {**item, "path": str(path)}  # still where the node kept it before
 
 
-def measure(home: Path, cache_root: Path) -> dict[str, Any]:
+def measure(home: Path, cache_root: Path, data_root: Path | None = None) -> dict[str, Any]:
     """The report: per kind its items (with sizes) or its total, and the free space of the disks involved."""
     started = time.monotonic()
     where = places.of(home)
@@ -166,6 +169,12 @@ def measure(home: Path, cache_root: Path) -> dict[str, Any]:
             for f, in_work in _in_every_root(where, kind)
         ]
         kinds[kind] = {"path": str(folder), "items": items}
+    size, files = paint.usage(where.everywhere("cache", "painted"))
+    if files:
+        kinds["painted"] = {"path": str(where.painted), "bytes": size, "files": files}
+    taken = frames.listing(home, data_root)
+    if taken:
+        kinds["frames"] = {"path": str((data_root or Path(taken[0]["path"]).parents[1]) / frames.FRAMES), "items": taken}
     uv = uv_cache_dir(where)
     if uv is not None and uv.is_dir():  # no uv here (yet): nothing to show
         size, files, shared = _size(uv)
@@ -240,6 +249,10 @@ def clean(
         freed = max(0, before - after)
         log(f"uv 캐시에서 쓰지 않는 것을 정리했습니다 ({freed / 1024**2:,.0f} MB). 가상환경은 그대로입니다.")
         return {"removed": 1 if freed else 0, "bytes": freed}
+    if kind == "painted":  # a training under way has links of its own
+        removed, freed = paint.sweep(there.everywhere("cache", "painted"), 0)
+        log(f"칠한 사본 {removed:,}개를 지웠습니다 ({freed / 1024**2:,.0f} MB). 필요할 때 원본으로 다시 만듭니다.")
+        return {"removed": removed, "bytes": freed}
     if kind == "containers":
         names = items or ([e["image"] for e in containers.listing(home)] if everything else [])
         for image in names:

@@ -74,3 +74,16 @@ def diff(before: list[list[float]], after: list[list[float]]) -> dict[str, list[
 
 def counts(changes: dict[str, list[Any]]) -> dict[str, int]:
     return {kind: len(changes[kind]) for kind in ("added", "removed", "moved", "reclassed")}
+
+
+def places(before: list[list[float]], after: list[list[float]]) -> dict[str, int]:
+    """How many places to hide came and went: the same place (and class) in both is neither."""
+    left = list(after)
+    removed = 0
+    for old in before:
+        same = next((new for new in left if int(new[0]) == int(old[0]) and _same_shape(old, new)), None)
+        if same is None:
+            removed += 1
+        else:
+            left.remove(same)
+    return {"added": len(left), "removed": removed}

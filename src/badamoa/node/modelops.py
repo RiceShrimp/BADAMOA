@@ -96,6 +96,7 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
                 ordered=True,  # numbered as the model numbers them
                 keep_splits=True,
                 symlinks=not (in_container and os.name == "nt"),
+                painted=where.painted,
             )
             summary = build(items, header["classes"], locations, work / "data", options)
             splits = list(params.get("splits") or [params.get("split") or "val"])
@@ -105,6 +106,10 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
             name = f"{header['dataset']} {header['version']}"
             counts = " · ".join(f"{split} {summary['items'][split]:,}장" for split in splits)
             print(f"{name} 버전의 {counts}으로 평가합니다.")
+            if summary.get("painted"):
+                print(f"애매한 곳을 회색으로 칠한 이미지 {summary['painted']:,}장 (학습할 때와 같음)")
+            if summary["excluded"].get("over_half"):
+                print(f"절반 넘게 가려야 해서 뺀 이미지 {summary['excluded']['over_half']:,}장")
             config.update(data=summary["data_yaml"], data_dir=str(work / "data"), split=splits[0])
         elif action == "predict":
             source = work / "inputs"

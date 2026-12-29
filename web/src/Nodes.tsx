@@ -63,6 +63,9 @@ export interface BoardNode {
   work_dir?: string; // as an admin set it ("" = the node picks)
   // environments, work folders and fetched files: the folder in use (nodes from 0.74.0)
   work?: { dir: string; auto: boolean; free_gb: number | null; error?: string; moving?: boolean } | null;
+  data_dir?: string; // as an admin set it ("" = the node picks)
+  // pictures taken from videos: the folder in use (nodes from 0.124.0)
+  data?: { dir: string; auto: boolean; free_gb: number | null; error?: string } | null;
   disk_alerts?: DiskAlert[]; // disks BADAMOA writes to there that are nearly full
   serve?: { port: number; addresses?: string[]; error?: string } | null;
   os?: string;
@@ -608,6 +611,30 @@ function WorkPlace({ node, value, onChange }: { node: BoardNode; value: string; 
   );
 }
 
+/** Where pictures taken from videos go: datasets' originals, never emptied with the rest. */
+function DataPlace({ node, value, onChange }: { node: BoardNode; value: string; onChange: (dir: string) => void }) {
+  const data = node.data;
+  return (
+    <>
+      <div className="field-label">영상에서 뽑은 이미지 위치</div>
+      <p className="muted small">
+        영상을 데이터셋으로 가져올 때 뽑은 이미지를 두는 곳입니다. 데이터셋의 원본이라 저장 공간 비우기나 노드 삭제로 지워지지 않습니다. 바꾸면
+        새 영상 폴더부터 새 위치에 두고, 이미 뽑은 것은 있던 곳에 남습니다.
+      </p>
+      <FolderPick node={node} title="영상에서 뽑은 이미지 위치" folder="badamoa-data" current={data} value={value} onChange={onChange} />
+      {data ? (
+        <div className="muted small">
+          지금 {data.dir}
+          {data.free_gb != null ? ` · 그 디스크 남은 공간 ${data.free_gb.toLocaleString()} GB` : ""}
+        </div>
+      ) : (
+        <div className="muted small">이 노드의 MOA는 0.124.0부터 영상을 가져올 수 있습니다.</div>
+      )}
+      {data?.error && <div className="small bad-text">{data.error}</div>}
+    </>
+  );
+}
+
 /** Where images received from other nodes are kept on this one: a disk, a typed folder, or the node's own pick. */
 function CachePlace({ node, value, onChange }: { node: BoardNode; value: string; onChange: (dir: string) => void }) {
   const cache = node.cache;
@@ -936,7 +963,7 @@ function DeleteNode({ node, onBack, onDone }: { node: BoardNode; onBack: () => v
       </ul>
       <label className="check">
         <input type="checkbox" checked={cleanup} onChange={(e) => setCleanup(e.target.checked)} />
-        서버에서도 MOA 지우기 <span className="muted small">— 서비스 등록 · 프로그램 · 설정. 데이터 폴더는 그대로</span>
+        서버에서도 MOA 지우기 <span className="muted small">— 서비스 등록 · 프로그램 · 설정. 데이터 폴더와 영상에서 뽑은 이미지는 그대로</span>
       </label>
       {cleanup && online && (
         <div className="remove-pick">
@@ -989,6 +1016,7 @@ function EditNode({ node, onClose }: { node: BoardNode; onClose: () => void }) {
   const [kept, setKept] = useState<number[]>(node.gpus.filter((g) => g.reserved).map((g) => g.index));
   const [cacheDir, setCacheDir] = useState(node.cache_dir ?? "");
   const [workDir, setWorkDir] = useState(node.work_dir ?? "");
+  const [dataDir, setDataDir] = useState(node.data_dir ?? "");
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -1038,6 +1066,7 @@ function EditNode({ node, onClose }: { node: BoardNode; onClose: () => void }) {
       )}
       <CachePlace node={node} value={cacheDir} onChange={setCacheDir} />
       <WorkPlace node={node} value={workDir} onChange={setWorkDir} />
+      <DataPlace node={node} value={dataDir} onChange={setDataDir} />
       {node.is_local && <p className="muted small">Hub가 있는 이 PC의 노드는 삭제할 수 없습니다. 쓰지 않으려면 비활성화하세요.</p>}
       {error && <div className="error">{error}</div>}
       <div className="modal-actions">
@@ -1055,7 +1084,10 @@ function EditNode({ node, onClose }: { node: BoardNode; onClose: () => void }) {
             run(() =>
               api(`/nodes/${node.id}`, {
                 method: "PATCH",
-                body: { name, roles, enabled, reserved_gpus: kept, cache_dir: cacheDir.trim(), work_dir: workDir.trim() },
+                body: {
+                  ...{ name, roles, enabled, reserved_gpus: kept, cache_dir: cacheDir.trim(), work_dir: workDir.trim() },
+                  data_dir: dataDir.trim(),
+                },
               }),
             )
           }

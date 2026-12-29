@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { AddClassesLine } from "./AddClasses";
 import type { LabelClass } from "./catalogTypes";
 
 /**
@@ -139,6 +140,7 @@ export function EditLayer({
   placing,
   drawClass,
   keypointCount,
+  plain = false,
   scale,
   ignore,
   colorOf,
@@ -167,6 +169,8 @@ export function EditLayer({
   drawClass: number;
   /** Pose: how many keypoints a new label gets. */
   keypointCount: number;
+  /** What is being drawn is a plain box whatever the task (a place to hide). */
+  plain?: boolean;
   /** Image pixels per screen pixel, so handles stay the same size on screen whatever the zoom. */
   scale: number;
   /** A pan is under way (space or the middle button): leave the pointer alone. */
@@ -200,8 +204,8 @@ export function EditLayer({
   const near = (p: Pt, q: Pt, radius = handleSize) =>
     Math.abs((p[0] - q[0]) * width) <= radius && Math.abs((p[1] - q[1]) * height) <= radius;
   const sel = selected != null && visible.has(selected) ? boxes[selected] : null;
-  const boxDrawing = drawing && task !== "segment";
-  const outlineDrawing = drawing && task === "segment";
+  const boxDrawing = drawing && (plain || task !== "segment");
+  const outlineDrawing = drawing && !plain && task === "segment";
 
   /** What is under the pointer: a point or a handle of the selected label, else the smallest label. */
   const hit = (p: Pt): { index: number; handle?: Handle; point?: number } | null => {
@@ -345,7 +349,7 @@ export function EditLayer({
         return;
       }
       const index = boxes.length - 1;
-      if (task === "pose" && keypointCount > 0) {
+      if (task === "pose" && !plain && keypointCount > 0) {
         const next = boxes.slice();
         next[index] = poseShape(made[0], made, keypointCount);
         onChange(next);
@@ -482,13 +486,17 @@ export function ClassPicker({
   current,
   colorOf,
   onPick,
+  onAdd,
 }: {
   classes: LabelClass[];
   current: number | null;
   colorOf: (id: number) => string;
   onPick: (id: number) => void;
+  /** Put new classes into the dataset's work in progress. */
+  onAdd: (names: string[]) => Promise<void>;
 }) {
   const [query, setQuery] = useState("");
+  const [adding, setAdding] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   // The class of the label just picked may be far down a long list: bring it into view.
   useEffect(() => {
@@ -517,8 +525,28 @@ export function ClassPicker({
             </button>
           );
         })}
-        {shown.length === 0 && <p className="muted small">맞는 클래스가 없습니다.</p>}
+        {shown.length === 0 && (
+          <p className="muted small">
+            {classes.length === 0 ? "이 데이터셋에는 아직 클래스가 없습니다. 찾을 것의 이름을 더하면 라벨을 달 수 있습니다." : "맞는 클래스가 없습니다."}
+          </p>
+        )}
       </div>
+      {adding || classes.length === 0 || (shown.length === 0 && query.trim()) ? (
+        <AddClassesLine
+          key={shown.length === 0 ? query.trim() : ""}
+          first={classes.length === 0}
+          start={shown.length === 0 ? query.trim() : ""}
+          onAdd={async (names) => {
+            await onAdd(names);
+            setAdding(false);
+            setQuery("");
+          }}
+        />
+      ) : (
+        <button type="button" className="link small" onClick={() => setAdding(true)}>
+          + 클래스 더하기
+        </button>
+      )}
     </div>
   );
 }

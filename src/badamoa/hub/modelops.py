@@ -260,6 +260,9 @@ def start_eval(
                 raise ServiceError(400, f"{node.name}에서 다른 서버의 이미지로 평가하려면 {need} 이상이어야 합니다.")
             transfers.check_route(holder, node)
             after = transfers.sync_job(db, user, release.id, node, via).id
+    why = training.cannot_hide(release, node)
+    if why:
+        raise ServiceError(400, why)
     if len(wanted) > 1 and not _since(node, SPLITS_SINCE):  # an older node would evaluate only the first
         need = ".".join(str(n) for n in SPLITS_SINCE)
         raise ServiceError(400, f"{node.name}에서 split 여럿을 한 번에 평가하려면 {need} 이상이어야 합니다.")
@@ -339,6 +342,8 @@ def places(db: Session, settings: HubSettings, model_id: str, kind: str, release
             why += training.fitting([node], env, gpus, registry.TRAINS)[1]
         except ServiceError as e:
             why.append(e.message)
+        if kind == "eval" and (cannot := training.cannot_hide(release, node)):
+            why.append(cannot)
         transfer = kind == "eval" and holders is not None and node.id not in holders
         if transfer and holder is not None:
             if not _since(node, EVAL_RECEIVED_SINCE):
@@ -575,7 +580,9 @@ def _running(db: Session, node: Node, job_id: str) -> tuple[ModelJob, ModelVersi
     return op, model
 
 
-def manifest(db: Session, node: Node, job_id: str, after: int = 0, limit: int = 2000) -> dict[str, Any]:
+def manifest(
+    db: Session, node: Node, job_id: str, after: int = 0, limit: int = 2000, paints: bool = False
+) -> dict[str, Any]:
     op, _ = _running(db, node, job_id)
     if op.kind == "autolabel":
         from . import autolabel
@@ -584,6 +591,7 @@ def manifest(db: Session, node: Node, job_id: str, after: int = 0, limit: int = 
     release = db.get(Release, op.release_id) if op.release_id else None
     if release is None:
         raise ServiceError(404, "이 작업은 버전을 쓰지 않습니다.")
+    training.require_painting(db, release, paints)
     return training.release_manifest(db, node, release, after, limit)
 
 

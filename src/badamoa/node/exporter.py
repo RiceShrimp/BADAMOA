@@ -5,6 +5,9 @@ revision); the image files live on this node. The export links the images into
 ``images/<split>/`` (no copy when the filesystem allows it) and writes the
 pinned labels to ``labels/<split>/``, so training always sees the labels the
 release recorded — not whatever label files sit next to the images today.
+
+An image with places to hide goes in as a copy with those painted grey (``paint``); the
+registered file is never written to.
 """
 
 from __future__ import annotations
@@ -16,6 +19,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from badamoa.node import paint
 
 SPLITS = ("train", "val", "test")
 
@@ -33,6 +38,7 @@ class ExportOptions:
     # ``classes`` in the order given, not the release's: an evaluation numbers them as the model does (a model of
     # another dataset may know the same classes in another order)
     ordered: bool = False
+    painted: Path | None = None  # where copies with places to hide painted are kept (none: beside ``out``)
 
 
 def _chosen(all_ids: list[int], options: ExportOptions) -> list[int]:
@@ -55,11 +61,12 @@ def select_boxes(item: dict[str, Any], keep: dict[int, int], options: ExportOpti
     state = item["state"]
     whole = options.masks or options.points
     boxes = [[keep[int(b[0])], *(b[1:] if whole else b[1:5])] for b in item.get("boxes", []) if int(b[0]) in keep]
-    if state == "background":
-        return [], ""
+    looked = item.get("labelled_class_ids")
+    if state == "background" and (not looked or set(keep) <= set(looked)):
+        return [], ""  # (none noted: from before it was, looked at for all of them)
     if state == "unlabelled":
         return ([], "unlabelled") if options.unlabelled == "background" else (None, "unlabelled")
-    covered = set(item.get("labelled_class_ids") or keep)
+    covered = set(keep if looked is None else looked)  # an empty list: labels are there, but no class was looked for
     if not set(keep) <= covered:  # a missing box of an uncovered class does not mean "not there"
         return (boxes, "partial") if options.unlabelled == "background" else (None, "partial")
     return boxes, ""
@@ -104,6 +111,15 @@ def _place(source: Path, target: Path, symlinks: bool = True) -> str:
             continue
     shutil.copy2(source, target)
     return "copy"
+
+
+def _paint(item: dict[str, Any], locations: dict[str, str], kept: Path) -> paint.Painted | None:
+    """The copy of an image to train on when some of it is to be hidden (None: nothing is). Every label of the image
+    keeps its place visible, also one of a class left out of this training."""
+    source = _registered(item, locations) if item.get("hidden") else None
+    if source is None:
+        return None
+    return paint.painted(source, item["sha256"], item["hidden"], item.get("boxes") or [], kept)
 
 
 def _label_line(row: list[float], masks: bool, points: int = 0) -> str:
@@ -183,22 +199,32 @@ def build(
     methods: dict[str, int] = {}
     box_total = 0
     registered: dict[str, str] = {}  # exported file stem → the registered path, to name images in results
-    for item, split, boxes in selected:
-        root = Path(locations.get(str(item.get("location_id")), "")).expanduser()
-        source = root / item["rel_path"]
-        try:
-            ok = source.is_file() and source.stat().st_size == item["bytes"]
-        except OSError:
-            ok = False
-        if not ok:  # moved, deleted or replaced since it was registered
+    kept = options.painted or out.with_name(f"{out.name}-painted")
+    painted = 0
+
+    def look(entry: tuple[dict[str, Any], str, list[list[float]]]) -> paint.Painted | None:
+        return _paint(entry[0], locations, kept)
+
+    hiding = any(item.get("hidden") for item, _, _ in selected)
+    stream = paint.each(selected, look, _say_painted) if hiding else ((entry, None) for entry in selected)
+    for (item, split, boxes), copy in stream:
+        source = _registered(item, locations)
+        if source is None:  # moved, deleted or replaced since it was registered
             excluded["missing"] += 1
             continue
+        if copy is not None and copy.why:
+            excluded[copy.why] = excluded.get(copy.why, 0) + 1
+            continue
+        if copy is not None and copy.path is not None:
+            source = copy.path
+            painted += 1
         stem = item["sha256"]
         image = out / "images" / split / f"{stem}{source.suffix.lower()}"
         label = out / "labels" / split / f"{stem}.txt"
         image.parent.mkdir(parents=True, exist_ok=True)
         label.parent.mkdir(parents=True, exist_ok=True)
-        method = _place(source, image, options.symlinks)
+        # a painted copy is never linked by its path: the kept one may go while the training still reads
+        method = _place(source, image, options.symlinks and not (copy is not None and copy.path))
         methods[method] = methods.get(method, 0) + 1
         label.write_text("".join(_label_line(row, options.masks, points) for row in boxes), encoding="utf-8")
         registered[stem] = item["rel_path"]
@@ -232,7 +258,12 @@ def build(
         "val_source": val_source,
         "files": methods,
         "data_yaml": str(out / "data.yaml"),
+        **({"painted": painted} if hiding else {}),  # images that go in with places painted grey
     }
+
+
+def _say_painted(done: int) -> None:
+    print(f"애매한 곳을 회색으로 칠하는 중: {done:,}장", flush=True)
 
 
 def build_imagefolder(
@@ -383,6 +414,19 @@ def _area(points: list[float]) -> float:
     return abs(sum(xs[i] * ys[i - 1] - xs[i - 1] * ys[i] for i in range(len(xs)))) / 2
 
 
+def _pixels(centre: float, size: float, side: int) -> tuple[float, float]:
+    """Where a box starts and how long it is, in pixels of a side: to two places, or as many more as it takes for the
+    very same label to come back from them (on a small image two places say less than the label does)."""
+    start = length = 0.0
+    for places in range(2, 7):
+        start, length = round((centre - size / 2) * side, places), round(size * side, places)
+        if not side:
+            break
+        if (round((start + length / 2) / side, 6), round(length / side, 6)) == (round(centre, 6), round(size, 6)):
+            break
+    return start, length
+
+
 def write_archive(
     items: Iterable[dict[str, Any]],
     header: dict[str, Any],
@@ -391,8 +435,12 @@ def write_archive(
     task: str = "detect",
     images: bool = True,
     progress: Any = None,
+    painting: Path | None = None,
 ) -> dict[str, Any]:
     """Write a release as a zip: ``yolo``, ``coco`` or ``imagefolder``; with ``images=False`` the labels only.
+
+    ``painting``: images with places to hide go in painted (as a training gets them), their copies kept in this
+    folder. Without it the images are as registered, and ``hidden.json`` says which places of each are to be hidden.
 
     Every zip has ``files.csv`` (split, path in the zip, sha256, the registered path) to match
     labels to images, and a ``README.txt``. Items without a split go to train.
@@ -413,8 +461,16 @@ def write_archive(
     rows = csv.writer(listing)
     rows.writerow(["split", "file", "sha256", "registered_path"])
     target.parent.mkdir(parents=True, exist_ok=True)
+    painted = 0
+    covered: dict[str, list[dict[str, Any]]] = {}  # path in the zip → places to hide, when they are not painted
+
+    def look(item: dict[str, Any]) -> paint.Painted | None:
+        if painting is None or not images or item["state"] == "unlabelled":
+            return None
+        return _paint(item, header["locations"], painting)
+
     with zipfile.ZipFile(target, "w", allowZip64=True) as bundle:
-        for n, item in enumerate(items, 1):
+        for n, (item, copy) in enumerate(paint.each(items, look), 1):
             if progress and n % 500 == 0:
                 progress(n)
             boxes = [r for r in item.get("boxes") or [] if int(r[0]) in number]
@@ -425,9 +481,15 @@ def write_archive(
             if images and source is None:
                 skipped["missing"] += 1
                 continue
+            if copy is not None and copy.why:
+                skipped[copy.why] = skipped.get(copy.why, 0) + 1
+                continue
             split = item.get("split") if item.get("split") in SPLITS else "train"
             unsplit += item.get("split") not in SPLITS
             original = Path(item["rel_path"]).name
+            if copy is not None and copy.path is not None:
+                source, painted = copy.path, painted + 1
+                original = f"{Path(original).stem}.jpg"
             name = original
             if name.lower() in taken.setdefault(split, set()):  # the same name in another folder
                 name = f"{Path(original).stem}-{item['sha256'][:8]}{Path(original).suffix}"
@@ -445,12 +507,15 @@ def write_archive(
                 bundle.writestr(f"labels/{split}/{Path(name).stem}.txt", lines, compress_type=zipfile.ZIP_DEFLATED)
             elif fmt == "coco":
                 w, h = int(item.get("width") or 0), int(item.get("height") or 0)
+                if copy is not None and copy.path is not None:
+                    w, h = copy.size  # a photo stored on its side is upright in its painted copy
                 bucket = coco.setdefault(split, {"images": [], "annotations": []})
                 image_id = len(bucket["images"]) + 1
                 bucket["images"].append({"id": image_id, "file_name": name, "width": w, "height": h})
                 for r in boxes:
                     cx, cy, bw, bh = (float(v) for v in r[1:5])
-                    box = [round((cx - bw / 2) * w, 2), round((cy - bh / 2) * h, 2), round(bw * w, 2), round(bh * h, 2)]
+                    (x, across), (y, down) = _pixels(cx, bw, w), _pixels(cy, bh, h)
+                    box = [x, y, across, down]
                     note: dict[str, Any] = {
                         "id": len(bucket["annotations"]) + 1,
                         "image_id": image_id,
@@ -466,6 +531,8 @@ def write_archive(
             if images:
                 bundle.write(source, path, compress_type=zipfile.ZIP_STORED)  # images are compressed already
             rows.writerow([split, path, item["sha256"], item["rel_path"]])
+            if item.get("hidden") and not (images and painting is not None):
+                covered[path] = [{"class": names.get(int(b[0])), "box": b[1:5]} for b in item["hidden"]]
             counts[split] = counts.get(split, 0) + 1
 
         if not counts:
@@ -482,6 +549,10 @@ def write_archive(
             for split, bucket in coco.items():
                 text = json.dumps({**bucket, "categories": categories}, ensure_ascii=False)
                 bundle.writestr(f"annotations/instances_{split}.json", text, compress_type=zipfile.ZIP_DEFLATED)
+        if covered:
+            said = {"box": "cx, cy, w, h (이미지 크기에 대한 비율, 보이는 방향)", "images": covered}
+            text = json.dumps(said, ensure_ascii=False)
+            bundle.writestr("hidden.json", text, compress_type=zipfile.ZIP_DEFLATED)
         bundle.writestr("files.csv", listing.getvalue(), compress_type=zipfile.ZIP_DEFLATED)
         what = "" if images else " (라벨만 — 이미지는 files.csv의 registered_path)"
         readme = [
@@ -491,10 +562,24 @@ def write_archive(
             f"클래스 {len(ordered)}개: " + ", ".join(ordered),
             f"빠진 항목: 미라벨 {skipped['unlabelled']}개, 파일이 바뀌었거나 없음 {skipped['missing']}개",
         ]
+        if painted:
+            readme.append(f"애매한 곳을 회색으로 칠한 이미지: {painted}개 (파일은 .jpg, files.csv의 sha256은 원본의 것)")
+        if skipped.get("over_half") or skipped.get("unreadable"):
+            over, bad = skipped.get("over_half", 0), skipped.get("unreadable", 0)
+            readme.append(f"칠할 곳 때문에 뺀 이미지: 절반 넘게 가려야 함 {over}개, 읽지 못함 {bad}개")
+        if covered:
+            readme.append(f"가릴 곳이 있는 이미지 {len(covered)}개는 칠하지 않았습니다. 그 자리는 hidden.json에 있습니다.")
         if unsplit:
             readme.append(f"split이 없던 {unsplit}개는 train에 넣었습니다.")
+        if header.get("videos") and (unsplit or not counts.get("val")):
+            readme.append(
+                f"영상 {header['videos']}개에서 뽑은 이미지입니다. 같은 영상의 화면은 서로 거의 같으므로, train과 val은 "
+                "이미지마다가 아니라 영상 단위로 나누세요. 어느 영상인지는 files.csv의 registered_path 맨 앞 폴더로 압니다. "
+                "MOA에서는 새 버전을 만들 때 '같은 영상끼리'로 나눕니다."
+            )
         bundle.writestr("README.txt", "\n".join(readme) + "\n", compress_type=zipfile.ZIP_DEFLATED)
-    return {"counts": counts, "skipped": skipped, "unsplit": unsplit, "classes": ordered}
+    more = {k: v for k, v in (("painted", painted), ("covered", len(covered))) if v}
+    return {"counts": counts, "skipped": skipped, "unsplit": unsplit, "classes": ordered, **more}
 
 
 def run_download(params: dict[str, Any]) -> dict[str, Any]:
@@ -509,7 +594,9 @@ def run_download(params: dict[str, Any]) -> dict[str, Any]:
     if not (hub and token and job_id and home):
         raise RuntimeError("이 작업은 Node Agent가 실행해야 합니다.")
     fmt, images, task = params.get("format", "yolo"), bool(params.get("images", True)), params.get("task", "detect")
-    work = places.of(Path(home).resolve()).runs / job_id
+    where = places.of(Path(home).resolve())
+    work = where.runs / job_id
+    painting = where.painted if params.get("paint", True) else None
     shutil.rmtree(work, ignore_errors=True)
     base = f"/api/agent/jobs/{job_id}/export"
     with httpx.Client(base_url=hub, headers={"Authorization": f"Bearer {token}"}, timeout=120) as client:
@@ -519,8 +606,9 @@ def run_download(params: dict[str, Any]) -> dict[str, Any]:
         kind = "이미지 포함" if images else "라벨만"
         print(f"{header['dataset']} {header['version']} → {fmt} ({kind})", flush=True)
         summary = write_archive(
-            items, header, archive, fmt, task, images, progress=lambda n: print(f"{n:,}개 담음", flush=True)
-        )
+            items, header, archive, fmt, task, images, progress=lambda n: print(f"{n:,}개 담음", flush=True),
+            painting=painting,
+        )  # fmt: skip
         size = archive.stat().st_size
         split_text = ", ".join(f"{s} {n}" for s, n in summary["counts"].items())
         print(f"zip {size / 1024**2:.1f} MB · {split_text}", flush=True)

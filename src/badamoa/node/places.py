@@ -5,6 +5,7 @@
     <work>/cache/models            model weights fetched for evaluations, exports, tests and continued training
     <work>/cache/templates         template code fetched from the Hub
     <work>/cache/template-data     what template code keeps between runs (pretrained weights)
+    <work>/cache/painted           copies of images with their places to hide painted grey (``paint``)
     <work>/cache/wheels, ultralytics
     <work>/uv-cache                the node's own uv cache (``envs.uv_env``): it goes with the node
 
@@ -175,6 +176,10 @@ class Places:
     @property
     def template_data(self) -> Path:
         return self.work / "cache" / "template-data"
+
+    @property
+    def painted(self) -> Path:
+        return self.work / "cache" / "painted"
 
     @property
     def wheels(self) -> Path:

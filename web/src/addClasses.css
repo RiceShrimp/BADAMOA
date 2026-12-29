@@ -1,0 +1,13 @@
+/* 클래스 더하기 */
+.add-classes {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+}
+.no-classes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  justify-content: space-between;
+}

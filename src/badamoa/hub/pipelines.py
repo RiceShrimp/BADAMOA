@@ -41,6 +41,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from badamoa import video
 from badamoa.core import tasks as task_names
 from badamoa.core.protocol import TERMINAL_STATUSES
 
@@ -460,8 +461,8 @@ def _clean_import(db: Session, dataset: Dataset | None, config: dict[str, Any], 
     if not path:
         raise ServiceError(400, "가져오기: 서버의 폴더 경로를 적으세요.")
     fmt = str(config.get("format") or "auto")
-    if fmt not in ("auto", "yolo", "coco", "imagefolder"):
-        raise ServiceError(400, "가져오기 형식은 auto, yolo, coco, imagefolder 중 하나입니다.")
+    if fmt not in catalog.IMPORT_FORMATS:
+        raise ServiceError(400, f"가져오기 형식은 {', '.join(catalog.IMPORT_FORMATS)} 중 하나입니다.")
     unlabelled = str(config.get("unlabelled") or "auto")
     if unlabelled not in UNLABELLED:
         raise ServiceError(400, "라벨 파일이 없는 이미지는 auto · background · unlabelled 중 하나입니다.")
@@ -472,6 +473,11 @@ def _clean_import(db: Session, dataset: Dataset | None, config: dict[str, Any], 
         "full_read": bool(config.get("full_read")),
         "unlabelled": unlabelled,
     }
+    if fmt == "video" or config.get("video"):
+        try:
+            out["video"] = video.clean(config.get("video"))
+        except ValueError as e:
+            raise ServiceError(400, f"가져오기: {e}") from e
     classes = config.get("classes") or []
     if isinstance(classes, str):
         classes = classes.replace("\n", ",").split(",")
@@ -1316,6 +1322,7 @@ def _begin(
             db, owner, project_id=dataset.project_id, node_id=c["node_id"], path=c["path"], dataset=dataset.name,
             version=version, fmt=c.get("format", "auto"), full_read=bool(c.get("full_read")), via=via,
             unlabelled=c.get("unlabelled", "auto"), classes=c.get("classes") or None, note=c.get("note", ""),
+            video=c.get("video"),
         )  # fmt: skip
         refs = {"job_id": job.id, "version": version}
     elif kind == "check":

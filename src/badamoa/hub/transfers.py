@@ -280,7 +280,8 @@ def on_job_finished(db: Session, job: Job) -> None:
         return
     # It failed or was stopped: the trainings (evaluations, 오토라벨) waiting for it cannot start.
     reason = job.error or ("취소되었습니다." if job.status == "canceled" else "실패했습니다.")
-    for waiting in db.scalars(select(Job).where(Job.type.in_(("train.run", "model.run")), Job.status == "queued")):
+    kinds = ("train.run", "model.run", "module.run")
+    for waiting in db.scalars(select(Job).where(Job.type.in_(kinds), Job.status == "queued")):
         if (waiting.requirements or {}).get("after") == job.id:
             action = (waiting.params or {}).get("action")
             what = "학습을" if waiting.type == "train.run" else "오토라벨을" if action == "autolabel" else "작업을"

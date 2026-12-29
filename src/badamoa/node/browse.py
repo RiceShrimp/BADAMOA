@@ -1,8 +1,8 @@
 """This machine's folders for the Hub's "pick a folder" dialog: names and counts, never file contents.
 
 An empty path gives the places to start from (drives on Windows; ``/``, the home folder and
-mounted disks elsewhere). A folder gives its sub-folders, how many images sit directly in it,
-and what dataset layout it looks like (YOLO, COCO, one folder per class) so the right one is easy to spot.
+mounted disks elsewhere). A folder gives its sub-folders, how many images and videos sit directly in it, and what
+dataset layout it looks like (YOLO, COCO, one folder per class, videos) so the right one is easy to spot.
 """
 
 from __future__ import annotations
@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any
 
 import psutil
+
+from badamoa.video import SUFFIXES  # of videos
 
 IMAGES = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
 MAX_FOLDERS = 500
@@ -101,7 +103,7 @@ def listing(path: str, hidden: bool = False) -> dict[str, Any]:
     if not folder.is_dir():
         raise ValueError(f"폴더가 아니거나 없습니다: {folder}")
     subfolders: list[Path] = []
-    images = 0
+    images = videos = 0
     try:
         with os.scandir(folder) as entries:
             for entry in entries:
@@ -112,6 +114,8 @@ def listing(path: str, hidden: bool = False) -> dict[str, Any]:
                         subfolders.append(Path(entry.path))
                     elif Path(entry.name).suffix.lower() in IMAGES:
                         images += 1
+                    elif Path(entry.name).suffix.lower() in SUFFIXES:
+                        videos += 1
                 except OSError:
                     continue
     except PermissionError as e:
@@ -127,6 +131,7 @@ def listing(path: str, hidden: bool = False) -> dict[str, Any]:
             for n, p in enumerate(shown)
         ],
         "images": images,
-        "guess": _guess(folder, subfolders),
+        "videos": videos,
+        "guess": _guess(folder, subfolders) or ("video" if videos and not images else ""),
         "truncated": len(subfolders) > MAX_FOLDERS,
     }

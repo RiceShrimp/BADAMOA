@@ -62,6 +62,7 @@ def ingest(db: Session, op: ModelJob, raw: bytes) -> int:
             select(Item.id, Item.sha256).where(Item.project_id == dataset.project_id, Item.sha256.in_(chunk))
         ).all()
         truths = _truths(db, release.id, [i for i, _ in items])
+        covers = _hidden(db, release.id, [i for i, _ in items])
         db.execute(
             delete(ItemPrediction).where(ItemPrediction.op_id == op.id, ItemPrediction.item_id.in_([i for i, _ in items]))
         )
@@ -80,7 +81,7 @@ def ingest(db: Session, op: ModelJob, raw: bytes) -> int:
                 labels.append([cls, *values])
                 scores.append(round(float(score), 4))
             # counted here (FiftyOne's way, ``_pairing``), not as the template counted them
-            counts = _stored(_pairing(labels, scores, truths.get(item_id, []), known))
+            counts = _stored(_pairing(labels, scores, truths.get(item_id, []), known, covers.get(item_id)))
             rows.append({"op_id": op.id, "item_id": item_id, **counts, "labels": labels, "scores": scores})
         if rows:
             db.execute(insert(ItemPrediction), rows)
@@ -160,14 +161,35 @@ def rule(
     return picked
 
 
+HIDDEN_SHARE = 0.5  # a prediction at least this much inside a place to hide is not judged
+
+
+def _in_hidden(box: list[float], hidden: list[list[float]]) -> bool:
+    """A prediction where the labels say something is that nobody could tell: no mistake of the labels."""
+    if len(box) < 5:
+        return False
+    x1, y1, x2, y2 = box[1] - box[3] / 2, box[2] - box[4] / 2, box[1] + box[3] / 2, box[2] + box[4] / 2
+    area = max(box[3] * box[4], 1e-12)
+    for _, cx, cy, w, h in (place[:5] for place in hidden):
+        across = max(0.0, min(x2, cx + w / 2) - max(x1, cx - w / 2))
+        if across * max(0.0, min(y2, cy + h / 2) - max(y1, cy - h / 2)) >= HIDDEN_SHARE * area:
+            return True
+    return False
+
+
 def _pairing(
-    predicted: list[list[float]], scores: list[float], truth: list[list[float]], known: set[int] | None = None
+    predicted: list[list[float]],
+    scores: list[float],
+    truth: list[list[float]],
+    known: set[int] | None = None,
+    hidden: list[list[float]] | None = None,
 ) -> dict[str, list[Any]]:
     """An image's predictions against its labels before any threshold, FiftyOne's way: each prediction is paired
     with the label its box overlaps most (IoU 0.5, whatever the classes, the surest prediction first).
     ``found``: labels paired with their class; ``extra``: (prediction, score) paired with none; ``reclass``:
     (label, score) paired with another class; ``missed``: (label, its share of the image) no prediction even
     touches (IoU under 0.1). ``known``: the classes the model learned, a label of another is not its to judge.
+    ``hidden``: the image's places to hide; a prediction there that no label backs is not counted.
     Classification (no box): the class it gives against the image's own."""
     out: dict[str, list[Any]] = {"found": [], "extra": [], "reclass": [], "missed": []}
     mine = [j for j, b in enumerate(truth) if b and (not known or int(b[0]) in known)]
@@ -188,6 +210,8 @@ def _pairing(
             if (overlap := _iou(predicted[i][1:5], truth[j][1:5])) >= best:
                 best, at = overlap, j
         if at is None:
+            if hidden and _in_hidden(predicted[i], hidden):
+                continue
             out["extra"].append((i, score[i]))
             continue
         left.remove(at)
@@ -208,6 +232,7 @@ def judge(
     truth: list[list[float]],
     counting: dict[str, float] | None = None,
     known: set[int] | None = None,
+    hidden: list[list[float]] | None = None,
 ) -> dict[str, list[int]]:
     """An image's mistakes as FiftyOne counts them (``_pairing``), at a threshold:
     ``extra``    a prediction paired with no label, the model sure of it (over ``conf``): a label may be missing;
@@ -221,7 +246,7 @@ def judge(
     conf, min_area = counting["conf"], counting["min_area"]
     reclass_conf = counting.get("reclass_conf", conf)
     missed_iou = counting.get("missed_iou", DEFAULT_RULE["missed_iou"])
-    paired = _pairing(predicted, scores, truth, known)
+    paired = _pairing(predicted, scores, truth, known, hidden)
     return {
         "found": paired["found"],
         "extra": [i for i, s in paired["extra"] if s > conf],
@@ -292,6 +317,23 @@ def _truths(db: Session, release_id: str, item_ids: list[int]) -> dict[int, list
     return out
 
 
+def _hidden(db: Session, release_id: str, item_ids: list[int]) -> dict[int, list[list[float]]]:
+    """The places to hide of those images of a version that have some."""
+    out: dict[int, list[list[float]]] = {}
+    for start in range(0, len(item_ids), CHUNK):
+        rows = db.execute(
+            select(ReleaseItem.item_id, LabelRevision.hidden)
+            .join(LabelRevision, LabelRevision.id == ReleaseItem.revision_id)
+            .where(
+                ReleaseItem.release_id == release_id,
+                ReleaseItem.item_id.in_(item_ids[start : start + CHUNK]),
+                LabelRevision.hidden_count > 0,
+            )
+        )
+        out.update({item_id: places or [] for item_id, places in rows})
+    return out
+
+
 def _known(db: Session, op: ModelJob) -> set[int]:
     job = db.get(Job, op.job_id) if op.job_id else None
     return {int(c) for c in ((job.params or {}).get("class_ids") or [])} if job is not None else set()
@@ -304,9 +346,10 @@ def recount(db: Session, op: ModelJob) -> int:
         select(ItemPrediction.item_id, ItemPrediction.labels, ItemPrediction.scores).where(ItemPrediction.op_id == op.id)
     ).all()
     truths = _truths(db, op.release_id or "", [item_id for item_id, *_ in rows])
+    covers = _hidden(db, op.release_id or "", [item_id for item_id, *_ in rows])
     changed = []
     for item_id, labels, scores in rows:
-        paired = _pairing(labels or [], scores or [], truths.get(item_id, []), known)
+        paired = _pairing(labels or [], scores or [], truths.get(item_id, []), known, covers.get(item_id))
         changed.append({"op_id": op.id, "item_id": item_id, **_stored(paired)})
     for start in range(0, len(changed), CHUNK):
         db.execute(update(ItemPrediction), changed[start : start + CHUNK])
@@ -349,9 +392,11 @@ def page_counts(
     if op is None or not item_ids:
         return {}
     truths, known = _truths(db, release.id, item_ids), _known(db, op)
+    covers = _hidden(db, release.id, item_ids)
     out = {}
     for row in db.scalars(select(ItemPrediction).where(ItemPrediction.op_id == op.id, ItemPrediction.item_id.in_(item_ids))):
-        found = judge(row.labels or [], row.scores or [], truths.get(row.item_id, []), counting, known)
+        truth = truths.get(row.item_id, [])
+        found = judge(row.labels or [], row.scores or [], truth, counting, known, covers.get(row.item_id))
         out[row.item_id] = {kind: len(found[kind]) for kind in ("found", "missed", "extra", "reclass")}
     return out
 
@@ -372,12 +417,12 @@ def flagged(
         return {}
     space = db.get(LabelSpace, release.label_space_id)
     names = {int(c["id"]): str(c["name"]) for c in (space.classes if space else [])}
-    truths = _truths(db, release.id, item_ids)
+    truths, covers = _truths(db, release.id, item_ids), _hidden(db, release.id, item_ids)
     counting, known = counting or rule(), _known(db, op)
     out: dict[int, dict[str, Any]] = {}
     for row in db.scalars(select(ItemPrediction).where(ItemPrediction.op_id == op.id, ItemPrediction.item_id.in_(item_ids))):
         truth = truths.get(row.item_id, [])
-        found = judge(row.labels or [], row.scores or [], truth, counting, known)
+        found = judge(row.labels or [], row.scores or [], truth, counting, known, covers.get(row.item_id))
         boxes = found[mistake]
         if not boxes:
             continue
@@ -432,10 +477,12 @@ def mistakes_of_classes(
         revisions.update({rid: boxes or [] for rid, boxes in found})
     op = db.get(ModelJob, op_id)
     known = _known(db, op) if op is not None else set()
+    covers = _hidden(db, release.id, [item_id for item_id, *_ in rows])
     picked = set()
     for item_id, labels, scores, revision_id in rows:
         truth = revisions.get(revision_id, [])
-        found = judge(labels or [], scores or [], truth, counting, known)  # labels of classes it never learned: not its
+        # labels of classes it never learned: not its to judge
+        found = judge(labels or [], scores or [], truth, counting, known, covers.get(item_id))
         if mistake == "extra":
             of = {int((labels or [])[i][0]) for i in found["extra"]}
         else:  # the label's class (and, when it is another, the one the model gives it)

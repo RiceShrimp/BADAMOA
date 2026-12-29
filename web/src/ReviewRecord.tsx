@@ -16,7 +16,8 @@ export interface ReviewRecord {
   base?: { id: string; version: string } | null;
   before?: Problems | null;
   after?: Problems;
-  fixed?: number; // images whose labels changed
+  fixed?: number; // images whose labels changed, but for the modules' below
+  modules?: { name: string; images: number }[]; // images a module labelled and nobody decided about
   fixed_flagged?: number; // of the images the base version had flagged
   let_be?: number; // images whose flagged labels someone judged right
   model?: { evaluation: string; model: CheckModel | null; flagged: number; fixed: number; let_be: number } | null;
@@ -55,6 +56,11 @@ export function ReviewSummary({ record }: { record: ReviewRecord }) {
       <div className="small">
         고친 이미지 <strong>{(record.fixed ?? 0).toLocaleString()}</strong>
         {record.base && record.fixed_flagged != null && <> (그중 {record.base.version}에서 걸렸던 것 {record.fixed_flagged.toLocaleString()})</>}
+        {(record.modules ?? []).map((m) => (
+          <span key={m.name}>
+            {" · "}모듈 {m.name}이 라벨을 단 이미지 <strong>{m.images.toLocaleString()}</strong>
+          </span>
+        ))}
         {" · "}문제 없음으로 둔 이미지 <strong>{(record.let_be ?? 0).toLocaleString()}</strong>
       </div>
       {record.model && (

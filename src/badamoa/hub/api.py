@@ -456,6 +456,7 @@ class NodePatch(BaseModel):
     reserved_gpus: list[int] | None = None  # GPU indices kept for people
     cache_dir: str | None = None  # where images copied from other nodes go ("" = the node picks)
     work_dir: str | None = None  # where environments, work folders and fetched files go ("" = the node picks)
+    data_dir: str | None = None  # where pictures taken from videos go: datasets' originals ("" = the node picks)
 
 
 @router.get("/node-update-commands")

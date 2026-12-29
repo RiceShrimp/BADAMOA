@@ -27,11 +27,14 @@ from . import (
     docker_registry_api,
     embeddings_api,
     exports_api,
+    frames,
     hub_storage,
     install,
     labeling_api,
     migration,
     modelops_api,
+    modules,
+    modules_api,
     overview,
     pipelines,
     pipelines_api,
@@ -43,6 +46,7 @@ from . import (
     sweeps,
     template_checks,
     training_api,
+    upright,
 )
 from .config import HubSettings
 from .db import Database
@@ -68,6 +72,7 @@ async def _sweeper(hub: Hub) -> None:
         with hub.db.session() as db:
             lost = services.sweep_lost_jobs(db, hub.settings)
             catalog.drop_unfinished_imports(db, hub.settings)  # imports that ended unfinished, also from before
+            frames.settle(db)  # pictures of videos that waited for an import to end
             return lost
 
     def prune() -> None:
@@ -124,6 +129,11 @@ async def _sweeper(hub: Hub) -> None:
                 await anyio.to_thread.run_sync(docker_registry.ensure, hub.db, hub.settings)
             except Exception:
                 log.exception("Docker registry check failed")
+        if ticks == 3 or ticks % 240 == 0:  # photos registered as they lie on the disk: soon after start, then hourly
+            try:
+                await anyio.to_thread.run_sync(upright.start, hub.db, hub.settings)
+            except Exception:
+                log.exception("looking at photos failed")
         if ticks % 40 == 0:  # about every 10 minutes
             try:
                 await anyio.to_thread.run_sync(prune)
@@ -167,6 +177,7 @@ def create_app(settings: HubSettings) -> FastAPI:
         admin.load_gpu_busy(session, settings)
         address.load(session, settings)
         migration.load(session)
+        modules.drop_unfinished(session)
     mcp, mcp_endpoint = build_mcp(hub)
 
     @asynccontextmanager
@@ -229,6 +240,9 @@ def create_app(settings: HubSettings) -> FastAPI:
     app.include_router(modelops_api.router)
     app.include_router(modelops_api.agent_router)
     app.include_router(modelops_api.media_router)
+    app.include_router(modules_api.router)
+    app.include_router(modules_api.agent_router)
+    app.include_router(modules_api.media_router)
     app.include_router(embeddings_api.router)
     app.include_router(embeddings_api.agent_router)
     app.router.routes.append(Route("/mcp", endpoint=mcp_endpoint))
@@ -246,7 +260,9 @@ def create_app(settings: HubSettings) -> FastAPI:
             candidate = (web_dir / path).resolve()
             if path and candidate.is_file() and web_dir.resolve() in candidate.parents:
                 return FileResponse(candidate)
-            return FileResponse(index, headers={"Cache-Control": "no-cache"})
+            # frames only from this Hub: a module's screen cannot take its frame to another place either
+            headers = {"Cache-Control": "no-cache", "Content-Security-Policy": "frame-src 'self'"}
+            return FileResponse(index, headers=headers)
 
     else:
 

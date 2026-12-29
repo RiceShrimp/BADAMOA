@@ -95,3 +95,44 @@ def test_only_the_importing_node_may_ask(client, admin):
     project = client.post("/api/projects", json={"name": "남의 작업"}, headers=admin).json()
     _, base = _start(client, admin, node, project["id"], node_id, "v1")
     assert client.post(base + "/same", json={"files": []}, headers=other).status_code == 404
+
+
+def test_images_to_label_keep_their_labels_in_the_next_version(client, admin):
+    """A folder of images with no labels of its own, imported once more with one image more: what was labelled on the
+    screen meanwhile (and the split dealt out) goes on; a folder that says something about an image is believed."""
+    node_id, node = _node(client, admin)
+    project = client.post("/api/projects", json={"name": "이어받기"}, headers=admin).json()
+
+    def bare(n):
+        return {**_item(n, T + n), "split": "", "state": "unlabelled", "boxes": []}
+
+    def version(name, items, **extra):
+        job, base = _start(client, admin, node, project["id"], node_id, name, **extra)
+        begin = {"classes": extra.pop("told", []), "total": len(items), "format": "yolo"}
+        assert client.post(base + "/begin", json=begin, headers=node).status_code == 200
+        assert client.post(base + "/items", json={"items": items}, headers=node).status_code == 200
+        _end(client, node, job, base)
+        releases = client.get(f"/api/projects/{project['id']}/datasets", headers=admin).json()[0]["releases"]
+        return next(r["id"] for r in releases if r["version"] == name)
+
+    def items_of(release_id):
+        listed = client.get(f"/api/releases/{release_id}/items", headers=admin).json()["items"]
+        return {i["file_name"]: i for i in listed}
+
+    v1 = version("v1", [bare(1), bare(2)], classes=["car"])
+    first = items_of(v1)["1.jpg"]["id"]
+    detail = client.get(f"/api/releases/{v1}/items/{first}", headers=admin).json()
+    fix = {"boxes": [[0, 0.5, 0.5, 0.4, 0.4]], "base_revision_id": detail["revision_id"]}
+    draft = client.put(f"/api/releases/{v1}/items/{first}/labels", json=fix, headers=admin).json()["release_id"]
+    v2 = client.post(f"/api/releases/{draft}/confirm", json={"version": "v2"}, headers=admin).json()["release_id"]
+    dealt = {"sources": [v2], "version": "v3", "split": {"val": 1}}
+    client.post("/api/releases", json=dealt, headers=admin)
+
+    v4 = items_of(version("v4", [bare(1), bare(2), bare(3)]))
+    assert {n: (i["state"], i["split"], i["box_count"]) for n, i in v4.items()} == {
+        "1.jpg": ("labelled", "val", 1), "2.jpg": ("unlabelled", "val", 0), "3.jpg": ("unlabelled", "", 0),
+    }  # fmt: skip
+    # a label file since: the folder's word counts
+    now = {**bare(1), "state": "labelled", "split": "train", "boxes": [[0, 0.1, 0.1, 0.1, 0.1]]}
+    v5 = items_of(version("v5", [now]))
+    assert (v5["1.jpg"]["split"], v5["1.jpg"]["boxes"]) == ("train", [[0, 0.1, 0.1, 0.1, 0.1]])

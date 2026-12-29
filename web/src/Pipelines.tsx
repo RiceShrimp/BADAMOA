@@ -23,6 +23,7 @@ import { type NodeInfo, api } from "./api";
 import type { TreeDataset } from "./catalogTypes";
 import { METRIC_LABEL, type ModelInfo, keyMetrics } from "./trainTypes";
 import { Icon, Modal, Stat, duration, timeAgo, usePolling } from "./ui";
+import { VIDEO_DEFAULTS, VideoFields, type VideoSettings } from "./VideoImport";
 import "./pipelines.css";
 
 // ---- what the Hub sends ------------------------------------------------------------------
@@ -1006,9 +1007,16 @@ function StepEditor({
                 <option value="yolo">YOLO</option>
                 <option value="coco">COCO</option>
                 <option value="imagefolder">클래스별 폴더</option>
+                <option value="video">영상</option>
               </select>
             </label>
           </div>
+          {c.format === "video" && (
+            <VideoFields
+              value={{ ...VIDEO_DEFAULTS, ...(c.video as Partial<VideoSettings> | undefined) }}
+              onChange={(video) => set({ video })}
+            />
+          )}
           <details className="advanced" open={(c.unlabelled ?? "auto") !== "auto" || Boolean(c.classes)}>
             <summary>
               라벨이 없는 이미지 <span className="muted">(라벨할 이미지를 가져올 때)</span>

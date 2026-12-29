@@ -25,6 +25,12 @@ export interface StorageItem {
   mount?: string; // that path's disk
   python?: string; // an environment's Python
   requirements?: string[]; // what an environment was built from
+  // pictures taken from a folder of videos: that folder, the datasets they are the originals of, how many images
+  // point at them, whether an import is taking more
+  source?: string;
+  datasets?: string[];
+  images?: number;
+  filling?: boolean;
 }
 
 export interface StorageKind {
@@ -70,7 +76,7 @@ export interface StorageInfo {
   kinds: StorageKind[];
 }
 
-export type Kind = "images" | "envs" | "containers" | "models" | "templates" | "template_data" | "runs" | "uv";
+export type Kind = "images" | "envs" | "containers" | "models" | "templates" | "template_data" | "runs" | "painted" | "frames" | "uv";
 
 export const KIND: Record<Kind, { name: string; about: string; empty: string }> = {
   images: {
@@ -107,6 +113,16 @@ export const KIND: Record<Kind, { name: string; about: string; empty: string }> 
     name: "작업 폴더",
     about: "멈췄거나 실패한 작업이 남긴 폴더(이어 학습용). 잘 끝난 작업은 남기지 않습니다",
     empty: "모두 지울까요? 이어 학습은 Hub에 둔 체크포인트에서 합니다.",
+  },
+  painted: {
+    name: "칠한 사본",
+    about: "애매한 곳을 회색으로 칠한 이미지의 사본(학습 · 평가 · 내려받기용). 원본은 그대로이고, 오래 쓰지 않은 것은 스스로 지웁니다",
+    empty: "을 모두 지울까요? 원본은 그대로이고, 필요할 때 다시 만듭니다.",
+  },
+  frames: {
+    name: "영상에서 뽑은 이미지",
+    about: "데이터셋의 원본 이미지. 비우기로 지워지지 않고, 데이터셋을 휴지통에서 완전히 지울 때 함께 지울지 묻습니다",
+    empty: "",
   },
   uv: {
     name: "uv 캐시",
@@ -150,6 +166,11 @@ function itemNote(kind: Kind, item: StorageItem): string {
   }
   if (kind === "containers") parts.push(item.pulled ? "MOA가 받음" : "전부터 있던 이미지");
   if (kind === "templates" || kind === "template_data") parts.push(item.id.length > 24 ? item.id.slice(0, 12) : item.id);
+  if (kind === "frames") {
+    parts.push(item.datasets?.length ? `${item.datasets.join(", ")}의 원본` : "쓰는 데이터셋 없음");
+    if (item.source) parts.push(`영상 폴더 ${item.source}`);
+    return parts.join(" · ");
+  }
   if (kind === "runs" && item.job_status) parts.push(STATUS[item.job_status] ?? item.job_status);
   parts.push(item.last_used ? `마지막 사용 ${timeAgo(item.last_used)}` : "쓴 적 없음");
   if (item.path) parts.push(`예전 위치${item.mount ? ` (디스크 ${item.mount})` : ""}`);
@@ -167,6 +188,8 @@ function placeNote(k: StorageKind): string {
     templates: k.work ? work : "MOA 폴더 안",
     template_data: k.work ? work : "MOA 폴더 안",
     runs: k.work ? work : "MOA 폴더 안",
+    painted: "작업 폴더 안",
+    frames: k.auto ? "노드가 고른 곳: 남은 공간이 가장 많은 디스크 (노드 설정에서 바꿈)" : "관리자가 정한 곳 (노드 설정)",
     uv: k.work ? "작업 폴더 안 (uv의 기본 캐시가 다른 디스크라 가상환경과 같은 디스크에 둠)" : "uv가 정한 곳 (이 계정의 uv 캐시)",
   };
   const parts = [who[k.kind]];
@@ -313,8 +336,8 @@ export function NodeStorage({ nodeId, isAdmin }: { nodeId: string; isAdmin: bool
     }
     const what = k.items ? `${k.items.length}개 · ${bytesLabel(k.bytes)}` : bytesLabel(k.bytes);
     const ask =
-      k.kind === "uv"
-        ? `${KIND.uv.name}(${what})${KIND.uv.empty}`
+      k.kind === "uv" || k.kind === "painted"
+        ? `${KIND[k.kind].name}(${what})${KIND[k.kind].empty}`
         : `${KIND[k.kind].name}(${what})을(를) ${KIND[k.kind].empty} 작업이 쓰는 것은 남깁니다.`;
     if (!window.confirm(ask)) return;
     void post({ kind: k.kind, all: true });
@@ -472,6 +495,10 @@ export function NodeStorage({ nodeId, isAdmin }: { nodeId: string; isAdmin: bool
                           <span className="storage-size">{bytesLabel(item.bytes)}</span>
                           {item.in_use ? (
                             <Badge kind="running">작업이 쓰는 중</Badge>
+                          ) : k.kind === "frames" && (item.filling || (item.images ?? 0) > 0) ? (
+                            <span className="muted small" title="이 데이터셋을 휴지통에서 완전히 지울 때 함께 지울지 묻습니다">
+                              {item.filling ? "가져오는 중" : `원본 ${item.images?.toLocaleString()}장`}
+                            </span>
                           ) : isAdmin && data.can_clean ? (
                             <button
                               type="button"

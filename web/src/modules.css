@@ -1,0 +1,136 @@
+/* ---- modules: their tabs on 오토라벨, their page in a frame, installing them ---- */
+
+.module-tabs {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.module-tabs .tabs {
+  flex: 1;
+  margin-bottom: 0;
+}
+
+/* a module's page takes the whole width and the height left under the top bar and the tabs */
+.content:has(.module-frame) {
+  max-width: none;
+  padding-bottom: 16px;
+}
+.module-screen {
+  display: flex;
+  flex-direction: column;
+}
+.module-frame {
+  width: 100%;
+  height: calc(100vh - 170px);
+  min-height: 480px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.module-applied {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.module-applied > span {
+  flex: 1;
+}
+
+/* installing */
+.module-panel .error,
+.module-panel .notice {
+  margin: 0 16px 12px;
+}
+.modal .module-panel {
+  border: 0;
+  box-shadow: none;
+}
+.modal .module-panel h3 {
+  display: none; /* the dialog's title says it */
+}
+.module-sending {
+  display: grid;
+  gap: 4px;
+  padding: 0 16px 12px;
+}
+.module-sending progress {
+  width: 100%;
+}
+.module-none {
+  padding: 4px 16px 14px;
+  margin: 0;
+}
+.module-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px 16px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+}
+.module-row > div:first-child {
+  flex: 1;
+  min-width: 240px;
+}
+.module-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.module-row-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* the plain screen of a module without a page */
+.module-run {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+}
+.module-run-view {
+  flex-basis: 100%;
+  display: grid;
+  gap: 10px;
+}
+.module-start {
+  display: grid;
+  gap: 12px;
+}
+.module-start fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 8px 12px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.module-start legend {
+  padding: 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.card > .module-row:first-child {
+  border-top: 0;
+}
+
+/* over a module's page: classes its result needs and the dataset lacks */
+.module-missing {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.module-missing > span:first-child {
+  flex: 1;
+}
+.module-missing > button {
+  flex: none;
+}

@@ -8,11 +8,12 @@ interface Listing {
   parent: string | null;
   folders: { name: string; path: string; guess: string }[];
   images: number;
+  videos?: number; // (nodes from 0.124.0)
   guess: string;
   truncated: boolean;
 }
 
-export const LAYOUT_NAME: Record<string, string> = { yolo: "YOLO", coco: "COCO", imagefolder: "클래스별 폴더" };
+export const LAYOUT_NAME: Record<string, string> = { yolo: "YOLO", coco: "COCO", imagefolder: "클래스별 폴더", video: "영상" };
 
 /**
  * Pick a folder on a node instead of typing its path. The Hub asks the node for each listing,
@@ -71,6 +72,7 @@ export function FolderBrowser({
         </button>
         {listing && !atStart && listing.guess && <span className="tag accent">{LAYOUT_NAME[listing.guess] ?? listing.guess}로 보임</span>}
         {listing && !atStart && listing.images > 0 && <span className="muted small">이 폴더에 이미지 {listing.images.toLocaleString()}장</span>}
+        {listing && !atStart && (listing.videos ?? 0) > 0 && <span className="muted small">영상 {listing.videos?.toLocaleString()}개</span>}
         <span className="spacer" />
         <label className="check inline-check">
           <input type="checkbox" checked={hidden} onChange={(e) => setHidden(e.target.checked)} /> 숨긴 폴더

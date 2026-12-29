@@ -61,6 +61,11 @@ class StorageLocation(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
     node_id: Mapped[str] = mapped_column(String(32), index=True)
     root: Mapped[str] = mapped_column(String(1024))
+    # The folder of videos its pictures were taken from ("" = an ordinary folder of images): the node made these
+    # files, in its data folder (``frames``)
+    source: Mapped[str] = mapped_column(String(1024), default="")
+    # pictures no dataset points at may be left there: gone through once the import filling it ends (``frames.settle``)
+    leftover: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -72,7 +77,7 @@ class Batch(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(255))
-    source: Mapped[str] = mapped_column(String(32), default="")  # yolo | coco
+    source: Mapped[str] = mapped_column(String(32), default="")  # yolo | coco | imagefolder | video
     job_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     location_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
@@ -85,6 +90,7 @@ class Item(Base):
         UniqueConstraint("project_id", "sha256"),
         Index("ix_items_project_name", "project_id", "file_name"),
         Index("ix_items_project_path", "project_id", "rel_path"),  # a later import finds unchanged files by path
+        Index("ix_items_location", "location_id", "rel_path"),  # which pictures of a place anyone points at (``frames``)
         Index("ix_items_thumb", "thumb_key"),  # a thumbnail about to go: is it someone's again?
     )
 
@@ -96,7 +102,10 @@ class Item(Base):
     height: Mapped[int] = mapped_column(Integer)
     bytes: Mapped[int] = mapped_column(Integer)
     site: Mapped[str] = mapped_column(String(64), default="", index=True)
-    camera: Mapped[str] = mapped_column(String(64), default="")
+    # which camera it is from; of a picture taken from a video, the video: its path in the folder of videos
+    camera: Mapped[str] = mapped_column(String(1024), default="")
+    # when in that video, in milliseconds (none: not taken from a video)
+    frame_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     location_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     rel_path: Mapped[str] = mapped_column(String(1024), default="")
     # the file's modification time when registered (ns; 0 not known): with the path and size, a later import of a
@@ -105,7 +114,8 @@ class Item(Base):
     thumb_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # The thumbnail's size on the Hub: 0 not known yet (filled in the background), -1 the file is gone
     thumb_bytes: Mapped[int] = mapped_column(Integer, default=0)
-    # 1: the thumbnail is of today's kind (256 px WebP); 0: an older one the Hub shrinks in the background
+    # 0: an older thumbnail the Hub shrinks in the background; 1: of today's kind (256 px WebP); 2: and it, width and
+    # height are as people see the image (a photo stored on its side turned as its EXIF says: ``upright``)
     thumb_v: Mapped[int] = mapped_column(Integer, default=0)
     batch_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
@@ -115,7 +125,7 @@ class LabelRevision(Base):
     """Labels of one item at one point in time. ``boxes`` is ``[[class_id, cx, cy, w, h], …]`` (0..1)."""
 
     __tablename__ = "label_revisions"
-    __table_args__ = (UniqueConstraint("item_id", "rev"),)
+    __table_args__ = (UniqueConstraint("item_id", "rev"), Index("ix_label_revisions_hidden", "hidden_count"))
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     item_id: Mapped[int] = mapped_column(ForeignKey("items.id", ondelete="CASCADE"), index=True)
@@ -130,6 +140,11 @@ class LabelRevision(Base):
     # Classes that were labelled exhaustively: a missing box of these means "not there",
     # of any other class it means "nobody looked".
     labelled_class_ids: Mapped[list[int]] = mapped_column(JSON, default=list)
+    # Places to hide, ``[[class_id or -1, cx, cy, w, h], …]``: something is there nobody could tell for sure, or that
+    # must not be learned. Trainings and evaluations get the image with them painted grey (``badamoa.node.paint``),
+    # so nothing there is learned as background. ``hidden_count``: how many, to find the images that have some.
+    hidden: Mapped[list[list[float]]] = mapped_column(JSON, default=list)
+    hidden_count: Mapped[int] = mapped_column(Integer, default=0)
     digest: Mapped[str] = mapped_column(String(40))
     batch_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     parent_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # the revision a person fixed

@@ -27,6 +27,7 @@ from . import (
     asks,
     catalog,
     cleanup,
+    frames,
     migration,
     node_data,
     node_storage,
@@ -70,6 +71,7 @@ def heartbeat(
         workdir_days=days,
         cache_dir=node.cache_dir or "",
         work_dir=node.work_dir or "",
+        data_dir=node.data_dir or "",
         hub_url=migration.moved_to(db),
     )
 
@@ -205,6 +207,14 @@ def post_logs(
     return LogAck(cancel_requested=cancel)
 
 
+@router.get("/jobs/{job_id}/frames/registered")
+def registered_frames(
+    job_id: str, folder: str, after: str = "", node: Node = Depends(current_node), db: Session = Depends(db_session)
+) -> dict[str, Any]:
+    """The pictures taken from videos in that folder some dataset points at: the node's clean-up leaves them."""
+    return frames.registered(db, node, job_id, folder, after)
+
+
 @router.post("/jobs/{job_id}/complete")
 def complete(
     job_id: str,
@@ -216,6 +226,8 @@ def complete(
     job = services.complete_job(db, node, job_id, body)
     if job.type == "data.import" and job.status in ("failed", "canceled"):  # stopped or failed: nothing left half-made
         catalog.drop_unfinished_imports(db, hub.settings)
+    if job.type == "data.import":  # pictures another import of the same videos left while this one ran
+        frames.settle(db)
     registry.on_job_finished(db, job)
     transfers.on_job_finished(db, job)
     node_data.on_job_finished(db, job)

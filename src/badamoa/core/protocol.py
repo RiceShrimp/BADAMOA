@@ -60,6 +60,8 @@ class HeartbeatResponse(BaseModel):
     cache_dir: str = ""
     # Where to keep environments, work folders and fetched files, as an admin set it ("" = the node chooses).
     work_dir: str = ""
+    # Where to keep pictures taken from videos, as an admin set it ("" = the node chooses).
+    data_dir: str = ""
     # The Hub moved to another PC: the node switches there once that Hub knows it ("" = stay).
     hub_url: str = ""
 
@@ -102,6 +104,11 @@ class ImportBegin(BaseModel):
     format: str = ""
     keypoints: dict[str, Any] | None = None  # pose data: {"count", "names", "skeleton"}
     outlines: bool = False  # some labels carry an outline (segmentation data)
+    # a folder of videos (format "video"): where their pictures are kept on the node, and how many videos
+    folder: str = ""
+    videos: int = 0
+    # what the folder's list of places to hide holds and what of it did not fit (``hidden_list.give``; None: no list)
+    hidden: dict[str, Any] | None = None
 
 
 class ImportItem(BaseModel):
@@ -116,6 +123,10 @@ class ImportItem(BaseModel):
     # [class_id, cx, cy, w, h] normalised to 0..1 (YOLO convention)
     boxes: list[list[float]] = Field(default_factory=list)
     thumb_b64: str | None = None
+    upright: bool = False  # width, height and thumbnail are as people see the image (a node before 0.124: as stored)
+    hidden: list[list[Any]] | None = None  # places to hide: [class name or None, cx, cy, w, h] each
+    camera: str = ""  # a picture taken from a video: the video's path in the folder of videos
+    frame_ms: int | None = None  # and when in it, in milliseconds
     mtime_ns: int = 0  # the file's modification time (0: not known), to know it unchanged on a later import
 
 
@@ -129,16 +140,27 @@ class ImportSame(BaseModel):
 class ImportChunk(BaseModel):
     items: list[ImportItem]
     skipped: int = 0  # files in this stretch that were not readable images
+    videos: list[int] | None = None  # of a folder of videos: how many are done, of how many
+
+
+class ImportFinish(BaseModel):
+    """Last call: of a folder of videos, what was taken from each and which were left out and why."""
+
+    video: dict[str, Any] | None = None
 
 
 class ImportProgress(BaseModel):
     """How far an import got before its version exists: "find" (images found so far), "labels" (label files
     read of ``total``) or "same" (files looked up of ``total``: which the project holds unchanged). Reading and
-    sending the images (the last step) the Hub counts from what it is sent."""
+    sending the images (the last step) the Hub counts from what it is sent. Of a folder of videos: "probe" (videos
+    looked at), then "video": videos done of ``total``, ``part`` how far those under way are together (1.5: one and
+    a half), ``frames`` the pictures taken so far."""
 
     step: str = Field(max_length=20)
     done: int = 0
     total: int = 0
+    part: float = 0.0
+    frames: int = 0
 
 
 class TrainReport(BaseModel):

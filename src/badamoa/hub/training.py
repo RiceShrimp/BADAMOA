@@ -16,7 +16,7 @@ from badamoa.core.protocol import TERMINAL_STATUSES, TrainFinish, TrainReport
 from badamoa.core.storage import Storage
 from badamoa.core.templates import RESERVED, TemplateError, resolve_params
 
-from . import catalog, node_data, registry, resources, services, template_checks, transfers
+from . import catalog, frames, node_data, registry, resources, services, template_checks, transfers
 from .catalog_models import (
     Dataset,
     Item,
@@ -192,6 +192,13 @@ def data_checks(
             have = ", ".join(str(n) for n in sorted(counts))
             problems.append(f"이 모델은 물체마다 점 {manifest.data.keypoints}개를 받습니다. 이 데이터셋은 {have}개입니다.")
     since = FORMAT_SINCE.get(manifest.data_format)
+    hidden = catalog.hidden_images(release) if task != "classify" else 0
+    if hidden:
+        problems += [why for why in dict.fromkeys(cannot_hide(release, node) for node in nodes) if why]
+        notes.append(f"{hidden:,}장은 애매한 곳을 회색으로 칠해 학습합니다. 원본 이미지는 그대로입니다.")
+    partial = catalog.partial_images(db, release.id, ids) if task != "classify" else 0
+    if partial:
+        notes.append(f"일부 클래스만 라벨한 이미지 {partial:,}장은 학습에서 뺍니다. 나머지 클래스가 있는지 알 수 없습니다.")
     for node in nodes:
         version = _version(node.agent_version or "")
         if since and version and version < since:
@@ -204,8 +211,15 @@ def data_checks(
     if not (splits.get("val") or {}).get("items"):
         if manifest.data_format == "imagefolder" and (splits.get("test") or {}).get("items"):
             notes.append("이 버전에는 val이 없어 test로 검증합니다.")
+        elif held := frames.holdout(db, release, list(chosen), "exclude", val_fraction, manifest.data_format):
+            notes.append(frames.in_words(held))
         elif val_fraction > 0:
             notes.append(f"이 버전에는 val이 없어 train의 {val_fraction:.0%}를 떼어 검증에 씁니다.")
+    elif both := frames.shared(db, release):
+        notes.append(
+            f"영상 {both:,}개의 화면이 train과 val(test)에 함께 있습니다. 거의 같은 화면으로 채점해 점수가 실제보다 높게 "
+            "나옵니다. 새 버전에서 '같은 영상끼리' 묶어 다시 나누세요."
+        )
     if task == "classify":
         trained = set(
             db.scalars(
@@ -605,10 +619,52 @@ def _running(db: Session, node: Node, job_id: str) -> tuple[Job, Run]:
     return job, run
 
 
-def manifest(db: Session, node: Node, job_id: str, after: int = 0, limit: int = 2000) -> dict[str, Any]:
+def manifest(
+    db: Session, node: Node, job_id: str, after: int = 0, limit: int = 2000, paints: bool = False
+) -> dict[str, Any]:
     """What to train on: every item of the release with its split and the labels the release pins."""
-    _, run = _running(db, node, job_id)
-    return release_manifest(db, node, db.get(Release, run.release_id), after, limit)
+    job, run = _running(db, node, job_id)
+    release = db.get(Release, run.release_id)
+    require_painting(db, release, paints)
+    page = release_manifest(db, node, release, after, limit)
+    p = job.params or {}
+    held = frames.holdout(
+        db, release, [int(c) for c in p.get("classes") or []], p.get("unlabelled") or "exclude",
+        float(p.get("val_fraction", 0.2)), (p.get("template") or {}).get("data_format") or "",
+    )  # fmt: skip
+    if held:  # pictures of videos with no val split: whole videos to validate on, not every fifth picture
+        frames.hold_out(db, page, held)
+    return page
+
+
+HIDES_SINCE = (0, 124, 0)  # nodes from here on paint the places to hide
+
+
+def cannot_hide(release: Release, node: Node) -> str:
+    """Why a version with places to hide cannot be worked on by this server ("" when it can): an older one would hand
+    the images over as they are, and what is hidden would be learned as background."""
+    images = catalog.hidden_images(release)
+    version = _version(node.agent_version or "")
+    if not images or version is None or version >= HIDES_SINCE:
+        return ""
+    need = ".".join(str(n) for n in HIDES_SINCE)
+    return (
+        f"이 버전에는 가릴 곳이 있는 이미지가 {images:,}장 있는데, {node.name}의 MOA({node.agent_version})는 "
+        f"그곳을 칠할 줄 모릅니다. 노드를 {need} 이상으로 업데이트하세요."
+    )
+
+
+def require_painting(db: Session, release: Release | None, paints: bool) -> None:
+    """The last guard, as a server asks for the images: one that does not say it paints gets no version with places
+    to hide, whatever its version number is."""
+    if paints or release is None:
+        return
+    hiding = select(LabelRevision.id).where(LabelRevision.hidden_count > 0)
+    found = select(ReleaseItem.item_id).where(ReleaseItem.release_id == release.id, ReleaseItem.revision_id.in_(hiding))
+    if db.scalar(found.limit(1)) is not None:
+        need = ".".join(str(n) for n in HIDES_SINCE)
+        why = "이 버전에는 가릴 곳이 있는 이미지가 있는데 이 노드는 그곳을 칠할 줄 모릅니다"
+        raise ServiceError(409, f"{why}. {need} 이상으로 업데이트하세요.")
 
 
 def release_manifest(
@@ -635,6 +691,7 @@ def release_manifest(
             LabelRevision.state,
             LabelRevision.boxes,
             LabelRevision.labelled_class_ids,
+            LabelRevision.hidden,
         )
         .join(Item, Item.id == ReleaseItem.item_id)
         .join(LabelRevision, LabelRevision.id == ReleaseItem.revision_id)
@@ -652,7 +709,14 @@ def release_manifest(
         "version": release.version,
         "classes": space.classes,
         "locations": locations,
-        "items": [dict(zip(keys, row[:10], strict=True), labelled_class_ids=row[10]) for row in rows],
+        "items": [
+            {
+                **dict(zip(keys, row[:10], strict=True)),
+                "labelled_class_ids": row[10],
+                **({"hidden": row[11]} if row[11] else {}),  # places to paint grey
+            }
+            for row in rows
+        ],
         "next": rows[-1][0] if len(rows) == limit else None,
     }
 

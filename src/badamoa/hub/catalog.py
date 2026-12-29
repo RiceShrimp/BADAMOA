@@ -14,19 +14,23 @@ from collections import Counter
 from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from sqlalchemy import and_, case, func, insert, literal, or_, select
 from sqlalchemy.orm import Session
 
+from badamoa import video as video_import
 from badamoa.core import tasks as task_names
-from badamoa.core.protocol import ImportBegin, ImportChunk, ImportProgress
+from badamoa.core.protocol import ImportBegin, ImportChunk, ImportItem, ImportProgress
 from badamoa.core.storage import Storage
 
 from . import (  # these import this module too: each uses the other only when called
+    asks,
     checks,
     drafts,
+    frames,
     hub_storage,
+    label_diff,
     labeling,
     qa,
     review,
@@ -51,6 +55,7 @@ from .catalog_models import (
 from .config import HubSettings
 from .db import insert_new, iso, utcnow, write_lock
 from .models import HubSetting, Job, Node, User
+from .module_models import ModuleRun
 from .services import ServiceError
 from .train_models import ModelJob, ModelVersion, Run, Sweep
 
@@ -377,7 +382,12 @@ def _busy(db: Session, project_id: str) -> list[str]:
         for params in db.scalars(select(Job.params).where(Job.type == "data.import", Job.status.in_(ACTIVE)))
         if (params or {}).get("project_id") == project_id
     )
-    found = [("학습", runs or 0), ("탐색", sweeps or 0), ("가져오기", imports)]
+    modules = db.scalar(
+        select(func.count(ModuleRun.id))
+        .join(Job, Job.id == ModuleRun.job_id)
+        .where(ModuleRun.project_id == project_id, Job.status.in_(ACTIVE))
+    )
+    found = [("학습", runs or 0), ("탐색", sweeps or 0), ("가져오기", imports), ("모듈 실행", modules or 0)]
     return [f"{what} {n}개" for what, n in found if n]
 
 
@@ -409,6 +419,12 @@ def release_users(db: Session, release_id: str) -> list[str]:
         ("모델", select(func.count(ModelVersion.id)).where(ModelVersion.release_id == release_id)),
         ("평가", select(func.count(ModelJob.id)).where(ModelJob.release_id == release_id)),
         ("탐색", select(func.count(Sweep.id)).where(Sweep.release_id == release_id)),
+        (  # one under way: finished ones keep their record, without the images that go
+            "도는 모듈",
+            select(func.count(ModuleRun.id))
+            .join(Job, Job.id == ModuleRun.job_id)
+            .where(ModuleRun.release_id == release_id, Job.status.in_(ACTIVE)),
+        ),
     ]
     found = [(what, db.scalar(query) or 0) for what, query in counts]
     return [f"{what} {n}개" for what, n in found if n]
@@ -453,11 +469,14 @@ def trash(db: Session) -> dict[str, Any]:
         .where(Release.deleted_at.is_not(None), Project.deleted_at.is_(None))
         .order_by(Release.deleted_at.desc())
     ).all()
+    # pictures taken from videos: whoever removes these for good is asked whether they go from their server too
+    taken_p, taken_r = frames.held(db, projects=ids), frames.held(db, releases=[r.id for r, _, _ in rows])
     return {
         "projects": [
             {
                 "id": p.id,
                 "name": p.name,
+                **({"frames": taken_p[p.id]} if p.id in taken_p else {}),
                 "folder": p.folder,
                 "created_by": p.created_by,
                 "deleted_at": iso(p.deleted_at),
@@ -474,6 +493,7 @@ def trash(db: Session) -> dict[str, Any]:
                 "project": {"id": p.id, "name": p.name},
                 "deleted_at": iso(r.deleted_at),
                 "items": (r.stats or {}).get("items", 0),
+                **({"frames": taken_r[r.id]} if r.id in taken_r else {}),
                 "in_use": release_users(db, r.id),
             }
             for r, name, p in rows
@@ -537,6 +557,7 @@ def start_import(
     unlabelled: str = "auto",
     classes: list[str] | None = None,
     full_read: bool = False,
+    video: dict[str, Any] | None = None,
     via: str = "api",
 ) -> Job:
     """Import a node's folder as a dataset version. ``full_read``: read every file, even those the project holds
@@ -546,6 +567,9 @@ def start_import(
     ``unlabelled``: what an image without a label file is — "background", "unlabelled" (to be labelled), or
     "auto": not labelled yet when the folder has no label files at all, else background (the YOLO custom).
     ``classes``: class names for a folder that names none (images to label); otherwise the folder's are used.
+    ``fmt="video"``: a folder of videos; pictures are taken from them by the settings in ``video``
+    (``badamoa.video.DEFAULTS`` for what is left out) and nobody has labelled them yet. "auto" takes a folder that
+    holds videos and no images as one.
     """
     get_project(db, project_id)
     dataset, version, path = dataset.strip(), version.strip(), path.strip()
@@ -555,13 +579,19 @@ def start_import(
         task = task_names.normalize(task)
     except ValueError as e:
         raise ServiceError(400, str(e)) from e
-    if fmt not in ("auto", "yolo", "coco", "imagefolder"):
-        raise ServiceError(400, "형식은 auto, yolo, coco, imagefolder 중 하나여야 합니다.")
+    if fmt not in IMPORT_FORMATS:
+        raise ServiceError(400, f"형식은 {', '.join(IMPORT_FORMATS)} 중 하나여야 합니다.")
+    try:
+        video = video_import.clean(video) if fmt in ("auto", "video") else None
+    except ValueError as e:
+        raise ServiceError(400, str(e)) from e
     if unlabelled not in UNLABELLED_RULES:
         raise ServiceError(400, "unlabelled는 auto, background, unlabelled 중 하나여야 합니다.")
     if version == drafts.DRAFT:
         raise ServiceError(400, f"'{version}'은 버전 이름으로 쓸 수 없습니다.")
     import_node_problem(db.get(Node, node_id))
+    if fmt == "video" and (why := frames.too_old(db.get(Node, node_id))):
+        raise ServiceError(409, why)
     existing = db.scalar(select(Dataset).where(Dataset.project_id == project_id, Dataset.name == dataset))
     if existing and db.scalar(select(Release).where(Release.dataset_id == existing.id, Release.version == version)):
         raise ServiceError(409, f"{dataset} {version} 버전이 이미 있습니다. 다른 이름을 쓰세요.")
@@ -570,6 +600,12 @@ def start_import(
             400,
             f"데이터셋 {dataset}의 태스크는 {task_names.short(dataset_task(existing))}입니다. "
             "다른 태스크로 가져오려면 새 데이터셋 이름을 쓰세요.",
+        )
+    if fmt == "video" and task == "pose" and existing is None:
+        raise ServiceError(
+            400,
+            "영상에는 키포인트의 점 이름이 없어 새 Kpt 데이터셋을 만들 수 없습니다. "
+            "이미 있는 Kpt 데이터셋의 새 버전으로 가져오세요.",
         )
     params = {
         # a new version keeps its dataset's task; the node reads a named task's labels as they are
@@ -585,8 +621,12 @@ def start_import(
         "unlabelled": unlabelled,
         "classes": list(dict.fromkeys(c.strip() for c in classes or [] if c.strip())),
         "full_read": bool(full_read),
+        **({"video": video} if video else {}),
     }
     return services.create_job(db, user, "data.import", params, node_id, via=via)
+
+
+IMPORT_FORMATS = ("auto", "yolo", "coco", "imagefolder", "video")
 
 
 def import_node_problem(node: Node | None) -> None:
@@ -619,6 +659,12 @@ def _label_space(
     return _space_for(db, project_id, [{"id": i, "name": name, **extra} for i, name in enumerate(classes)], wanted)
 
 
+def label_spaces(db: Session, project_id: str) -> list[dict[str, Any]]:
+    get_project(db, project_id)
+    found = select(LabelSpace).where(LabelSpace.project_id == project_id).order_by(LabelSpace.created_at.desc())
+    return [{"id": s.id, "name": s.name, "classes": [c["name"] for c in s.classes]} for s in db.scalars(found)]
+
+
 def _space_for(db: Session, project_id: str, classes: list[dict[str, Any]], wanted: str = "") -> LabelSpace:
     """The project's label space with these classes (ids and names; colours do not count), or a new one."""
     def plain(entries: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
@@ -642,7 +688,8 @@ def _space_for(db: Session, project_id: str, classes: list[dict[str, Any]], want
 
 # finding images, reading their labels, looking up which files the project holds unchanged (only when it may),
 # reading and sending the images
-IMPORT_STEPS = ("find", "labels", "same", "read")
+# of a folder of videos: finding them, looking at each ("probe"), taking and registering their pictures ("video")
+IMPORT_STEPS = ("find", "labels", "same", "read", "probe", "video")
 
 
 def import_progress(db: Session, node: Node, job_id: str, body: ImportProgress) -> None:
@@ -651,8 +698,11 @@ def import_progress(db: Session, node: Node, job_id: str, body: ImportProgress) 
     before = (job.result or {}).get("progress") or {}
     since = before.get("since") if before.get("step") == body.step else iso(utcnow())
     job.result = {
-        "progress": {"step": body.step, "done": max(0, body.done), "total": max(0, body.total), "since": since}
-    }
+        "progress": {
+            "step": body.step, "done": max(0, body.done), "total": max(0, body.total), "since": since,
+            **({"part": max(0.0, body.part), "frames": max(0, body.frames)} if body.step == "video" else {}),
+        }
+    }  # fmt: skip
 
 
 def import_begin(
@@ -687,6 +737,8 @@ def import_begin(
     found = "segment" if found == "detect" and body.outlines else found
     # The dataset's task when it has versions already, else the one chosen, else what the folder holds.
     task = (dataset.task if dataset is not None and dataset.task else "") or p.get("task") or found
+    if body.format == "video":  # nothing is labelled yet: whatever it is to be labelled for
+        found = task
     # A named task takes the labels as they are; a built-in one only data it can use.
     if task in TASKS and task != found and (task, found) not in _FITS:
         short = task_names.short
@@ -695,11 +747,11 @@ def import_begin(
             f"태스크가 맞지 않습니다: 폴더는 {short(found)} 데이터, 가져오려는 태스크는 {short(task)}. "
             f"태스크를 자동이나 {short(found)}에 두고 가져오세요.",
         )
-    location = db.scalar(
-        select(StorageLocation).where(StorageLocation.node_id == node.id, StorageLocation.root == p["path"])
-    )
+    # pictures taken from videos are where the node put them; other images are in the folder chosen
+    root, source = (body.folder, p["path"]) if body.format == "video" and body.folder else (p["path"], "")
+    location = db.scalar(select(StorageLocation).where(StorageLocation.node_id == node.id, StorageLocation.root == root))
     if location is None:
-        location = StorageLocation(node_id=node.id, root=p["path"])
+        location = StorageLocation(node_id=node.id, root=root, source=source)
         db.add(location)
         db.flush()
     batch = Batch(
@@ -713,9 +765,10 @@ def import_begin(
     db.add(batch)
     keypoints = body.keypoints if task == "pose" else None
     classes = list(body.classes)
+    space = None
     if not classes and p.get("classes"):  # a folder of images to label: the classes given when importing
         classes = list(p["classes"])
-    if not classes and dataset is not None:  # or those of the dataset's newest version
+    if not body.classes and dataset is not None:  # or those of the dataset's newest version (its own label space)
         newest = db.scalar(
             select(Release)
             .where(Release.dataset_id == dataset.id, Release.status == "ready", Release.deleted_at.is_(None))
@@ -724,8 +777,10 @@ def import_begin(
         )
         if newest is not None:
             space = db.get(LabelSpace, newest.label_space_id)
-            classes = [c["name"] for c in space.classes] if space else []
-    space = _label_space(db, project.id, classes, p.get("label_space", ""), keypoints)
+            if space is not None and classes and classes != [c["name"] for c in space.classes]:
+                space = None
+    if space is None:
+        space = _label_space(db, project.id, classes, p.get("label_space", ""), keypoints)
     if dataset is None:
         dataset = Dataset(project_id=project.id, name=p["dataset"], task=task)
         db.add(dataset)
@@ -749,7 +804,14 @@ def import_begin(
         job_id=job.id,
         created_by=job.created_by,
         # How far the import got, for the progress shown on every screen; replaced by the stats at the end.
-        stats={"import": {"total": int(body.total or 0), "done": 0, "skipped": 0}},
+        stats={
+            "import": {
+                "total": int(body.total or 0), "done": 0, "skipped": 0,
+                **({"videos": [0, int(body.videos)]} if body.format == "video" else {}),
+                # the folder's list of places to hide, as the node read it, and what of it is put (``import_items``)
+                **({"hidden": {**body.hidden, "put": 0, "put_images": 0}} if body.hidden is not None else {}),
+            }
+        },  # fmt: skip
     )
     db.add(release)
     db.flush()
@@ -888,8 +950,10 @@ def discard_import(db: Session, user: User, settings: HubSettings, job_id: str, 
     return {"job_id": job.id, "dropped": gone}
 
 
-def _digest(space_id: str, state: str, boxes: list[list[float]]) -> str:
-    payload = json.dumps([space_id, state, sorted(boxes)], separators=(",", ":"))
+def _digest(space_id: str, state: str, boxes: list[list[float]], hidden: list[list[float]] | None = None) -> str:
+    """Labels without a place to hide say what they said before there were any: their fingerprints stay."""
+    said = [space_id, state, sorted(boxes), *([sorted(hidden)] if hidden else [])]
+    payload = json.dumps(said, separators=(",", ":"))
     return hashlib.sha1(payload.encode()).hexdigest()
 
 
@@ -929,6 +993,7 @@ def import_items(
                 thumb = base64.b64decode(data.thumb_b64)
                 thumb_key, thumb_bytes = storage.put_blob(thumb), len(thumb)
                 thumb_v = 1 if hub_storage.thumb_current(thumb) else 0  # a node before 0.61: shrunk here later
+                thumb_v = 2 if thumb_v and data.upright else thumb_v  # a node before 0.124: looked at again later
             except (binascii.Error, ValueError):
                 thumb_key = None
         rows.append(
@@ -940,7 +1005,8 @@ def import_items(
                 "height": data.height,
                 "bytes": data.bytes,
                 "site": site,
-                "camera": camera,
+                "camera": (data.camera or camera)[:1024],
+                "frame_ms": data.frame_ms,
                 "location_id": batch.location_id,
                 "rel_path": data.rel_path,
                 "mtime_ns": data.mtime_ns,
@@ -958,6 +1024,8 @@ def import_items(
     items = {i.sha256: i for i in db.scalars(in_project())}
     for sha, data in incoming.items():  # registered before modification times were kept: learnt at the same path
         item = items.get(sha)
+        if item is not None and data.frame_ms is not None and item.frame_ms is None and not item.camera:
+            item.camera, item.frame_ms = data.camera[:1024], data.frame_ms  # held before, not known to be of a video
         if item is None or not data.mtime_ns or item.mtime_ns:
             continue
         if (item.rel_path, item.bytes) == (data.rel_path, data.bytes):
@@ -975,8 +1043,23 @@ def import_items(
 
     pinned: dict[str, LabelRevision] = {}
     created: list[LabelRevision] = []
+    stats = dict(release.stats or {})
+    progress = dict(stats.get("import") or {})
+    covers = _Covers(db, release, space, progress, items, members, chunk)
+    waiting = {items[sha].id: data for sha, data in incoming.items() if data.state == "unlabelled" and not data.boxes}
+    labels, splits = _carried(db, release, space, waiting, batch.name)
     for sha, data in incoming.items():
         item = items[sha]
+        history = revisions.get(item.id, [])
+        if item.id in labels:  # the folder says nothing about it, the version before does: its labels go on
+            pinned[sha] = labels[item.id]
+            # but for the places to hide, which the folder does speak of
+            if covers.listed and data.hidden and item.id not in members:
+                pinned[sha] = covers.over(labels[item.id], data, history)
+                if pinned[sha].id is None:
+                    created.append(pinned[sha])
+                    revisions[item.id] = [*history, pinned[sha]]
+            continue
         # A box is [class, cx, cy, w, h]; a classification label is just [class]; a segmentation
         # label is a box followed by its outline (x1, y1, x2, y2, …), kept unless the dataset is Det.
         boxes = [
@@ -986,8 +1069,8 @@ def import_items(
         ]
         # No labels: background (nothing to find in it), or not labelled yet when the node says so.
         state = "labelled" if boxes else ("unlabelled" if data.state == "unlabelled" else "background")
-        digest = _digest(space.id, state, boxes)
-        history = revisions.get(item.id, [])
+        hidden = covers.of(item.id, data)
+        digest = _digest(space.id, state, boxes, hidden)
         same = next((r for r in history if r.digest == digest), None)
         if same is None:  # labels differ from every earlier revision: add one, never overwrite
             same = LabelRevision(
@@ -998,6 +1081,8 @@ def import_items(
                 state=state,
                 box_count=len(boxes),
                 boxes=boxes,
+                hidden=hidden,
+                hidden_count=len(hidden),
                 labelled_class_ids=class_ids if state != "unlabelled" else [],
                 digest=digest,
                 batch_id=batch.id,
@@ -1018,6 +1103,7 @@ def import_items(
         if item.id in members:
             continue
         split = data.split if data.split in SPLITS else ""
+        split = split or splits.get(item.id, "")
         db.add(
             ReleaseItem(
                 release_id=release.id,
@@ -1028,15 +1114,180 @@ def import_items(
                 box_count=rev.box_count,
             )
         )
-    stats = dict(release.stats or {})
-    progress = dict(stats.get("import") or {})
+    covers.note(progress)
     total = int(progress.get("total") or 0)
     done = int(progress.get("done") or 0) + len(chunk.items)
     progress["done"] = min(done, total) if total else done
     progress["skipped"] = int(progress.get("skipped") or 0) + chunk.skipped
     progress["bytes"] = int(progress.get("bytes") or 0) + sum(i.bytes for i in chunk.items)
+    if chunk.videos and len(chunk.videos) == 2:
+        progress["videos"] = [int(n) for n in chunk.videos]
     release.stats = {**stats, "import": progress}
     return {"accepted": len(incoming)}
+
+
+HIDDEN_LIST_SINCE = (0, 124, 0)  # nodes from here on read a folder's list of places to hide
+
+
+class _Covers:
+    """The places to hide of a stretch of imported images. A folder with a list of them (``hidden.json``, read by the
+    node) says it all: an image not in it has none. A folder without one knows nothing of such places: those the
+    version before has for the same images stay, as they do whenever labels are saved by someone who does not know of
+    them. ``note`` keeps the counts for the import's words."""
+
+    def __init__(
+        self, db: Session, release: Release, space: LabelSpace, progress: dict[str, Any], items: dict[str, Item],
+        members: set[int], chunk: ImportChunk,
+    ) -> None:  # fmt: skip
+        self.db, self.space = db, space
+        self.ids = {str(c["name"]): int(c["id"]) for c in space.classes}
+        self.listed = progress.get("hidden") is not None
+        self.task = release_task(db, release)
+        self.counts = dict.fromkeys(("put", "put_images", "twice", "unnamed", "kept", "kept_images"), 0)
+        self.names: set[str] = set()
+        self.members = members
+        self.before: dict[int, list[list[float]]] = {}
+        if self.listed:
+            # the same image twice in the folder is one image: the places of the one left out are told of
+            last = {item.sha256: item for item in chunk.items}
+            sent = sum(len(item.hidden or []) for item in chunk.items)
+            taken = sum(len(i.hidden or []) for sha, i in last.items() if items[sha].id not in members)
+            self.counts["twice"] = sent - taken
+        elif self.task != "classify":
+            self.before = self._of_before(release, [i.id for i in items.values() if i.id not in members])
+
+    def _of_before(self, release: Release, item_ids: list[int]) -> dict[int, list[list[float]]]:
+        base = self.db.get(Release, release.base_release_id) if release.base_release_id else None
+        if base is None or base.dataset_id != release.dataset_id or not hidden_images(base):
+            return {}
+        rows = self.db.execute(
+            select(ReleaseItem.item_id, LabelRevision.hidden)
+            .join(LabelRevision, LabelRevision.id == ReleaseItem.revision_id)
+            .where(ReleaseItem.release_id == base.id, ReleaseItem.item_id.in_(item_ids), LabelRevision.hidden_count > 0)
+        ).all()
+        if base.label_space_id == self.space.id:
+            return {item_id: hidden for item_id, hidden in rows}
+        old = self.db.get(LabelSpace, base.label_space_id)
+        mapping = {int(c["id"]): self.ids.get(str(c["name"]), -1) for c in (old.classes if old else [])}
+        return {i: [[mapping.get(int(p[0]), -1), *p[1:5]] for p in hidden] for i, hidden in rows}
+
+    def _by_number(self, places: list[list[Any]]) -> list[list[float]]:
+        out = []
+        for name, *box in places:
+            if name is not None and name not in self.ids:
+                self.counts["unnamed"] += 1
+                self.names.add(str(name)[:128])
+            out.append([self.ids.get(name, -1) if name is not None else -1, *box[:4]])
+        return drafts.clean_hidden(out, self.space, self.task)
+
+    def of(self, item_id: int, data: ImportItem) -> list[list[float]]:
+        if item_id in self.members:
+            return []  # in the version already, under another name: this one is not used
+        if self.listed:
+            places = self._by_number(data.hidden or [])
+            self.counts["put"] += len(places)
+            self.counts["put_images"] += 1 if places else 0
+            return places
+        places = self.before.get(item_id, [])
+        self.counts["kept"] += len(places)
+        self.counts["kept_images"] += 1 if places else 0
+        return places
+
+    def over(self, labels: LabelRevision, data: ImportItem, history: list[LabelRevision]) -> LabelRevision:
+        """The labels of the version before with the places the folder lists: a revision there is, or a new one, whose
+        labels are still whoever's they were."""
+        hidden = self.of(labels.item_id, data)
+        digest = _digest(self.space.id, labels.state, labels.boxes or [], hidden)
+        looked = set(labels.labelled_class_ids or [])
+        same = next((r for r in history if r.digest == digest and set(r.labelled_class_ids or []) == looked), None)
+        if same is None:
+            same = LabelRevision(
+                item_id=labels.item_id,
+                rev=(history[-1].rev + 1) if history else 1,
+                label_space_id=self.space.id,
+                source=labels.source,
+                state=labels.state,
+                box_count=labels.box_count,
+                boxes=labels.boxes,
+                hidden=hidden,
+                hidden_count=len(hidden),
+                labelled_class_ids=labels.labelled_class_ids,
+                digest=digest,
+                parent_id=labels.id,
+                created_by=labels.created_by,
+            )
+            self.db.add(same)
+        return same
+
+    def note(self, progress: dict[str, Any]) -> None:
+        said = dict(progress.get("hidden") or {})
+        for key, count in self.counts.items():
+            if count:
+                said[key] = int(said.get(key) or 0) + count
+        if self.names:
+            said["unnamed_examples"] = sorted({*(said.get("unnamed_examples") or []), *self.names})[:5]
+        if self.listed:
+            progress["hidden"] = said
+        elif said:
+            progress["hidden_kept"] = {k: int((progress.get("hidden_kept") or {}).get(k) or 0) + v for k, v in said.items()}
+
+
+def _hidden_told(progress: dict[str, Any]) -> dict[str, Any] | None:
+    """What became of an import's places to hide, kept with the version: of the folder's list, or those carried on."""
+    said = progress.get("hidden")
+    if said is None:
+        return progress.get("hidden_kept")
+    lost = int(said.get("places") or 0) - int(said.get("put") or 0) - int(said.get("twice") or 0)
+    return {**said, **({"unread": lost} if lost > 0 else {})}
+
+
+def _carried(
+    db: Session, release: Release, space: LabelSpace, waiting: dict[int, Any], name: str
+) -> tuple[dict[int, LabelRevision], dict[int, str]]:
+    """What a new version of a dataset keeps for images its folder has no labels for (``waiting``: by image id):
+    the labels and split of the version before. Without this a folder of images to label (or of videos), imported
+    once more with what came since, would come back with nothing labelled.
+
+    Labels under other classes follow by the classes' names (``_relabel``); with no name in common they stay behind.
+    A new picture of a video goes where that video's other pictures are."""
+    base = db.get(Release, release.base_release_id) if release.base_release_id else None
+    if base is None or not waiting or base.dataset_id != release.dataset_id:
+        return {}, {}
+    rows = {
+        row.item_id: row
+        for row in db.scalars(
+            select(ReleaseItem).where(ReleaseItem.release_id == base.id, ReleaseItem.item_id.in_(list(waiting)))
+        )
+    }
+    splits = {i: row.split for i, row in rows.items() if row.split}
+    films = {data.camera for i, data in waiting.items() if data.frame_ms is not None and i not in rows}
+    if films:
+        found = db.execute(
+            select(Item.camera, ReleaseItem.split)
+            .join(ReleaseItem, ReleaseItem.item_id == Item.id)
+            .where(ReleaseItem.release_id == base.id, Item.camera.in_(films), Item.frame_ms.is_not(None))
+            .distinct()
+        ).all()
+        where: dict[str, set[str]] = {}
+        for film, split in found:
+            where.setdefault(film, set()).add(split)
+        for i, data in waiting.items():
+            if i not in rows and data.frame_ms is not None and len(where.get(data.camera, ())) == 1:
+                splits[i] = next(iter(where[data.camera]))
+    known = {i: row for i, row in rows.items() if row.state != "unlabelled"}
+    if not known:
+        return {}, splits
+    if base.label_space_id != space.id:
+        old = db.get(LabelSpace, base.label_space_id)
+        ids = {c["name"]: int(c["id"]) for c in space.classes}
+        mapping = {int(c["id"]): ids[c["name"]] for c in (old.classes if old else []) if c["name"] in ids}
+        if not mapping:
+            return {}, splits
+        pins = {i: made.id for i, made in _relabel(db, known, space, mapping, f"import:{name}").items()}
+    else:
+        pins = {i: row.revision_id for i, row in known.items()}
+    revisions = {r.id: r for r in db.scalars(select(LabelRevision).where(LabelRevision.id.in_(list(pins.values()))))}
+    return {i: revisions[rid] for i, rid in pins.items() if rid in revisions}, splits
 
 
 # ---- imports under way (every screen shows them) -----------------------------------------
@@ -1083,10 +1334,26 @@ def imports(db: Session) -> list[dict[str, Any]]:
         done = total if status == "done" else int(progress.get("done") or 0)
         # The step it is on: the first two (finding images, reading labels) come before the version exists.
         step, since = "", None
-        if status == "running" and release is not None:
+        films = None
+        early = (job.result or {}).get("progress") or {}
+        if progress.get("videos"):  # a folder of videos: counted in videos, with the pictures taken so far
+            films = {
+                "done": progress["videos"][0], "total": progress["videos"][1],
+                "part": float(early.get("part") or 0) if status == "running" else 0.0,
+                # registered, with those taken of the videos under way
+                "frames": max(done, int(early.get("frames") or 0)) if status == "running" else done,
+            }  # fmt: skip
+        elif (job.result or {}).get("video"):  # ended
+            said = job.result["video"]
+            films = {
+                "done": said.get("used") or 0, "total": said.get("found") or 0, "part": 0.0, "frames": total,
+                "left_out": said.get("left_out") or 0, "skipped": (said.get("skipped") or [])[:20],
+            }  # fmt: skip
+        if status == "running" and release is not None and films:
+            step, since = "video", iso(release.created_at)
+        elif status == "running" and release is not None:
             step, since = "read", iso(release.created_at)
         elif status == "running":
-            early = (job.result or {}).get("progress") or {}
             step = early.get("step") if early.get("step") in IMPORT_STEPS else "find"
             since = early.get("since") or iso(job.started_at)
             done, total = int(early.get("done") or 0), int(early.get("total") or 0)
@@ -1102,7 +1369,10 @@ def imports(db: Session) -> list[dict[str, Any]]:
                 "done": done,
                 "total": total,
                 "skipped": int(progress.get("skipped") or (job.result or {}).get("skipped") or 0),
-                "step": step,  # "" (waiting or ended) | find | labels | same | read
+                "step": step,  # "" (waiting or ended) | find | labels | same | read | probe | video
+                # a folder of videos: {done, total, part (of those under way), frames}; ended: left_out, skipped (why)
+                "video": films,
+                "hidden": (job.result or {}).get("hidden") if status == "done" else None,  # places to hide: put, not put
                 "step_started_at": since,
                 "bytes": int(progress.get("bytes") or 0),  # of the images read and sent so far
                 "created_at": iso(job.created_at),
@@ -1123,6 +1393,7 @@ def drop_unfinished_imports(db: Session, settings: HubSettings) -> int:
     image records only they held and those thumbnails, so the name can be used again and the dataset deleted."""
     from . import purge
 
+    places: set[str] = set()
     stale = [
         release
         for release, job in db.execute(
@@ -1134,11 +1405,43 @@ def drop_unfinished_imports(db: Session, settings: HubSettings) -> int:
     ]
     thumbs: set[str] = set()
     for release in stale:
+        places |= frames.places_of(db, release=release)
         thumbs |= purge._drop_release(db, release)
     if stale:
         db.flush()
+        frames.let_go(db, None, places, via="system")  # what it took from videos and no other version points at
         purge.remove_unused_soon(settings, db, thumbs)
     return len(stale)
+
+
+def partial_images(db: Session, release_id: str, class_ids: list[int]) -> int:
+    """A version's images labelled for only some of these classes (or background for only some): whether the others are
+    there nobody knows, so a training of these classes leaves the image out (``exporter.select_boxes``)."""
+    looked = db.execute(  # few different answers however many images
+        select(ReleaseItem.state, LabelRevision.labelled_class_ids, func.count())
+        .join(ReleaseItem, ReleaseItem.revision_id == LabelRevision.id)
+        .where(ReleaseItem.release_id == release_id, ReleaseItem.state != "unlabelled")
+        .group_by(ReleaseItem.state, LabelRevision.labelled_class_ids)
+    )
+    wanted = {int(c) for c in class_ids}
+    return sum(
+        count
+        for state, ids, count in looked
+        # (background with none noted: from before it was, looked at for all of them)
+        if ids is not None and (ids or state != "background") and not wanted <= {int(i) for i in ids}
+    )
+
+
+_partial: dict[str, int] = {}  # of versions finished before this was among their numbers: release id -> images
+
+
+def _stats_view(db: Session, release: Release, space: LabelSpace) -> dict[str, Any]:
+    stats = release.stats or {}
+    if "partial" in stats or release.status != "ready":
+        return stats
+    if release.id not in _partial:
+        _partial[release.id] = partial_images(db, release.id, [c["id"] for c in space.classes])
+    return {**stats, "partial": _partial[release.id]}
 
 
 def compute_stats(db: Session, release: Release) -> dict[str, Any]:
@@ -1165,6 +1468,21 @@ def compute_stats(db: Session, release: Release) -> dict[str, Any]:
         .group_by(RevisionClass.class_id)
     ).all()
     stats["classes"] = {str(cid): {"boxes": boxes, "items": images} for cid, boxes, images in class_rows}
+    images, places = db.execute(
+        select(func.count(), func.sum(LabelRevision.hidden_count))
+        .join(ReleaseItem, ReleaseItem.revision_id == LabelRevision.id)
+        .where(ReleaseItem.release_id == release.id, LabelRevision.hidden_count > 0)
+    ).one()
+    if images:  # images with places to hide: painted grey for trainings
+        stats["hidden"] = {"items": images, "places": places or 0}
+    stats["partial"] = partial_images(db, release.id, [c["id"] for c in db.get(LabelSpace, release.label_space_id).classes])
+    taken, films = db.execute(
+        select(func.count(), func.count(func.distinct(Item.camera)))
+        .join(ReleaseItem, ReleaseItem.item_id == Item.id)
+        .where(ReleaseItem.release_id == release.id, Item.frame_ms.is_not(None))
+    ).one()
+    if taken:  # pictures taken from videos: nearly alike within one, so splits keep a video whole
+        stats["frames"] = {"items": taken, "videos": films}
     for field in ("site", "camera"):
         column = getattr(Item, field)
         values = db.scalars(
@@ -1177,20 +1495,27 @@ def compute_stats(db: Session, release: Release) -> dict[str, Any]:
     return stats
 
 
-def import_finish(db: Session, node: Node, job_id: str) -> dict[str, Any]:
+def import_finish(db: Session, node: Node, job_id: str, video: dict[str, Any] | None = None) -> dict[str, Any]:
+    """``video``: of a folder of videos, what was taken from each and which were left out, kept with the version."""
     hub_storage.mark_changed()  # the storage screen counts the new images
     job = _import_job(db, node, job_id)
     release = db.scalar(select(Release).where(Release.job_id == job.id))
     if release is None:
         raise ServiceError(409, "가져오기를 먼저 시작해야 합니다 (begin).")
     db.flush()
-    release.stats = compute_stats(db, release)
+    hidden = _hidden_told((release.stats or {}).get("import") or {})
+    reads = asks.answers_questions(node.agent_version or "", HIDDEN_LIST_SINCE)
+    if not reads and dataset_task(db.get(Dataset, release.dataset_id)) != "classify":
+        hidden = {**(hidden or {}), "not_read": node.agent_version}  # there may have been one: said, not known
+    more = {**({"video": video} if video else {}), **({"hidden_list": hidden} if hidden else {})}
+    release.stats = {**compute_stats(db, release), **more}
     release.status = "ready"
     stamp_digest(db, release)
     services.audit(
         db, job.created_by, "agent", "release.create", release.id, name=job.params["dataset"], version=release.version
     )
-    return {"release_id": release.id, "version": release.version, "items": release.stats["items"]}
+    said = {"release_id": release.id, "version": release.version, "items": release.stats["items"]}
+    return {**said, **({"hidden": hidden} if hidden else {})}
 
 
 # ---- releases --------------------------------------------------------------------
@@ -1328,7 +1653,7 @@ def release_view(db: Session, release_id: str) -> dict[str, Any]:
         "task": dataset_task(dataset),
         "label_space": {"id": space.id, "name": space.name, "classes": space.classes},
         "base": {"id": base.id, "version": base.version} if base and base.deleted_at is None else None,
-        "stats": release.stats or {},
+        "stats": _stats_view(db, release, space),
         "siblings": [{"id": r.id, "version": r.version} for r in siblings if r.id != release.id],
         # the dataset's work in progress (fixed labels not yet a version), whichever version is open
         "draft": drafts.draft_info(db, dataset.id),
@@ -1350,8 +1675,14 @@ def class_ids(value: Any) -> list[int]:
         raise ServiceError(400, "class_id는 숫자여야 합니다.") from e
 
 
-def _item_filter(release_id: str, split, state, class_id, site, camera, q):
-    """The version screen's filters. ``class_id``: one class or several (``class_ids``): the images holding any."""
+def hidden_images(release: Release) -> int:
+    """How many images of a finished version have places to hide."""
+    return int(((release.stats or {}).get("hidden") or {}).get("items") or 0)
+
+
+def _item_filter(release_id: str, split, state, class_id, site, camera, q, hidden: str = ""):
+    """The version screen's filters. ``class_id``: one class or several (``class_ids``): the images holding any.
+    ``hidden``: ``yes`` those with places to hide, ``no`` those without."""
     conditions = [ReleaseItem.release_id == release_id]
     if split is not None:
         conditions.append(ReleaseItem.split == split)
@@ -1363,6 +1694,12 @@ def _item_filter(release_id: str, split, state, class_id, site, camera, q):
         conditions.append(Item.camera == camera)
     if q:
         conditions.append(Item.file_name.contains(q, autoescape=True))
+    if hidden:
+        if hidden not in ("yes", "no"):
+            raise ServiceError(400, "hidden은 yes(가릴 곳 있음) 또는 no(없음)입니다.")
+        holding = select(LabelRevision.id).where(LabelRevision.hidden_count > 0)
+        found = ReleaseItem.revision_id.in_(holding)
+        conditions.append(found if hidden == "yes" else ~found)
     query = select(ReleaseItem, Item).join(Item, Item.id == ReleaseItem.item_id)
     wanted = class_ids(class_id)
     if len(wanted) == 1:
@@ -1406,8 +1743,10 @@ def list_items(
     picks: list[str] | None = None,
     ids: list[int] | None = None,
     page: bool = True,
+    hidden: str = "",
 ) -> dict[str, Any]:
-    """A page of a release's items. ``ids``: only these, in this order (이미지 탐색's results, opened one by one).
+    """A page of a release's items. ``hidden``: ``yes`` (only images with places to hide) or ``no``.
+    ``ids``: only these, in this order (이미지 탐색's results, opened one by one).
     ``page=False``: the whole list instead, as ``{"query": …}`` (a select of ``ReleaseItem, Item`` in the list's
     order), for a list file (``item_lists``).
     ``picks`` (검수, several checks at once): ``rule:<check>`` and ``model:<mistake>``
@@ -1431,12 +1770,12 @@ def list_items(
     draft = drafts.fixing(db, release)
     if edited and draft is None:
         return {"total": 0, "offset": 0, "limit": max(1, min(limit, MAX_PAGE)), "items": []}
-    query = _item_filter(release_id, split, state, class_id, site, camera, q.strip())
+    query = _item_filter(release_id, split, state, class_id, site, camera, q.strip(), hidden)
     if edited:
         query = query.where(ReleaseItem.item_id.in_(drafts.edited_items(draft)))
         if changed:
-            if changed not in drafts.KINDS:
-                raise ServiceError(400, "changed는 added, removed, moved, reclassed 중 하나여야 합니다.")
+            if changed not in (*drafts.KINDS, "hidden"):
+                raise ServiceError(400, "changed는 added, removed, moved, reclassed, hidden 중 하나여야 합니다.")
             query = query.where(ReleaseItem.item_id.in_(drafts.items_changed(db, draft, changed)))
     limit = max(1, min(limit, MAX_PAGE))
     order = [ReleaseItem.item_id]
@@ -1527,10 +1866,11 @@ def list_items(
         if item_id in found:
             found[item_id] = {**found[item_id], "boxes": mine}
     kept_as = qa.judgements(db, release.id, judged, [item.id for _, item in rows]) if judged and let_be else {}
-    revisions = {
-        rev.id: rev.boxes or []
-        for rev in db.scalars(select(LabelRevision).where(LabelRevision.id.in_([m.revision_id for m, _ in rows])))
-    }
+    revisions, covers = {}, {}
+    for rev in db.scalars(select(LabelRevision).where(LabelRevision.id.in_([m.revision_id for m, _ in rows]))):
+        revisions[rev.id] = rev.boxes or []
+        if rev.hidden:
+            covers[rev.id] = rev.hidden
     predicted: dict[int, dict[str, Any]] = {}
     if pred:  # one model run's predictions, laid over the thumbnails
         shown = checks.page_predictions(db, release, pred, [item.id for _, item in rows], GRID_BOXES)
@@ -1550,6 +1890,8 @@ def list_items(
                 "box_count": member.box_count,
                 "thumb_url": media_url(settings, "thumb", item.thumb_key) if item.thumb_key else None,
                 "boxes": [light_shape(b) for b in revisions.get(member.revision_id, [])[:GRID_BOXES]],
+                # places to hide: painted grey for trainings
+                **({"hidden": covers[member.revision_id][:GRID_BOXES]} if member.revision_id in covers else {}),
                 "fixed": item.id in fixed,  # changed in the work in progress
                 # how: labels added, removed, moved, reclassed (against the base version)
                 **({"change": change[item.id]} if item.id in change else {}),
@@ -1645,6 +1987,7 @@ def _revision_view(rev: LabelRevision, spaces: dict[str, LabelSpace], with_boxes
     }
     if with_boxes:
         data["boxes"] = rev.boxes
+        data["hidden"] = rev.hidden or []
         data["classes"] = space.classes if space else []
     return data
 
@@ -1678,6 +2021,9 @@ def item_detail(db: Session, settings: HubSettings, release_id: str, item_id: in
         is not None,
         "site": item.site,
         "camera": item.camera,
+        # taken from a video (``camera``): when in it, and as people say it ("1:23")
+        "frame_ms": item.frame_ms,
+        "frame_at": video_import.clock(item.frame_ms / 1000) if item.frame_ms is not None else "",
         "rel_path": item.rel_path,
         "split": member.split,
         "revision_id": member.revision_id,
@@ -1735,19 +2081,36 @@ def compare(db: Session, release_id: str, other_id: str) -> dict[str, Any]:
         for name in sorted(set(boxes_a) | set(boxes_b))
     ]
     stats_a, stats_b = current.stats or {}, other.stats or {}
+    # places to hide: how many came and went on the images in both whose labels differ
+    ra, rb = LabelRevision.__table__.alias("ra"), LabelRevision.__table__.alias("rb")
+    pairs = db.execute(
+        select(ra.c.hidden, rb.c.hidden)
+        .select_from(a.join(b, both).join(ra, ra.c.id == a.c.revision_id).join(rb, rb.c.id == b.c.revision_id))
+        .where(a.c.revision_id != b.c.revision_id, (ra.c.hidden_count > 0) | (rb.c.hidden_count > 0))
+        .execution_options(yield_per=5000)
+    )
+    hiding = {"added": 0, "removed": 0, "images": 0}
+    for mine_now, theirs_then in pairs:
+        change = label_diff.places(theirs_then or [], mine_now or [])
+        hiding["added"] += change["added"]
+        hiding["removed"] += change["removed"]
+        hiding["images"] += 1 if change["added"] or change["removed"] else 0
     return {
         "release": {
             "id": current.id,
             "version": current.version,
             "items": stats_a.get("items", 0),
             "boxes": stats_a.get("boxes", 0),
+            "hidden": hidden_images(current),
         },
         "other": {
             "id": other.id,
             "version": other.version,
             "items": stats_b.get("items", 0),
             "boxes": stats_b.get("boxes", 0),
+            "hidden": hidden_images(other),
         },
+        "hidden": hiding,
         "added": added,
         "removed": removed,
         "relabelled": relabelled,
@@ -1785,6 +2148,36 @@ def _split_of(item: Item, ratios: list[tuple[str, float]], group_by: str) -> str
         if point < edge:
             return name
     return ratios[-1][0]
+
+
+def _deal(items: dict[int, Item], ratios: list[tuple[str, float]], group_by: str) -> dict[int, str]:
+    """``_split_of`` for each item. Whole groups by their hash alone can leave a split without any when there are few
+    (three videos all in train): such a split gets the smallest group of the split with the most, as long as that one
+    keeps another."""
+    out = {i: _split_of(item, ratios, group_by) for i, item in items.items()}
+    if not group_by:
+        return out
+    groups: dict[str, list[int]] = {}
+    for i, item in items.items():
+        if name := getattr(item, group_by, ""):
+            groups.setdefault(name, []).append(i)
+    where = {name: out[ids[0]] for name, ids in groups.items()}
+    for wanted in ("train", "val", "test"):
+        if wanted not in dict(ratios) or wanted in out.values():
+            continue
+        held = Counter(where.values())
+        fullest = max(held, key=lambda s: (held[s], s), default="")
+        if not fullest or held[fullest] < 2:
+            break
+        name = min((n for n, s in where.items() if s == fullest), key=lambda n: (len(groups[n]), n))
+        where[name] = wanted
+        out.update(dict.fromkeys(groups[name], wanted))
+    return out
+
+
+def from_videos(release: Release | None) -> int:
+    """How many of a version's images were taken from videos."""
+    return int((((release.stats if release else None) or {}).get("frames") or {}).get("items") or 0)
 
 
 def _ratios(split: dict[str, Any] | None) -> list[tuple[str, float]] | None:
@@ -1843,55 +2236,91 @@ def _without_dropped(db: Session, members: dict[int, ReleaseItem], kept: list[in
     return {i: row for i, row in members.items() if row.state != "labelled" or row.revision_id in keep}
 
 
+class _Pinned(NamedTuple):
+    """The label revision an image gets in a version: what its row there says."""
+
+    id: int
+    state: str
+    box_count: int
+
+
 def _relabel(
-    db: Session, members: dict[int, ReleaseItem], space: LabelSpace, mapping: dict[int, int], source: str
-) -> dict[int, LabelRevision]:
-    """Each item's labels under the new classes: an existing revision when one says the same, else a new one."""
+    db: Session, members: dict[int, ReleaseItem], space: LabelSpace, mapping: dict[int, int], source: str,
+    in_steps: bool = False,
+) -> dict[int, _Pinned]:  # fmt: skip
+    """Each item's labels under the new classes: an existing revision when one says the same, else a new one.
+
+    ``in_steps`` commits every few thousand images: on some hundred thousand this takes a minute, and held in one
+    transaction every other write of the Hub waited too long and failed ("database is locked"). Revisions of a step
+    whose version is not made after all are each image's history, found again the next time."""
+    in_steps = in_steps and not db.in_nested_transaction()  # a savepoint is kept or undone as a whole
     olds_of: dict[int, set[int]] = {}
     for old, new in mapping.items():
         olds_of.setdefault(new, set()).add(old)
-    out: dict[int, LabelRevision] = {}
+    out: dict[int, _Pinned] = {}
     ids = list(members)
+    rev = LabelRevision
     for start in range(0, len(ids), 2000):
         chunk = ids[start : start + 2000]
         wanted = [members[i].revision_id for i in chunk]
-        source_revs = {r.id: r for r in db.scalars(select(LabelRevision).where(LabelRevision.id.in_(wanted)))}
-        history: dict[int, list[LabelRevision]] = {}
-        for r in db.scalars(select(LabelRevision).where(LabelRevision.item_id.in_(chunk))):
-            history.setdefault(r.item_id, []).append(r)
-        created: list[LabelRevision] = []
+        labels = select(rev.id, rev.boxes, rev.hidden, rev.state, rev.labelled_class_ids).where(rev.id.in_(wanted))
+        source_revs = {r.id: r for r in db.execute(labels)}
+        ready: dict[int, dict[str, Any]] = {}
         for item_id in chunk:
             src = source_revs[members[item_id].revision_id]
             boxes = [[mapping[int(b[0])], *b[1:]] for b in src.boxes if int(b[0]) in mapping]
             if boxes and all(len(b) == 1 for b in boxes):  # classification: two merged classes are one label
                 boxes = [list(b) for b in dict.fromkeys(tuple(b) for b in boxes)]
+            # a place of a class that goes is still a place nobody could tell for sure
+            hidden = [[mapping.get(int(b[0]), -1), *b[1:]] for b in src.hidden or []]
             state = src.state if boxes or src.state != "labelled" else "background"
             covered = set(src.labelled_class_ids or [])
             # A merged class was looked for everywhere only if every class merged into it was.
             labelled = [new for new, olds in sorted(olds_of.items()) if olds <= covered] if state != "unlabelled" else []
-            digest = _digest(space.id, state, boxes)
-            past = history.setdefault(item_id, [])
-            same = next((r for r in past if r.digest == digest), None)
-            if same is None:
-                same = LabelRevision(
-                    item_id=item_id,
-                    rev=max((r.rev for r in past), default=0) + 1,
-                    label_space_id=space.id,
-                    source=source,
-                    state=state,
-                    box_count=len(boxes),
-                    boxes=boxes,
-                    labelled_class_ids=labelled,
-                    digest=digest,
-                )
-                db.add(same)
-                created.append(same)
-                past.append(same)
-            out[item_id] = same
-        db.flush()
-        for rev in created:
-            counts = Counter(int(b[0]) for b in rev.boxes)
-            db.add_all(RevisionClass(revision_id=rev.id, class_id=cid, count=n) for cid, n in counts.items())
+            ready[item_id] = {
+                "item_id": item_id,
+                "label_space_id": space.id,
+                "source": source,
+                "state": state,
+                "box_count": len(boxes),
+                "boxes": boxes,
+                "hidden": hidden,
+                "hidden_count": len(hidden),
+                "labelled_class_ids": labelled,
+                "digest": _digest(space.id, state, boxes, hidden),
+            }
+        if in_steps:  # only from here on do others wait
+            write_lock(db)
+        last: dict[int, int] = {}
+        known: dict[tuple[int, str], _Pinned] = {}
+        history = select(rev.item_id, rev.rev, rev.digest, rev.id, rev.state, rev.box_count).where(rev.item_id.in_(chunk))
+        for item_id, number, digest, *pinned in db.execute(history.order_by(rev.id)):
+            last[item_id] = max(last.get(item_id, 0), number)
+            known.setdefault((item_id, digest), _Pinned(*pinned))
+        fresh = [
+            {**row, "rev": last.get(item_id, 0) + 1}
+            for item_id, row in ready.items()
+            if (item_id, row["digest"]) not in known
+        ]
+        if fresh:
+            db.execute(insert(rev), fresh)
+            numbers = {(row["item_id"], row["rev"]): row for row in fresh}
+            made = db.execute(select(rev.id, rev.item_id, rev.rev).where(rev.item_id.in_([r["item_id"] for r in fresh])))
+            classes = []
+            for made_id, item_id, number in made.all():
+                row = numbers.get((item_id, number))
+                if row is None:
+                    continue
+                known[item_id, row["digest"]] = _Pinned(made_id, row["state"], row["box_count"])
+                counts = Counter(int(b[0]) for b in row["boxes"])
+                classes += [{"revision_id": made_id, "class_id": cid, "count": n} for cid, n in counts.items()]
+            if classes:
+                db.execute(insert(RevisionClass), classes)
+        for item_id, row in ready.items():
+            out[item_id] = known[item_id, row["digest"]]
+        if in_steps:
+            db.commit()
+            time.sleep(0.02)  # whoever waits for the database gets it
     return out
 
 
@@ -1906,7 +2335,7 @@ def new_release(
     match: dict[str, Any] | None = None,
     exclude: bool = False,
     split: dict[str, Any] | None = None,
-    group_by: str = "",
+    group_by: str | None = None,
     classes: dict[str, Any] | None = None,
     dry_run: bool = False,
     via: str = "api",
@@ -1917,6 +2346,8 @@ def new_release(
     the items matching it, or with ``exclude`` all but those. With several sources an item that is
     in more than one keeps the split and labels of the first. ``split``: ratios such as
     {"train": 80, "val": 10, "test": 10} to deal the items out again (otherwise they keep theirs).
+    ``group_by``: "camera" or "site" keeps each camera's (video's) or site's images in one split, "" goes image by
+    image. Not said: by video for images taken from videos, else image by image.
     ``classes``: {old class id: new name} to rename classes, merge them (the same new name) or
     drop them (""); the labels are rewritten as new revisions, the old versions stay as they were.
     """
@@ -1935,6 +2366,8 @@ def new_release(
             raise ServiceError(400, "클래스 목록(라벨 공간)이 다른 버전은 합칠 수 없습니다.")
         if not task_names.same(release_task(db, other), dataset_task(first_dataset)):
             raise ServiceError(400, "태스크가 다른 버전은 합칠 수 없습니다.")
+    if group_by is None:
+        group_by = "camera" if any(from_videos(r) for r in releases) else ""
     if group_by not in SPLIT_GROUPS:
         raise ServiceError(400, "split을 묶는 기준은 site 또는 camera입니다.")
     old_space = db.get(LabelSpace, first.label_space_id)
@@ -1955,6 +2388,7 @@ def new_release(
                 wanted.get("site") or "",
                 wanted.get("camera") or "",
                 str(wanted.get("q") or "").strip(),
+                str(wanted.get("hidden") or ""),
             ).with_only_columns(ReleaseItem.item_id)
             matched = set(db.scalars(matched_query))
             rows = [r for r in rows if (r.item_id in matched) != exclude]
@@ -1969,9 +2403,7 @@ def new_release(
             for item in db.scalars(select(Item).where(Item.id.in_(ids[start : start + 5000]))):
                 items[item.id] = item
 
-    splits = {
-        item_id: _split_of(items[item_id], ratios, group_by) if ratios else row.split for item_id, row in members.items()
-    }
+    splits = _deal(items, ratios, group_by) if ratios else {item_id: row.split for item_id, row in members.items()}
     counts: dict[str, int] = {}
     for value in splits.values():
         counts[value] = counts.get(value, 0) + 1
@@ -1994,11 +2426,19 @@ def new_release(
         raise ServiceError(
             400, f"데이터셋 {name}의 태스크는 {task_names.short(dataset_task(target))}입니다. 다른 데이터셋 이름을 쓰세요."
         )
+    space = _space_for(db, project_id, plan[0]) if plan else old_space
+    labels = {
+        item_id: (row.revision_id, row.state, row.box_count) for item_id, row in members.items()
+    }
+    if plan:  # before the version is there: the database is given up in between
+        labels.update(_relabel(db, members, space, plan[1], f"classes:{name} {version}", in_steps=True))
+        target = db.scalar(select(Dataset).where(Dataset.project_id == project_id, Dataset.name == name))
+        if target and db.scalar(select(Release.id).where(Release.dataset_id == target.id, Release.version == version)):
+            raise ServiceError(409, f"{name} {version} 버전이 이미 있습니다. 다른 이름을 쓰세요.")
     if target is None:
         target = Dataset(project_id=project_id, name=name, task=dataset_task(first_dataset))
         db.add(target)
         db.flush()
-    space = _space_for(db, project_id, plan[0]) if plan else old_space
     release = Release(
         dataset_id=target.id,
         version=version,
@@ -2010,12 +2450,6 @@ def new_release(
     )
     db.add(release)
     db.flush()
-    labels = {
-        item_id: (row.revision_id, row.state, row.box_count) for item_id, row in members.items()
-    }
-    if plan:
-        for item_id, rev in _relabel(db, members, space, plan[1], f"classes:{name} {version}").items():
-            labels[item_id] = (rev.id, rev.state, rev.box_count)
     rows = [
         {
             "release_id": release.id,

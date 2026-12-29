@@ -82,6 +82,7 @@ def create_set(
         wanted.get("site") or "",
         wanted.get("camera") or "",
         str(wanted.get("q") or "").strip(),
+        str(wanted.get("hidden") or ""),
     ).with_only_columns(ReleaseItem.item_id)
     order = [ReleaseItem.item_id]
     if wanted.get("edited"):  # only the images the work in progress changed

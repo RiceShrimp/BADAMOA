@@ -1,6 +1,7 @@
 """A node takes BADAMOA off its machine when the Hub deletes it: the service, the program, its settings.
 
-Data folders (the images and labels datasets were registered from) are never touched; the node's work
+Data folders (the images and labels datasets were registered from, and the pictures the node took from videos:
+``frames``) are never touched; the node's work
 folders (``places``: environments, work folders of jobs, fetched files, its uv cache) and the images it
 received from other nodes (``cache``) go with its home when BADAMOA made them (``badamoa-work``, ``badamoa-cache``; a
 folder an admin named otherwise stays). The work
@@ -21,7 +22,7 @@ import tempfile
 from collections.abc import Iterable
 from pathlib import Path
 
-from badamoa.node import cache, containers, places, updater
+from badamoa.node import cache, containers, frames, places, updater
 
 log = logging.getLogger("badamoa.node.remover")
 
@@ -81,6 +82,7 @@ def _targets(home: Path, work: list[Path], kept: set[str], received: list[Path])
     held = [base.joinpath(*_PARTS[k]) for base in (home, *work) for k in kept if k in _PARTS]
     if "images" in kept:
         held += received
+    held += [data / frames.FRAMES for data in frames.used(home)]  # originals of datasets, wherever they are
     found: list[Path] = []
     for base in (home, *work):
         found += [p for p in _prune(base, [h for h in held if h.exists()]) if p not in found]

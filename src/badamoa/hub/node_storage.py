@@ -16,17 +16,20 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import registry, services
+from badamoa import video
+
+from . import frames, registry, services
 from .db import iso, utcnow
 from .models import Job, Node, User
+from .module_models import Module
 from .services import ServiceError
 from .train_models import Environment, ModelJob, ModelVersion, Run, Template
 
 CLEAN_SINCE = (0, 50, 0)
 ACTIVE = ("queued", "running")
-KINDS = ("images", "envs", "containers", "models", "templates", "template_data", "runs", "uv")
-REMOVABLE = ("envs", "containers", "models", "templates", "template_data", "runs", "uv")
-WORK_KINDS = ("envs", "models", "templates", "template_data", "runs")  # in the node's work folder
+KINDS = ("images", "envs", "containers", "models", "templates", "template_data", "runs", "painted", "frames", "uv")
+REMOVABLE = ("envs", "containers", "models", "templates", "template_data", "runs", "painted", "uv")
+WORK_KINDS = ("envs", "models", "templates", "template_data", "runs", "painted")  # in the node's work folder
 STALE_AFTER = timedelta(hours=2)  # the node measures at least every 30 minutes while it is on
 
 
@@ -83,6 +86,10 @@ def _uses(jobs: list[Job]) -> dict[str, Any]:
                 found["templates"].setdefault(str(template["sha256"]), job.id)
             if template.get("name"):
                 found["template_data"].setdefault(str(template["name"]), job.id)
+        module = params.get("module")
+        if isinstance(module, dict):  # kept like a model kind's: its code by hash, what it keeps by its name
+            found["templates"].setdefault(str(module.get("sha256") or ""), job.id)
+            found["template_data"].setdefault(f"module-{module.get('name')}", job.id)
         for key in ("init_weights", "weights"):
             blob = (params.get(key) or {}).get("blob") if isinstance(params.get(key), dict) else None
             if blob:
@@ -91,7 +98,8 @@ def _uses(jobs: list[Job]) -> dict[str, Any]:
         resume = params.get("resume") if isinstance(params.get("resume"), dict) else {}
         if resume.get("job_id"):
             found["runs"].setdefault(str(resume["job_id"]), job.id)
-    return {"envs": envs, "uv": builds, **found}
+    paints = next((j.id for j in jobs if j.type in ("train.run", "model.run", "data.export")), "")
+    return {"envs": envs, "uv": builds, "painted": paints, **found}
 
 
 def _user_of(kind: str, item: dict[str, Any], uses: dict[str, Any]) -> str:
@@ -204,16 +212,24 @@ def _describe(db: Session, kind: str, items: list[dict[str, Any]], node_id: str 
     libraries = _Libraries(db, node_id)
     if kind in ("envs", "containers"):
         templates = _templates(db)
+        modules = list(db.scalars(select(Module))) if kind == "envs" else []
         docker_envs = db.scalars(select(Environment).where(Environment.kind == "docker")).all()
         for item in items:
             rows = [row for row, spec in templates if spec is not None and registry._same_env(item, spec)]
             item["users"] = _names(rows, libraries)
+            item["users"] += [
+                f"모듈 {m.title} {m.version}"
+                for m in modules
+                if (env := (m.manifest or {}).get("environment") or {}).get("requirements") and registry._same_env(item, env)
+            ]
             if kind == "containers":
                 item["label"] = item.get("image") or ""
                 item["environments"] = [e.name for e in docker_envs if e.image == item.get("image")]
             else:
                 parts = [f"Python {item.get('python') or '3.12'}"] + (["PyTorch"] if item.get("torch") else [])
                 item["label"] = " · ".join(parts)
+                if registry._same_env(item, video.ENVIRONMENT):
+                    item["users"].append("영상 가져오기")
     elif kind == "models":
         blobs = [i.get("blob") for i in items if i.get("blob")]
         models = db.scalars(select(ModelVersion).where(ModelVersion.blob.in_(blobs))).all() if blobs else []
@@ -229,7 +245,12 @@ def _describe(db: Session, kind: str, items: list[dict[str, Any]], node_id: str 
         shas = [i.get("id") for i in items]
         rows = db.scalars(select(Template).where(Template.blob.in_(shas))).all() if shas else []
         by_sha = {r.blob: r for r in rows}
+        modules = {m.blob: m for m in db.scalars(select(Module))}
         for item in items:
+            module = modules.get(item.get("id"))
+            if module is not None:
+                item["label"], item["gone"] = f"모듈 {module.title} {module.version}", False
+                continue
             row = by_sha.get(item.get("id"))
             item["label"] = libraries.code(row) if row else "Hub에 없는 코드"
             item["gone"] = row is None or row.deleted_at is not None
@@ -237,6 +258,7 @@ def _describe(db: Session, kind: str, items: list[dict[str, Any]], node_id: str 
         names = [i.get("id") for i in items]
         rows = db.scalars(select(Template).where(Template.name.in_(names))).all() if names else []
         titles = {r.name: r.title or r.name for r in rows}
+        titles.update({f"module-{m.name}": f"모듈 {m.title}" for m in db.scalars(select(Module))})
         for item in items:
             item["label"] = titles.get(item.get("id") or "", item.get("id") or "")
     elif kind == "runs":
@@ -278,13 +300,18 @@ def view(db: Session, node: Node) -> dict[str, Any]:
     """The node's last report, kind by kind, with what each item is and whether a job may use it."""
     report = dict(node.storage or {})
     cleaning = db.scalars(
-        select(Job).where(Job.type == "node.clean", Job.status.in_(ACTIVE), Job.target_node_id == node.id)
+        select(Job).where(
+            Job.type.in_(("node.clean", "data.frames")), Job.status.in_(ACTIVE), Job.target_node_id == node.id
+        )
     ).all()
     base = {
         "node_id": node.id,
         "can_clean": can_clean(node),
         "need": ".".join(str(n) for n in CLEAN_SINCE),
-        "cleaning": [{"job_id": j.id, "kind": (j.params or {}).get("kind") or ""} for j in cleaning],
+        "cleaning": [
+            {"job_id": j.id, "kind": "frames" if j.type == "data.frames" else (j.params or {}).get("kind") or ""}
+            for j in cleaning
+        ],
         "last_clean": report.get("last_clean"),
     }
     if not report.get("kinds"):
@@ -300,13 +327,15 @@ def view(db: Session, node: Node) -> dict[str, Any]:
         entry: dict[str, Any] = {"kind": kind, "path": data.get("path") or "", "removable": kind in REMOVABLE}
         if items is None:  # a total only: received images, uv's cache
             entry.update(bytes=int(data.get("bytes") or 0), files=data.get("files"), shared=data.get("shared"))
-            if kind == "uv":
-                entry["in_use"] = uses["uv"]
+            if kind in ("uv", "painted"):
+                entry["in_use"] = uses[kind]
         else:
             items = [dict(i) for i in items]
             _describe(db, kind, items, node.id)
             for item in items:
                 item["in_use"] = _user_of(kind, item, uses)
+            if kind == "frames":  # datasets' originals: whose they are; an admin may remove only what is no one's
+                frames.describe(db, node.id, items)
             items.sort(key=lambda i: -(int(i.get("bytes") or 0)))
             entry.update(items=items, bytes=sum(int(i.get("bytes") or 0) for i in items), count=len(items))
         if kind == "containers":  # Docker's own folder (Docker Desktop: inside its virtual disk)
@@ -317,6 +346,8 @@ def view(db: Session, node: Node) -> dict[str, Any]:
         entry["mount"] = "" if entry.get("desktop") else (_mount(report, entry["path"]) or _mount(report, home))
         if kind == "images":  # picked by the node (the disk with the most room) or set by an admin
             entry["auto"] = not (node.cache_dir or "").strip()
+        if kind == "frames":
+            entry["auto"] = not (node.data_dir or "").strip()
         # in the node's work folder (0.74.0): picked like the images' folder, or set by an admin
         if report.get("work") and (kind in WORK_KINDS or (kind == "uv" and data.get("work"))):
             entry["work"] = True
@@ -364,6 +395,8 @@ def clean(
         raise ServiceError(400, f"{node.name}의 MOA는 저장한 것을 지울 수 없습니다. {need} 이상으로 업데이트하세요.")
     if kind == "images":
         raise ServiceError(400, "받아 둔 이미지는 버전별로 지웁니다: 아래의 '받아 둔 버전'에서 지우세요.")
+    if kind == "frames":
+        return frames.clean(db, user, node, [] if everything else [str(i) for i in items], via=via)
     if kind not in REMOVABLE:
         raise ServiceError(400, f"지울 수 없는 종류입니다: {kind}")
     busy = db.scalar(
@@ -376,6 +409,10 @@ def clean(
         if uses["uv"]:
             raise ServiceError(409, "이 서버에서 가상환경을 만들 수 있는 작업이 있어 uv 캐시를 지금 비울 수 없습니다.")
         names: list[str] = []
+    elif kind == "painted":
+        if uses["painted"]:
+            raise ServiceError(409, "학습 · 평가 · 내려받기 작업이 칠한 사본을 쓸 수 있습니다. 끝난 뒤에 지우세요.")
+        names = []
     else:
         # only what the node reported last: the screen offers nothing else
         known = list(((node.storage or {}).get("kinds") or {}).get(kind, {}).get("items") or [])
@@ -415,7 +452,8 @@ def measure(db: Session, user: User, node_id: str, via: str = "api") -> Job:
 
 def on_job_finished(db: Session, job: Job) -> None:
     """Note what a ``node.clean`` job removed (the node measures again and sends a new report)."""
-    if job.type != "node.clean" or not job.node_id or not (job.params or {}).get("kind"):
+    kind = "frames" if job.type == "data.frames" else (job.params or {}).get("kind") or ""
+    if job.type not in ("node.clean", "data.frames") or not job.node_id or not kind:
         return
     node = db.get(Node, job.node_id)
     if node is None:
@@ -423,7 +461,7 @@ def on_job_finished(db: Session, job: Job) -> None:
     result = job.result or {}
     note = {
         "job_id": job.id,
-        "kind": (job.params or {}).get("kind") or "",
+        "kind": kind,
         "ok": job.status == "succeeded",
         "removed": result.get("removed"),
         "bytes": result.get("bytes"),

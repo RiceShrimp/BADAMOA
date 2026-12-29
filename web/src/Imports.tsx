@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import type { HiddenListed } from "./catalogTypes";
+import { HiddenProblems, hiddenWords } from "./HiddenList";
 import { Icon, timeAgo } from "./ui";
 
 /** A dataset import, as the Hub tracks it: it keeps going whatever screen is open. */
@@ -17,7 +19,19 @@ export interface ImportInfo {
   total: number;
   skipped: number;
   /** "" while waiting or once ended. */
-  step: "" | "find" | "labels" | "same" | "read";
+  step: "" | "find" | "labels" | "same" | "read" | "probe" | "video";
+  /** A folder of videos: videos done of how many, how far those under way are together, images taken; ended: how
+   * many were left out, and (the first 20) why. */
+  video?: {
+    done: number;
+    total: number;
+    part: number;
+    frames: number;
+    left_out?: number;
+    skipped?: { name: string; reason: string }[];
+  } | null;
+  /** Ended: the places to hide it put in, and what of the folder's list it did not. */
+  hidden?: HiddenListed | null;
   step_started_at: string | null;
   /** Of the images read and sent so far. */
   bytes: number;
@@ -128,14 +142,33 @@ function size(bytes: number): string {
   return gb >= 1 ? `${gb.toFixed(gb >= 100 ? 0 : 1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`;
 }
 
-const STEPS = { find: "이미지 찾는 중", labels: "라벨 읽는 중", same: "바뀌지 않은 파일 찾는 중", read: "이미지 읽고 등록" } as const;
+const STEPS = { find: "이미지 찾는 중", labels: "라벨 읽는 중", same: "바뀌지 않은 파일 찾는 중", read: "이미지 읽고 등록", probe: "영상 살펴보는 중", video: "영상에서 이미지 뽑는 중" } as const;
 // "same" (only when the project may hold files of this folder unchanged) belongs to the third step: what to read
-const STEP_NO = { find: 1, labels: 2, same: 3, read: 3 } as const;
+const STEP_NO = { find: 1, labels: 2, same: 3, read: 3, probe: 0, video: 0 } as const;
+
+/** How far a folder of videos got, 0 to 1: the videos done and the parts of those under way. */
+const videoShare = (v: NonNullable<ImportInfo["video"]>) => (v.total ? Math.min(1, (v.done + v.part) / v.total) : 0);
+
+/** 영상에서 이미지 뽑는 중 · 영상 3 / 10 · 35% · 이미지 312장 · 약 4분 남음 */
+function videoWords(info: ImportInfo): string {
+  const v = info.video;
+  if (info.step !== "video" || !v) return `${STEPS.probe} · ${info.done.toLocaleString()} / ${info.total.toLocaleString()}`;
+  const share = videoShare(v);
+  const parts = [STEPS.video, `영상 ${v.done.toLocaleString()} / ${v.total.toLocaleString()}`, `${Math.floor(share * 100)}%`];
+  if (v.frames > 0) parts.push(`이미지 ${v.frames.toLocaleString()}장`);
+  const seconds = elapsed(info);
+  if (share > 0.02 && share < 1 && seconds >= 10) {
+    const rest = (seconds * (1 - share)) / share;
+    parts.push(rest < 60 ? "1분 안에" : rest < 3600 ? `약 ${Math.round(rest / 60)}분 남음` : `약 ${(rest / 3600).toFixed(1)}시간 남음`);
+  }
+  return parts.join(" · ");
+}
 
 /** What a running import is doing and how fast, e.g. 이미지 읽고 등록 (3/3) · 12,000 / 600,000장 · 2% · 15 GB 읽음 ·
  * 초당 34장 · 21 MB/s · 약 4.7시간 남음. */
 function runningWords(info: ImportInfo, pct: number): string {
   const step = info.step || (info.total > 0 ? "read" : "find");
+  if (step === "probe" || step === "video") return videoWords(info);
   const head = `${STEPS[step]} (${STEP_NO[step]}/3)`;
   const speed = pace(info);
   if (step === "find") {
@@ -157,13 +190,16 @@ function runningWords(info: ImportInfo, pct: number): string {
 function shortWords(info: ImportInfo): string {
   if (info.status === "queued") return "대기";
   if (info.step === "find" || (!info.step && !info.total)) return "찾는 중";
+  if (info.step === "probe") return "영상 확인";
+  if (info.step === "video" && info.video) return `영상 ${info.video.done} / ${info.video.total}`;
   const pct = info.total ? Math.floor((info.done / info.total) * 100) : 0;
   return info.step === "labels" ? `라벨 ${pct}%` : info.step === "same" ? `확인 ${pct}%` : `${pct}%`;
 }
 
 /** One import's bar and words: n / total, speed-based time left, or how it ended. */
 export function ImportProgress({ info, compact = false }: { info: ImportInfo; compact?: boolean }) {
-  const pct = info.total > 0 ? Math.min(100, (info.done / info.total) * 100) : 0;
+  const films = info.video && info.status !== "done" ? info.video : null;
+  const pct = films ? videoShare(films) * 100 : info.total > 0 ? Math.min(100, (info.done / info.total) * 100) : 0;
   const words =
     info.status === "queued"
       ? "차례를 기다리는 중"
@@ -171,10 +207,14 @@ export function ImportProgress({ info, compact = false }: { info: ImportInfo; co
         ? `실패${info.error ? ` — ${info.error}` : ""}`
         : info.status === "canceled"
           ? "중지함 · 남긴 것 없음"
+          : info.status === "paused" && films
+            ? `일시정지 · 영상 ${films.done.toLocaleString()} / ${films.total.toLocaleString()} · 이미지 ${films.frames.toLocaleString()}장 등록함 · 이어서 하면 나머지 영상만 읽습니다`
           : info.status === "paused"
             ? `일시정지 · ${info.done.toLocaleString()} / ${info.total.toLocaleString()}장 등록함 (${Math.floor(pct)}%) · 이어서 하면 나머지만 읽습니다`
+          : info.status === "done" && info.video
+            ? `완료 · 영상 ${info.video.done.toLocaleString()}개에서 이미지 ${info.total.toLocaleString()}장${info.video.left_out ? ` · 뺀 영상 ${info.video.left_out.toLocaleString()}개` : ""}`
           : info.status === "done"
-            ? `완료 · ${info.total.toLocaleString()}장${info.skipped ? ` (읽지 못한 파일 ${info.skipped}개 건너뜀)` : ""}`
+            ? `완료 · ${info.total.toLocaleString()}장${info.skipped ? ` (읽지 못한 파일 ${info.skipped}개 건너뜀)` : ""}${hiddenWords(info.hidden) ? ` · ${hiddenWords(info.hidden)}` : ""}`
             : info.stopping === "pause"
               ? `일시정지하는 중… · ${info.done.toLocaleString()}장까지 등록한 것은 남깁니다`
               : info.stopping === "stop"
@@ -189,10 +229,23 @@ export function ImportProgress({ info, compact = false }: { info: ImportInfo; co
       </div>
       <div className="import-progress-line">
         <span className="small">{words}</span>
-        {info.status === "running" && info.step === "read" && !info.stopping && <PauseImport info={info} />}
+        {info.status === "running" && (info.step === "read" || info.step === "video") && !info.stopping && <PauseImport info={info} />}
         {(info.status === "queued" || info.status === "running") && !info.stopping && <StopImport info={info} />}
         {info.status === "paused" && <PausedActions info={info} />}
       </div>
+      {info.status === "done" && <HiddenProblems said={info.hidden} />}
+      {info.status === "done" && (info.video?.skipped?.length ?? 0) > 0 && (
+        <details className="video-bad small">
+          <summary>뺀 영상과 이유</summary>
+          <ul>
+            {info.video?.skipped?.map((v) => (
+              <li key={v.name}>
+                {v.name} <span className="muted">— {v.reason}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </div>
   );
 }

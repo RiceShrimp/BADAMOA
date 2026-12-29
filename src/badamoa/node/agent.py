@@ -10,6 +10,7 @@ import getpass
 import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -33,10 +34,13 @@ from badamoa.node import (
     dataserver,
     docker_root,
     envs,
+    frames,
+    importer,
     places,
     remover,
     storage,
     updater,
+    video,
     workdirs,
 )
 
@@ -203,6 +207,7 @@ class NodeAgent:
         self._work: Path | None = None
         self._work_error = ""  # the admin's folder could not be used: why
         self._work_checked = float("-inf")
+        self._data_setting = ""  # the admin's data folder (pictures taken from videos), from the Hub
         self._moving = False  # moving what was kept elsewhere into the work folder: no new jobs meanwhile
         self._exclusive = ""  # a job that must run alone (moving Docker's images): no new jobs meanwhile
         self._move_tried = float("-inf")
@@ -261,6 +266,10 @@ class NodeAgent:
     def cache_root(self) -> Path:
         return cache.root(self.home, self._cache_setting)
 
+    def data_root(self) -> tuple[Path, str]:
+        """The data folder (``frames``: pictures taken from videos), and why the admin's cannot be used."""
+        return frames.root(self.home, self._data_setting)
+
     def work_root(self) -> Path:
         """The work folder (``places``): environments, work folders of jobs, fetched weights and code."""
         return self._work or places.of(self.home).work
@@ -280,13 +289,15 @@ class NodeAgent:
             self._envs_changed.set()  # environments are looked up there now: tell the Hub again
             self._recount.set()
 
-    def _places(self, disks: list[dict[str, Any]], images: Path, work: Path) -> list[dict[str, Any]]:
+    def _places(self, disks: list[dict[str, Any]], images: Path, work: Path, data: Path) -> list[dict[str, Any]]:
         """The disks BADAMOA writes to here and their room: the Hub warns when one is nearly full."""
         found = [
             {"kind": "home", **places.disk_of(self.home, disks)},
             {"kind": "work", **places.disk_of(work, disks)},
             {"kind": "images", **places.disk_of(images, disks)},
         ]
+        if (data / frames.FRAMES).is_dir():  # nothing is written there before the first videos
+            found.append({"kind": "frames", **places.disk_of(data, disks)})
         docker = self._docker_root
         if docker and docker.get("desktop"):  # inside Docker Desktop's virtual disk: not one of this machine's
             found.append({"kind": "docker", "path": docker["path"], "desktop": True})
@@ -322,6 +333,7 @@ class NodeAgent:
     def run_forever(self) -> None:
         log.info("node %s → %s", self.config.node_id, self.config.hub_url)
         self._data.start()
+        self._end_leftovers()
         threading.Thread(target=self._heartbeat_loop, name="heartbeat", daemon=True).start()
         threading.Thread(target=self._count_cache, name="cache-usage", daemon=True).start()
         self._first_beat.wait(15)  # a job taken before would not know the admin's settings yet
@@ -352,6 +364,18 @@ class NodeAgent:
                 log.warning("Hub 연결 실패: %s (%.0fs 후 재시도)", e, backoff)
                 self.stop_event.wait(backoff)
                 backoff = min(backoff * 2, 30.0)
+
+    def _end_leftovers(self) -> None:
+        """Modules still running from before, when this program was killed and could not stop them."""
+        from badamoa.node import modules
+
+        try:
+            ended = modules.end_leftovers(self.home)
+        except Exception as e:  # noqa: BLE001 - the node starts all the same
+            log.warning("남은 모듈 프로세스를 정리하지 못했습니다: %s", e)
+            return
+        if ended:
+            log.info("전에 돌던 모듈의 프로세스 %d개를 끝냈습니다.", ended)
 
     def _slots_free(self) -> int:
         with self._lock:
@@ -391,6 +415,7 @@ class NodeAgent:
                     running = list(self._running)
                 root = self.cache_root()
                 work = self.work_root()
+                data, data_error = self.data_root()
                 usage = self._cache_usage
                 sample = self._sampler.sample()
                 metrics = {
@@ -410,7 +435,13 @@ class NodeAgent:
                         "free_gb": cache.free_gb(work),
                         "moving": self._moving,
                     },
-                    "places": self._places(sample.get("disks") or [], root, work),
+                    "data": {
+                        "dir": str(data),
+                        "auto": not self._data_setting,
+                        "error": data_error,
+                        "free_gb": cache.free_gb(data),
+                    },
+                    "places": self._places(sample.get("disks") or [], root, work, data),
                 }
                 body: dict[str, Any] = {"agent_version": __version__, "metrics": metrics, "running_job_ids": running}
                 report = self._storage_report
@@ -435,6 +466,7 @@ class NodeAgent:
                     if setting != self._cache_setting:
                         self._cache_setting = setting
                         self._recount.set()
+                    self._data_setting = str(reply.get("data_dir") or "")
                     setting = str(reply.get("work_dir") or "")
                     stale = time.monotonic() - self._work_checked > WORK_CHECK_EVERY_S
                     if self._work is None or setting != self._work_setting or stale:
@@ -457,7 +489,7 @@ class NodeAgent:
             except Exception:  # noqa: BLE001 - only the Docker disk warning goes without it
                 self._docker_root = None
             try:
-                report = storage.measure(self.home, self.cache_root())
+                report = storage.measure(self.home, self.cache_root(), self.data_root()[0])
                 images = report["kinds"]["images"]
                 self._cache_usage = (images["bytes"], images["files"])
                 self._storage_report = report  # the next heartbeat takes it to the Hub
@@ -521,8 +553,12 @@ class NodeAgent:
         kind = request.get("kind")
         leaving = hard = False
         try:
-            if kind == "browse":
-                body: dict[str, Any] = {"result": browse.listing(str(params.get("path") or ""), bool(params.get("hidden")))}
+            if kind == "videos":  # what a folder holds: videos, images or both (the import window)
+                body: dict[str, Any] = {"result": video.survey(str(params.get("path") or ""))}
+            elif kind == "upright":  # which registered photos are stored on their side
+                body = {"result": importer.look_again([str(p) for p in params.get("paths") or []])}
+            elif kind == "browse":
+                body = {"result": browse.listing(str(params.get("path") or ""), bool(params.get("hidden")))}
             elif kind == "file":  # an original image the Hub cannot read itself
                 body = {"result": self._send_file(params)}
             elif kind == "remove":  # deleted on the Hub: take BADAMOA off this machine
@@ -641,13 +677,15 @@ class NodeAgent:
                     # The job sees only the GPUs the Hub reserved for it.
                     env["CUDA_VISIBLE_DEVICES"] = ",".join(str(i) for i in job["gpu_indices"])
                     env["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"  # match nvidia-smi numbering
-                if job["type"].startswith(("data.", "train.", "model.", "env.", "template.")):
+                if job["type"].startswith(("data.", "train.", "model.", "env.", "template.", "module.")):
                     # These jobs exchange data with the Hub themselves (import chunks, metrics, weights).
                     env["BADAMOA_HUB_URL"] = self.config.hub_url
                     env["BADAMOA_NODE_TOKEN"] = self.config.node_token
                     env["BADAMOA_JOB_ID"] = job_id
                     env["BADAMOA_NODE_HOME"] = str(self.home)
                     env["BADAMOA_CACHE_DIR"] = str(self.cache_root())
+                    data, data_error = self.data_root()
+                    env[frames.ENV], env[frames.ERROR] = str(data), data_error
                 if job["type"] in ("node.clean", *EXCLUSIVE):  # never touches what runs now, or refuses
                     env["BADAMOA_NODE_HOME"] = str(self.home)
                     with self._lock:
@@ -697,16 +735,24 @@ class NodeAgent:
                 containers.kill(job_id)  # a container its stopped process left behind
             if status != "succeeded" and job["type"].startswith("train."):
                 self._keep_checkpoint(job_id, emit)
+            if status != "succeeded" and job["type"].startswith("module."):  # nothing goes on from what it left
+                shutil.rmtree(places.Places(self.home, self.work_root()).find("runs", job_id), ignore_errors=True)
             for _ in range(20):
                 flush()
                 if not buffer:
                     break
                 time.sleep(0.5)
             self._complete(job_id, status, result, error)
-            changes = job["type"].startswith(("env.", "train.", "model.", "template.")) or job["type"] == "node.clean"
+            kinds = ("env.", "train.", "model.", "template.", "module.")
+            changes = job["type"].startswith(kinds) or job["type"] == "node.clean"
             if changes:
                 self._envs_changed.set()  # tell the Hub which environments are here now
-            if changes or job["type"] in ("data.sync", "data.check"):
+            videos = job["type"] in ("data.videos", "data.frames") or (
+                job["type"] == "data.import" and ((job.get("params") or {}).get("format") or "auto") in ("auto", "video")
+            )
+            if videos:
+                self._envs_changed.set()  # the first videos bring their library
+            if changes or videos or job["type"] in ("data.sync", "data.check"):
                 self._recount.set()  # measure again what is kept here
             if job["type"] in EXCLUSIVE:
                 self._recount.set()  # Docker's folder (and the disk warning) as it is now

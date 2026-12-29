@@ -6,6 +6,7 @@ import { type Order, OrderReset, SortHandle, SortItem, Sortable, useOrder } from
 import { ProjectPicker, useProject } from "./ProjectPicker";
 import { DataAfterChoice, type GpuChoice, GpuChips, ImagesNote, PlaceGrid, PlaceRow, type PlaceServer, ServerSelect, copiedTo, gpuBody, spaceShort } from "./ServerPlace";
 import { LogTail } from "./Training";
+import { type ModuleInfo, ModuleInstallButton, ModuleScreen, ModuleTabs, moduleHref, useModules } from "./Modules";
 import { api } from "./api";
 import type { AutolabelModel, AutolabelStatus } from "./catalogTypes";
 import { Badge, Icon, Modal, STATUS_LABEL, Stat, duration, timeAgo, usePolling } from "./ui";
@@ -153,15 +154,17 @@ function Outcome({ run }: { run: AutolabelRun }) {
 
 // ---- the screen --------------------------------------------------------------------------
 
-/** 오토라벨: projects at a glance, then a project's runs and sets, then one run. */
-export function Autolabel({ sub, arg }: { sub?: string; arg?: string }) {
+/** 오토라벨: projects at a glance, then a project's runs and sets, then one run; beside them each module's own tab. */
+export function Autolabel({ sub, arg, user, isAdmin }: { sub?: string; arg?: string; user: string; isAdmin: boolean }) {
+  if (sub === "module" && arg) return <ModuleScreen key={arg} name={arg} user={user} isAdmin={isAdmin} />;
   if (sub === "project" && arg) return <ProjectRuns key={arg} projectId={arg} />;
   if (sub === "run" && arg) return <RunPage key={arg} opId={arg} />;
-  return <AutolabelBoard />;
+  return <AutolabelBoard isAdmin={isAdmin} />;
 }
 
-/** The two ways: models trained here (Closed-Voca) now; text prompts (Open-Voca) later, shown as a trace. */
-function Ways({ onStart }: { onStart: () => void }) {
+/** The two ways: models trained here (Closed-Voca); text prompts (Open-Voca) with a module that is switched on, shown
+ * as a trace while there is none. */
+function Ways({ onStart, modules }: { onStart: () => void; modules: ModuleInfo[] }) {
   return (
     <div className="al-ways">
       <div className="card al-way">
@@ -180,22 +183,42 @@ function Ways({ onStart }: { onStart: () => void }) {
           </button>
         </div>
       </div>
-      <div className="card al-way off" aria-disabled="true" title="아직 쓸 수 없습니다">
-        <div className="al-way-head">
-          <Icon name="wand" />
-          <strong>Open-Voca</strong>
-          <span className="tag">준비 중</span>
+      {modules.length > 0 ? (
+        <div className="card al-way">
+          <div className="al-way-head">
+            <Icon name="wand" />
+            <strong>Open-Voca</strong>
+            <span className="tag accent">모듈로</span>
+          </div>
+          <p className="muted small">
+            이 Hub에서 학습한 모델 없이 라벨을 답니다. 설치한 모듈이 자기 모델로 찾고, 결과를 본 뒤 작업 중에 넣거나 새 버전으로 만듭니다.
+          </p>
+          <div>
+            {modules.map((m) => (
+              <a key={m.name} className="btn primary small" href={moduleHref(m)} title={m.description || undefined}>
+                <Icon name="arrow" size={13} /> {m.title} 열기
+              </a>
+            ))}
+          </div>
         </div>
-        <p className="muted small">
-          클래스 이름을 글로 적으면 학습 없이 찾아 그립니다: 열린 어휘 검출(Grounding DINO · OWLv2 · Florence-2) → SAM으로 윤곽 → VLM이 다시
-          확인.
-        </p>
-        <div>
-          <button className="small" disabled>
-            준비 중
-          </button>
+      ) : (
+        <div className="card al-way off" aria-disabled="true" title="아직 쓸 수 없습니다">
+          <div className="al-way-head">
+            <Icon name="wand" />
+            <strong>Open-Voca</strong>
+            <span className="tag">준비 중</span>
+          </div>
+          <p className="muted small">
+            클래스 이름을 글로 적으면 학습 없이 찾아 그립니다: 열린 어휘 검출(Grounding DINO · OWLv2 · Florence-2) → SAM으로 윤곽 → VLM이 다시
+            확인.
+          </p>
+          <div>
+            <button className="small" disabled>
+              준비 중
+            </button>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
@@ -203,7 +226,8 @@ function Ways({ onStart }: { onStart: () => void }) {
 const cardProject = (c: ProjectCard) => c.project;
 const cardId = (c: ProjectCard) => c.project.id;
 
-function AutolabelBoard() {
+function AutolabelBoard({ isAdmin }: { isAdmin: boolean }) {
+  const modules = useModules();
   const [going, setGoing] = useState(false);
   const { data: board, error, refresh } = usePolling(() => api<BoardInfo>("/autolabel/board"), going ? 4000 : 15000);
   useEffect(() => setGoing((board?.going.length ?? 0) > 0), [board]);
@@ -214,6 +238,7 @@ function AutolabelBoard() {
   const t = board?.totals;
   return (
     <>
+      <ModuleTabs modules={modules} isAdmin={isAdmin} />
       <div className="page-head">
         <div>
           <h1>오토라벨</h1>
@@ -224,6 +249,7 @@ function AutolabelBoard() {
         </div>
         <div className="head-actions">
           <OrderReset order={order as Order<unknown>} />
+          <ModuleInstallButton modules={modules} isAdmin={isAdmin} />
           <button className="primary" onClick={() => setStarting(true)}>
             <Icon name="plus" />새 오토라벨
           </button>
@@ -239,7 +265,7 @@ function AutolabelBoard() {
 
       <section className="board-section">
         <h2>방식</h2>
-        <Ways onStart={() => setStarting(true)} />
+        <Ways onStart={() => setStarting(true)} modules={(modules ?? []).filter((m) => m.enabled)} />
       </section>
 
       {board && board.going.length > 0 && (
@@ -794,6 +820,7 @@ export function StartAutolabel({
   onClose: () => void;
   onStarted: (started: Started) => void;
 }) {
+  const modules = (useModules() ?? []).filter((m) => m.enabled);
   const fixedSet = Boolean(setId) && !pickTarget;
   const { projects, projectId: remembered, choose } = useProject();
   const [picked, setPicked] = useState(fixedProject ?? "");
@@ -911,9 +938,17 @@ export function StartAutolabel({
           <button type="button" className="active" aria-pressed="true">
             Closed-Voca · 학습한 모델
           </button>
-          <button type="button" disabled title="준비 중: 클래스 이름을 글로 적어 학습 없이 찾게 합니다 (OVD → SAM → VLM 재확인)">
-            Open-Voca · 텍스트 프롬프트 <span className="tag">준비 중</span>
-          </button>
+          {modules.length > 0 ? (
+            modules.map((m) => (
+              <a key={m.name} href={moduleHref(m)} className="btn small" title={m.description || undefined} onClick={onClose}>
+                Open-Voca · {m.title} 모듈로 가기
+              </a>
+            ))
+          ) : (
+            <button type="button" disabled title="준비 중: 클래스 이름을 글로 적어 학습 없이 찾게 합니다 (OVD → SAM → VLM 재확인)">
+              Open-Voca · 텍스트 프롬프트 <span className="tag">준비 중</span>
+            </button>
+          )}
         </div>
 
         {!fixedSet && !fixedProject && (

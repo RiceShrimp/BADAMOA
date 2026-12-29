@@ -1,9 +1,9 @@
 import { type FormEvent, useState } from "react";
 import { api } from "./api";
-import type { ChangeKind, DraftChanges, ReleaseInfo } from "./catalogTypes";
+import type { ChangeFilter, ChangeKind, DraftChanges, DraftInfo, ReleaseInfo } from "./catalogTypes";
 import { CHANGE_LABEL } from "./labelDiff";
 import { type ReviewRecord, ReviewSummary } from "./ReviewRecord";
-import { nextVersion } from "./ReleaseMaker";
+import { freeVersion, useTakenVersions } from "./ReleaseMaker";
 import { Icon, Modal, timeAgo, usePolling } from "./ui";
 
 const KINDS: ChangeKind[] = ["added", "removed", "moved", "reclassed"];
@@ -17,8 +17,8 @@ export function ChangeSummary({
   onPick,
 }: {
   changes: DraftChanges;
-  picked?: ChangeKind | "";
-  onPick?: (kind: ChangeKind | "") => void;
+  picked?: ChangeFilter;
+  onPick?: (kind: ChangeFilter) => void;
 }) {
   const sign: Record<ChangeKind, string> = { added: "+", removed: "−", moved: "", reclassed: "" };
   return (
@@ -41,6 +41,20 @@ export function ChangeSummary({
             <span className="muted"> · {changes.images_by_kind[kind].toLocaleString()}장</span>
           </button>
         ))}
+        {changes.hidden.images > 0 && (
+          <button
+            type="button"
+            className={`change-chip ${picked === "hidden" ? "active" : ""}`}
+            disabled={!onPick}
+            onClick={() => onPick?.(picked === "hidden" ? "" : "hidden")}
+            title={onPick ? `가릴 곳이 바뀐 이미지 ${changes.hidden.images.toLocaleString()}장만 보기` : undefined}
+          >
+            <strong>
+              +{changes.hidden.added.toLocaleString()} −{changes.hidden.removed.toLocaleString()}
+            </strong>{" "}
+            가릴 곳<span className="muted"> · {changes.hidden.images.toLocaleString()}장</span>
+          </button>
+        )}
       </div>
       {changes.class_changes.length > 0 && (
         <div className="small">
@@ -67,9 +81,15 @@ export function ChangeSummary({
       {changes.editors.length > 0 && (
         <div className="small muted">고친 사람: {changes.editors.map((e) => `${e.name} ${e.images}장`).join(" · ")}</div>
       )}
+      {(changes.modules?.length ?? 0) > 0 && (
+        <div className="small muted">모듈이 라벨 (사람이 정하지 않음): {changes.modules?.map((m) => `${m.name} ${m.images}장`).join(" · ")}</div>
+      )}
     </div>
   );
 }
+
+/** Who fixed labels in it, and the modules that labelled images nobody decided about. */
+const whose = (draft: DraftInfo) => [...draft.editors, ...(draft.modules ?? []).map((m) => `모듈 ${m}`)].join(", ");
 
 interface Rebased {
   base: string;
@@ -77,6 +97,9 @@ interface Rebased {
   overlapping: number[];
   dropped: number;
 }
+
+/** " · 더한 클래스 truck, bus" ("" when none). */
+const more = (draft: { added_classes?: string[] }) => (draft.added_classes?.length ? ` · 더한 클래스 ${draft.added_classes.join(", ")}` : "");
 
 /** On a version screen: the dataset has fixed labels that are not a version yet. */
 export function DraftNotice({ release }: { release: ReleaseInfo }) {
@@ -87,9 +110,9 @@ export function DraftNotice({ release }: { release: ReleaseInfo }) {
     <a className="card draft-notice" href={`#/datasets/${draft.id}`}>
       <Icon name="edit" size={15} />
       <span>
-        <strong>작업 중</strong> · 고친 이미지 {draft.edited.toLocaleString()}장
+        <strong>작업 중</strong> · 고친 이미지 {draft.edited.toLocaleString()}장{more(draft)}
         {draft.base && !here && ` (바탕 ${draft.base.version})`}
-        {draft.editors.length > 0 && ` · ${draft.editors.join(", ")}`} — 아직 버전이 아닙니다
+        {whose(draft) && ` · ${whose(draft)}`} — 아직 버전이 아닙니다
       </span>
       <span className="link">
         열기 <Icon name="arrow" size={12} />
@@ -107,7 +130,7 @@ export function DraftActions({ release, onChanged }: { release: ReleaseInfo; onC
   if (!draft) return null;
 
   const discard = async () => {
-    const text = `작업 중에서 고친 이미지 ${draft.edited.toLocaleString()}장을 모두 되돌릴까요?\n고친 라벨은 각 이미지의 라벨 기록에 남지만, 새 버전에는 들어가지 않습니다.`;
+    const text = `작업 중에서 고친 이미지 ${draft.edited.toLocaleString()}장${draft.added_classes?.length ? `과 더한 클래스(${draft.added_classes.join(", ")})` : ""}을 모두 되돌릴까요?\n고친 라벨은 각 이미지의 라벨 기록에 남지만, 새 버전에는 들어가지 않습니다.`;
     if (!window.confirm(text)) return;
     setBusy(true);
     try {
@@ -151,7 +174,7 @@ export function DraftActions({ release, onChanged }: { release: ReleaseInfo; onC
         <button className="danger" onClick={() => void discard()} disabled={busy}>
           모두 되돌리기
         </button>
-        <button className="primary" onClick={() => setConfirming(true)} disabled={busy || draft.edited === 0}>
+        <button className="primary" onClick={() => setConfirming(true)} disabled={busy || (draft.edited === 0 && !draft.added_classes?.length)}>
           버전으로 확정
         </button>
       </div>
@@ -180,7 +203,7 @@ export function DraftLine({ release }: { release: ReleaseInfo }) {
           바탕 <a href={`#/datasets/${draft.base.id}`}>{draft.base.version}</a> ·{" "}
         </>
       )}
-      고친 이미지 {draft.edited.toLocaleString()}장{draft.editors.length > 0 && ` · ${draft.editors.join(", ")}`} · {timeAgo(draft.created_at)} 시작 ·
+      고친 이미지 {draft.edited.toLocaleString()}장{more(draft)}{whose(draft) && ` · ${whose(draft)}`} · {timeAgo(draft.created_at)} 시작 ·
       아직 버전이 아니라 학습 · 내려받기에는 쓸 수 없습니다
     </p>
   );
@@ -190,12 +213,9 @@ function ConfirmDraft({ release, onClose, onDone }: { release: ReleaseInfo; onCl
   const { data: changes } = usePolling(() => api<DraftChanges>(`/releases/${release.id}/changes`), 0, [release.id]);
   const { data: review } = usePolling(() => api<ReviewRecord>(`/releases/${release.id}/review`), 0, [release.id]);
   const draft = release.draft!;
-  const [version, setVersion] = useState(() => {
-    const taken = new Set(release.siblings.map((s) => s.version));
-    let next = nextVersion(draft.base?.version ?? "v1");
-    while (taken.has(next)) next = nextVersion(next);
-    return next;
-  });
+  const [typed, setVersion] = useState<string | null>(null); // null: the next free name
+  const taken = useTakenVersions(release, release.dataset.name);
+  const version = typed ?? freeVersion(draft.base?.version ?? "v1", taken);
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -216,7 +236,7 @@ function ConfirmDraft({ release, onClose, onDone }: { release: ReleaseInfo; onCl
     <Modal title="버전으로 확정" onClose={onClose}>
       <form onSubmit={submit}>
         <p className="muted">
-          {draft.base ? `${draft.base.version}에 ` : ""}고친 이미지 {draft.edited.toLocaleString()}장의 라벨을 얹어 {release.dataset.name}의 새 버전으로
+          {draft.base ? `${draft.base.version}에 ` : ""}고친 이미지 {draft.edited.toLocaleString()}장의 라벨{draft.added_classes?.length ? `과 새 클래스 ${draft.added_classes.join(", ")}` : ""}을 얹어 {release.dataset.name}의 새 버전으로
           만듭니다. 확정한 버전은 바뀌지 않고, 학습 · 내려받기에 쓸 수 있습니다.
         </p>
         <label>
@@ -225,7 +245,7 @@ function ConfirmDraft({ release, onClose, onDone }: { release: ReleaseInfo; onCl
         </label>
         <label>
           메모
-          <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} placeholder={`비우면 "이미지 ${draft.edited.toLocaleString()}장의 라벨을 고침"`} />
+          <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} placeholder={draft.added_classes?.length ? "비우면 더한 클래스와 고친 이미지 수" : `비우면 "이미지 ${draft.edited.toLocaleString()}장의 라벨을 고침"`} />
         </label>
         <div className="field-label">
           바뀐 내용 <span className="muted small">({draft.base?.version ?? "바탕"}과 비교)</span>
@@ -235,7 +255,7 @@ function ConfirmDraft({ release, onClose, onDone }: { release: ReleaseInfo; onCl
           검수 기록 <span className="muted small">(버전에 함께 남음 · 걸린 이미지 {draft.base?.version ?? "바탕"} → 이 버전)</span>
           {review ? <ReviewSummary record={review} /> : <span className="muted small">세는 중…</span>}
         </div>
-        <p className="muted small">split을 다시 나누거나 클래스를 바꾸려면, 확정한 뒤 그 버전에서 "새 버전"을 쓰세요.</p>
+        <p className="muted small">split을 다시 나누거나 클래스 이름을 바꾸고 합치려면, 확정한 뒤 그 버전에서 "새 버전"을 쓰세요.</p>
         {error && <div className="error">{error}</div>}
         <div className="modal-actions">
           <button type="button" onClick={onClose}>

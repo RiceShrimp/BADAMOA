@@ -259,8 +259,9 @@ export interface ExportSummary {
   boxes?: number;
   excluded?: Record<string, number>;
   as_background?: number;
+  painted?: number; // images whose places to hide were painted grey
   classes?: string[];
-  val_source?: "release" | "holdout" | "test" | "train";
+  val_source?: "release" | "holdout" | "test" | "train" | "video" | "video-end";
   files?: Record<string, number>;
 }
 

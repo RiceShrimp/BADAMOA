@@ -210,7 +210,7 @@ def ensure(
             return python_of(env)
         uv = find_uv()
         started = time.monotonic()
-        log(f"학습 환경을 처음 만듭니다 (이 서버에서 한 번만 필요, 몇 분 걸릴 수 있습니다): {env}")
+        log(f"실행 환경을 처음 만듭니다 (이 서버에서 한 번만 필요, 몇 분 걸릴 수 있습니다): {env}")
         shutil.rmtree(env, ignore_errors=True)  # leftovers of an interrupted build
         cached = uv_env(places.of(home))
         if cached:

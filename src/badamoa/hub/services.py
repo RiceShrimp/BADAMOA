@@ -295,7 +295,12 @@ def heartbeat(db: Session, node: Node, req: HeartbeatRequest, seen_from: str = "
             job.status = "failed"
             job.error = "노드가 더 이상 이 작업을 실행하고 있지 않습니다 (에이전트 재시작 등)."
             job.finished_at = now
-    return cancel_ids
+    # a module's run the Hub gave up (the node was away too long) but the node still works on: end it there, for it
+    # holds the server while other jobs are sent
+    given_up = select(Job.id).where(
+        Job.id.in_(reported - {job.id for job in running}), Job.type == "module.run", Job.node_id == node.id
+    )
+    return cancel_ids + list(db.scalars(given_up.where(Job.status.not_in(("queued", "running")))))
 
 
 def serialize_node(
@@ -332,6 +337,7 @@ def serialize_node(
         "metrics": node.metrics or {},
         "reserved_gpus": node.reserved_gpus or [],
         "cache_dir": node.cache_dir or "",  # as an admin set it; metrics.cache has the folder in use
+        "data_dir": node.data_dir or "",  # as an admin set it; metrics.data has the folder in use
         "work_dir": node.work_dir or "",  # as an admin set it; metrics.work has the folder in use
         # disks BADAMOA writes to there that are nearly full (none while the node is away: its numbers are old)
         "disk_alerts": disk_space.alerts(node.metrics or {}, node.storage) if status == "online" else [],
@@ -417,6 +423,7 @@ def update_node(
     reserved_gpus: list[int] | None = None,
     cache_dir: str | None = None,
     work_dir: str | None = None,
+    data_dir: str | None = None,
 ) -> Node:
     require_admin(user)
     node = get_node(db, node_id)
@@ -424,6 +431,10 @@ def update_node(
         node.cache_dir = _folder(cache_dir, "받은 이미지 보관 위치", "badamoa-cache")
     if work_dir is not None:
         node.work_dir = _folder(work_dir, "작업 폴더 위치", "badamoa-work")
+    if data_dir is not None:
+        node.data_dir = _folder(data_dir, "영상에서 뽑은 이미지 위치", "badamoa-data")
+    if cache_dir is not None or work_dir is not None or data_dir is not None:
+        _apart(node)
     if reserved_gpus is not None:
         known = {g.get("index") for g in (node.info or {}).get("gpus") or []}
         node.reserved_gpus = sorted({int(i) for i in reserved_gpus if int(i) in known})
@@ -438,6 +449,7 @@ def update_node(
     audit(
         db, user.id, "api", "node.update", node.id,
         name=name, roles=roles, enabled=enabled, reserved=reserved_gpus, cache_dir=cache_dir, work_dir=work_dir,
+        data_dir=data_dir,
     )  # fmt: skip
     return node
 
@@ -449,6 +461,21 @@ def _folder(text: str, what: str, example: str) -> str:
     if text and not absolute:
         raise ServiceError(400, f"{what}는 절대 경로로 적으세요 (예: /data/{example}, D:\\{example}).")
     return text[:512]
+
+
+def _apart(node: Node) -> None:
+    """Pictures taken from videos are datasets' originals: not in a folder that is emptied or goes with the node."""
+    metrics = node.metrics or {}
+
+    def of(text: str) -> list[str]:
+        parts = [p for p in text.replace("\\", "/").split("/") if p]
+        return [p.lower() for p in parts] if ":" in text[:3] else parts
+
+    data = of(node.data_dir or str((metrics.get("data") or {}).get("dir") or ""))
+    for text, what in ((node.work_dir, "작업 폴더"), (node.cache_dir, "받은 이미지 보관 위치")):
+        other = of(text or "")
+        if data and other and (data[: len(other)] == other or other[: len(data)] == data):
+            raise ServiceError(400, f"영상에서 뽑은 이미지는 데이터셋의 원본이라 {what}와 다른 폴더에 두어야 합니다.")
 
 
 def delete_node(db: Session, user: User, node_id: str) -> None:
@@ -648,6 +675,15 @@ def list_jobs(
     return list(db.scalars(q))
 
 
+def _job_title(job: Job, title: str) -> str:
+    """What a job is: for a module's, which module and what it does there."""
+    if job.type != "module.run":
+        return title
+    params = job.params or {}
+    name = (params.get("module") or {}).get("title") or title
+    return f"{name} · {'할 수 있는 것 묻기' if params.get('action') == 'describe' else params.get('name') or '라벨 달기'}"
+
+
 def serialize_job(
     job: Job, node_names: dict[str, str] | None = None, wait_reason: str | None = None
 ) -> dict[str, Any]:
@@ -657,7 +693,7 @@ def serialize_job(
     return {
         "id": job.id,
         "type": job.type,
-        "title": spec.title if spec else job.type,
+        "title": _job_title(job, spec.title if spec else job.type),
         "params": job.params,
         "status": job.status,
         "node_id": job.node_id,

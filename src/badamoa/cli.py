@@ -22,9 +22,11 @@ app = typer.Typer(help="BADAMOA — 설치형 비전 MLOps 플랫폼", no_args_i
 hub_app = typer.Typer(help="Hub(제어 서버) 실행·관리", no_args_is_help=True)
 node_app = typer.Typer(help="Node Agent(학습/저장/추론 서버) 실행·관리", no_args_is_help=True)
 template_app = typer.Typer(help="모델 템플릿(사내 학습 코드) 만들기·확인·올리기", no_args_is_help=True)
+dataset_app = typer.Typer(help="데이터셋 가져오기", no_args_is_help=True)
 app.add_typer(hub_app, name="hub")
 app.add_typer(node_app, name="node")
 app.add_typer(template_app, name="template")
+app.add_typer(dataset_app, name="dataset")
 
 HomeOpt = Annotated[Path | None, typer.Option("--home", help="데이터 디렉터리 (기본: OS별 표준 위치)")]
 
@@ -734,6 +736,80 @@ def template_push(
     if check.get("state") != "passed":
         raise _fail("시험 실행을 통과하지 못했습니다 (설정 → 모델 종류에서 로그를 보세요).")
     typer.echo('통과: 설정 → 모델 종류에서 "허용"하면 모두의 학습 화면에 나옵니다.')
+
+
+@dataset_app.command("import")
+def dataset_import(
+    path: Annotated[str, typer.Argument(help="그 노드에서의 폴더 경로 (이미지나 영상)")],
+    project: Annotated[str, typer.Option(help="프로젝트 이름 또는 id")],
+    dataset: Annotated[str, typer.Option(help="데이터셋 이름 (있는 이름이면 그 데이터셋의 새 버전)")],
+    version: Annotated[str, typer.Option(help="버전 이름")] = "v1",
+    node: Annotated[str, typer.Option(help="데이터가 있는 노드의 이름 또는 id (하나뿐이면 비워도 됨)")] = "",
+    format: Annotated[str, typer.Option(help="auto · yolo · coco · imagefolder · video")] = "auto",
+    task: Annotated[str, typer.Option(help="Det · Seg · Kpt · Cls 또는 정한 이름 (비우면 자동)")] = "",
+    classes: Annotated[str, typer.Option(help="클래스 이름, 쉼표로 (클래스 이름이 없는 폴더와 영상에)")] = "",
+    unlabelled: Annotated[str, typer.Option(help="라벨 파일이 없는 이미지: auto · background · unlabelled")] = "auto",
+    note: Annotated[str, typer.Option(help="메모")] = "",
+    every: Annotated[float, typer.Option(help="영상: 몇 초마다 한 장")] = 2.0,
+    max_frames: Annotated[int, typer.Option(help="영상: 하나에서 최대 몇 장 (0 = 제한 없음)")] = 200,
+    skip_same: Annotated[bool, typer.Option(help="영상: 직전에 뽑은 화면과 거의 같으면 건너뛰기")] = True,
+    start: Annotated[str, typer.Option(help="영상: 시작 시각 (초 또는 1:30)")] = "",
+    end: Annotated[str, typer.Option(help="영상: 끝 시각 (비우면 끝까지)")] = "",
+    full_read: Annotated[bool, typer.Option("--full-read", help="바뀌지 않은 파일도 모두 다시 읽기")] = False,
+    wait: Annotated[bool, typer.Option(help="끝날 때까지 기다리며 로그를 보여 줌")] = True,
+    hub: Annotated[str, typer.Option(envvar="BADAMOA_HUB_URL", help="Hub 주소")] = "http://localhost:8470",
+    token: Annotated[str, typer.Option(envvar="BADAMOA_TOKEN", help="API 토큰 (웹 UI → 에이전트 연결)")] = "",
+) -> None:
+    """노드에 있는 폴더를 데이터셋 버전으로 등록합니다. 영상 폴더면 화면을 뽑아 이미지로 등록합니다."""
+    import time
+
+    import httpx
+
+    if not token:
+        raise _fail("API 토큰이 필요합니다: --token 또는 환경 변수 BADAMOA_TOKEN")
+    client = httpx.Client(base_url=hub.rstrip("/"), headers={"Authorization": f"Bearer {token}"}, timeout=60)
+
+    def ask(method: str, url: str, **more):
+        try:
+            resp = client.request(method, url, **more)
+        except httpx.HTTPError as e:
+            raise _fail(f"Hub에 연결하지 못했습니다 ({hub}): {e}") from e
+        if resp.status_code != 200:
+            raise _fail(f"Hub가 거부했습니다 ({resp.status_code}): {_detail(resp)}")
+        return resp.json()
+
+    def named(rows: list[dict], wanted: str, what: str) -> dict:
+        found = [r for r in rows if wanted in (r["id"], r["name"])]
+        if len(found) != 1:
+            names = ", ".join(r["name"] for r in rows) or "없음"
+            raise _fail(f"{what} '{wanted}'을(를) 하나로 정하지 못했습니다. 있는 것: {names}")
+        return found[0]
+
+    target = named(ask("GET", "/api/projects"), project, "프로젝트")
+    servers = [n for n in ask("GET", "/api/nodes") if n["enabled"] and "storage" in (n["roles"] or [])]
+    if not node and len(servers) != 1:
+        names = ", ".join(n["name"] for n in servers) or "데이터 서버용 노드 없음"
+        raise _fail(f"--node로 데이터가 있는 노드를 고르세요: {names}")
+    server = named(servers, node, "노드") if node else servers[0]
+    body = {
+        "node_id": server["id"], "path": path, "dataset": dataset, "version": version, "format": format, "task": task,
+        "classes": [c.strip() for c in classes.split(",") if c.strip()], "unlabelled": unlabelled, "note": note,
+        "full_read": full_read,
+        "video": {"every": every, "max_frames": max_frames, "skip_same": skip_same, "start": start, "end": end},
+    }  # fmt: skip
+    job = ask("POST", f"/api/projects/{target['id']}/imports", json=body)
+    typer.echo(f"{server['name']}에서 가져오기 시작: {dataset} {version} (작업 {job['id']})")
+    seen = 0
+    while wait:
+        job = ask("GET", f"/api/jobs/{job['id']}")
+        for line in ask("GET", f"/api/jobs/{job['id']}/logs", params={"after": seen}):
+            seen = max(seen, int(line["seq"]))
+            typer.echo(line["text"])
+        if job["status"] == "succeeded":
+            return
+        if job["status"] in ("failed", "canceled"):
+            raise _fail(f"가져오지 못했습니다: {job.get('error') or job['status']}")
+        time.sleep(1)
 
 
 def _detail(resp) -> str:

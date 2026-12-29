@@ -15,7 +15,7 @@ import shutil
 import time
 from pathlib import Path
 
-from badamoa.node import places
+from badamoa.node import paint, places
 
 log = logging.getLogger("badamoa.node.workdirs")
 
@@ -48,8 +48,14 @@ def _size(folder: Path) -> int:
 
 
 def sweep(home: Path, days: int, running: set[str], now: float | None = None) -> tuple[int, int]:
-    """Remove work folders untouched for ``days`` days that no running job owns. Returns (folders, bytes)."""
-    roots = places.of(Path(home)).everywhere("runs")  # the work folder's, and one the node used before
+    """Remove work folders untouched for ``days`` days that no running job owns. Returns (folders, bytes).
+    Painted copies of images no training used for as long go as well (they are made again when needed)."""
+    where = places.of(Path(home))
+    if days > 0:
+        files, size = paint.sweep(where.everywhere("cache", "painted"), days, now)
+        if files:
+            log.info("칠한 사본 %d개 정리 (%.1f MB, %d일 넘게 쓰지 않은 것)", files, size / 1024**2, days)
+    roots = where.everywhere("runs")  # the work folder's, and one the node used before
     if days <= 0 or not roots:
         return 0, 0
     cutoff = (now if now is not None else time.time()) - days * 86400

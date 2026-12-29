@@ -376,7 +376,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         filter: dict[str, Any] | None = None,
         exclude: bool = False,
         split: dict[str, float] | None = None,
-        group_by: str = "",
+        group_by: str | None = None,
         classes: dict[str, str] | None = None,
         dry_run: bool = False,
     ) -> dict[str, Any]:
@@ -386,9 +386,10 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         dataset: 비우면 첫 릴리스의 데이터셋에 새 버전으로. filter: {"split", "state", "class_id", "site", "camera",
         "q"} 중 일부 — 맞는 항목만(exclude=true면 맞는 항목을 뺀 나머지). split: {"train": 80, "val": 10, "test": 10}처럼
         주면 다시 나눔(해시로 정해 같은 항목은 늘 같은 쪽). group_by: "camera" 또는 "site"면 같은 카메라 · 사이트는 같은
-        split으로. classes: {"원래 클래스 번호": "새 이름"} — 이름 바꾸기, 같은 새 이름이면 합치기, ""이면 빼기(분류는 그
-        클래스의 이미지를 뺌). 라벨은 새 개정으로 기록되고 원래 릴리스는 그대로입니다. dry_run=true면 만들지 않고 split별
-        항목 수와 클래스 수만 반환합니다.
+        split으로, ""이면 이미지마다. 비우면 영상에서 뽑은 이미지는 영상째로("camera"), 나머지는 이미지마다.
+        classes: {"원래 클래스 번호": "새 이름"} — 이름 바꾸기, 같은 새 이름이면 합치기, ""이면 빼기(분류는 그 클래스의
+        이미지를 뺌). 라벨은 새 개정으로 기록되고 원래 릴리스는 그대로입니다. dry_run=true면 만들지 않고 split별 항목 수와
+        클래스 수만 반환합니다.
         """
         user = user_of(ctx)
         with hub.db.session() as db:
@@ -422,14 +423,22 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         task: str = "",
         unlabelled: str = "auto",
         classes: list[str] | None = None,
+        video: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """노드에 있는 YOLO/COCO 형식 폴더를 복사 없이 새 릴리스로 등록합니다.
+        """노드에 있는 YOLO/COCO 형식 폴더를 복사 없이 새 릴리스로 등록합니다. 영상 폴더는 이미지를 뽑아 등록합니다.
 
-        node_id는 데이터가 있는 노드, path는 그 노드에서의 폴더 경로입니다. format: auto | yolo | coco.
+        node_id는 데이터가 있는 노드, path는 그 노드에서의 폴더 경로입니다. format: auto | yolo | coco | imagefolder |
+        video. auto는 이미지 없이 영상만 있는 폴더를 video로 봅니다.
+        video: 영상에서 뽑는 방법 {"every": 몇 초마다(기본 2), "skip_same": 직전과 거의 같으면 건너뜀(기본 true),
+        "max_frames": 영상 하나에서 최대 몇 장(기본 200, 0 = 제한 없음), "start" · "end": 시각(초 또는 "1:30")}.
+        뽑은 이미지는 "아직 라벨 안 함"입니다. 같은 폴더를 같은 설정으로 다시 가져오면 새 영상의 이미지만 더해지고 라벨은
+        이어집니다.
         task: 데이터셋의 태스크 — Det · Seg · Kpt · Cls 또는 팀이 정한 이름(예: OCR). 비우면 폴더를 보고 정합니다.
         이미 있는 데이터셋의 새 버전이면 그 데이터셋의 태스크를 따릅니다.
         unlabelled: 라벨 파일이 없는 이미지 — "background"(배경), "unlabelled"(아직 라벨 안 함), "auto"(폴더에 라벨
         파일이 하나도 없으면 아직 안 함, 아니면 배경). classes: 클래스 이름이 없는 폴더(라벨할 이미지)에 쓸 클래스 목록.
+        폴더 맨 위에 hidden.json이 있으면 가릴 곳으로 넣습니다: {"images": {"images/train/a.jpg": [{"class": "car" 또는 null,
+        "box": [cx, cy, w, h](0~1)}]}}. 넣은 수와 넣지 못한 것은 작업의 result.hidden에 있습니다.
         작업을 반환하므로 wait_for_job으로 완료를 기다린 뒤 result.release_id를 get_release로 확인하세요.
         """
         user = user_of(ctx)
@@ -447,6 +456,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
                 task=task,
                 unlabelled=unlabelled,
                 classes=classes,
+                video=video,
                 via="mcp",
             )
             return services.job_view(db, hub.settings, job)
@@ -469,6 +479,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         let_be: bool = False,
         offset: int = 0,
         limit: int = 50,
+        hidden: str = "",
     ) -> dict[str, Any]:
         """릴리스의 이미지와 라벨(박스는 [클래스, cx, cy, w, h] — 이미지 크기에 대한 비율)을 페이지로 반환합니다.
 
@@ -476,14 +487,15 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         "작업 중"에서 고친 이미지만. suspect: 평가 id(list_release_checks) — 그 평가가 잰 이미지만, 모델 예측과 라벨이
         어긋난 것(놓친 라벨 + 라벨에 없는 예측)이 많은 순서로, 이미지마다 check {found, missed, extra}. 이미지 하나의 전체
         라벨과 고칠 수 있는지는 get_release_item으로 봅니다. check(또는 suspect + mistake)로 볼 때 "문제 없음"으로 둔
-        이미지는 빠지고, let_be=true면 그것만 나옵니다.
+        이미지는 빠지고, let_be=true면 그것만 나옵니다. hidden: yes면 가릴 곳(학습에서 회색으로 칠할 자리)이 있는 이미지만,
+        no면 없는 이미지만. 이미지의 hidden이 그 자리입니다.
         """
         user_of(ctx)
         with hub.db.session() as db:
             return catalog.list_items(
                 db, hub.settings, release_id, split=split, state=state, class_id=class_id, q=q, edited=edited,
                 suspect=suspect, label_set=label_set, part=part, check=check, mistake=mistake, let_be=let_be,
-                offset=offset, limit=limit,
+                offset=offset, limit=limit, hidden=hidden,
             )
 
     @mcp.tool(title="검수: 미라벨 · 오라벨 찾기", annotations=READ_ONLY)
@@ -513,8 +525,9 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
     @guarded
     def get_release_review(release_id: str, ctx: Context) -> dict[str, Any]:
         """버전의 검수 기록: 작업 중을 확정할 때 남은 것 — 바탕 버전과 이 버전의 걸린 이미지 수(미라벨 · 오라벨 ·
-        박스 오류, 검사별), 고친 이미지 수, 문제 없음으로 둔 수, 모델 기준으로 걸린 이미지의 결과, 검수한 사람.
-        작업 중이면 지금 확정할 때 남을 기록(preview), 가져온 버전이면 지금 걸린 수(now)."""
+        박스 오류, 검사별), 사람이 고친 이미지 수(fixed), 모듈이 라벨을 달고 사람이 정하지 않은 수(modules), 문제 없음으로
+        둔 수, 모델 기준으로 걸린 이미지의 결과, 검수한 사람. 작업 중이면 지금 확정할 때 남을 기록(preview), 가져온
+        버전이면 지금 걸린 수(now)."""
         user_of(ctx)
         with hub.db.session() as db:
             return review.view(db, catalog.get_release(db, release_id))
@@ -603,7 +616,8 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
     @mcp.tool(title="릴리스 이미지 조회", annotations=READ_ONLY)
     @guarded
     def get_release_item(release_id: str, item_id: int, ctx: Context) -> dict[str, Any]:
-        """이미지 하나의 라벨 개정 전부(박스 포함), 들어 있는 버전들, 그리고 edit — 여기서 고칠 수 있는지(allowed ·
+        """이미지 하나의 라벨 개정 전부(박스 boxes, 학습에서 회색으로 칠할 가릴 곳 hidden 포함), 들어 있는 버전들, 그리고
+        edit — 여기서 고칠 수 있는지(allowed ·
         reason)와 고칠 때 바탕이 되는 라벨(revision_id)을 반환합니다."""
         user_of(ctx)
         with hub.db.session() as db:
@@ -617,6 +631,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         boxes: list[list[float]],
         ctx: Context,
         parent_revision_id: int | None = None,
+        hidden: list[list[float]] | None = None,
     ) -> dict[str, Any]:
         """이미지 하나의 라벨을 고쳐 데이터셋의 "작업 중"에 저장합니다. 버전(릴리스)은 바뀌지 않습니다.
 
@@ -624,10 +639,15 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         (비율 0~1), 분류는 [[클래스]], 빈 목록이면 배경(찾을 물체 없음). parent_revision_id: 고치기 시작한 라벨
         (get_release_item의 edit.revision_id) — 그 사이 다른 사람이 고쳤으면 거부됩니다. 반환의 release_id가 작업 중이고,
         confirm_draft로 새 버전이 됩니다.
+
+        hidden: 가릴 곳 전부 — [[클래스 또는 -1, cx, cy, w, h], …]. 무엇인지 정할 수 없어 학습 이미지에서 회색으로 칠할
+        자리입니다. 비워 두면(null) 지금 있는 가릴 곳이 그대로 남고, []를 주면 모두 없앱니다.
         """
         user = user_of(ctx)
         with hub.db.session() as db:
-            return drafts.save_labels(db, user, release_id, item_id, boxes, parent_id=parent_revision_id, via="mcp")
+            return drafts.save_labels(
+                db, user, release_id, item_id, boxes, parent_id=parent_revision_id, hidden=hidden, via="mcp"
+            )
 
     @mcp.tool(title="작업 중을 버전으로 확정", annotations=WRITE)
     @guarded

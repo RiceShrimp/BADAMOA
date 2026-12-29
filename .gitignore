@@ -31,3 +31,7 @@ Thumbs.db
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# Modules and model bundles are installed, never kept here: they may hold weights and code that are not ours to share
+*.moamod
+*.albundle

@@ -1,0 +1,15 @@
+body {
+  margin: 0;
+  padding: 16px;
+  font: 14px/1.5 sans-serif;
+  color: #1c2430;
+  background: #fff;
+}
+body.dark {
+  color: #e6e9ef;
+  background: #14181f;
+}
+#images img {
+  width: 160px;
+  margin: 4px;
+}

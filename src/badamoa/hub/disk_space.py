@@ -19,8 +19,11 @@ LOW_GB = 10.0
 LOW_PCT = 5.0
 LOW_CAP_GB = 50.0  # 5 % of a 7 TB disk is no shortage
 FULL_GB = 3.0
-WHAT = {"home": "MOA 홈", "work": "작업 폴더", "images": "받은 이미지", "docker": "Docker 이미지"}
-ORDER = ("home", "work", "images", "docker")
+WHAT = {
+    "home": "MOA 홈", "work": "작업 폴더", "images": "받은 이미지", "frames": "영상에서 뽑은 이미지",
+    "docker": "Docker 이미지",
+}  # fmt: skip
+ORDER = ("home", "work", "images", "frames", "docker")
 
 
 def level(free_gb: float | None, total_gb: float | None) -> str:

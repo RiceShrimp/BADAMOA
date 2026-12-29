@@ -425,6 +425,7 @@ tests/                 unit · API · E2E
 
 - [docs/MANUAL.md](docs/MANUAL.md) — user manual (Korean): what each screen does and in what order, admin settings, shortcuts (also in the app, under **설명서**)
 - [docs/TEMPLATE_GUIDE.md](docs/TEMPLATE_GUIDE.md) — template guide: turning your team's training code into a model type, checking and uploading it
+- [docs/MODULES.md](docs/MODULES.md) — modules (Korean): attaching a labeling program made elsewhere from one install file, and the contract it keeps to
 - [CHANGELOG.md](CHANGELOG.md) — changes per version (the same as the in-app release notes)
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — goals, design principles, structure
 - [docs/ROADMAP.md](docs/ROADMAP.md) — phases and checklists

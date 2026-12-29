@@ -115,7 +115,8 @@ def test_compacting_gives_the_empty_pages_back(hub, settings):
         if not usage["compacting"] and usage["last_compact"]:
             break
         time.sleep(0.3)
-    assert usage["empty"] == 0 and usage["last_compact"]["after"] < usage["last_compact"]["before"]
+    # a few pages at most: the Hub goes on writing (its nodes, its own records), and that frees a page now and then
+    assert usage["empty"] <= 16 * 4096 and usage["last_compact"]["after"] < usage["last_compact"]["before"] - 4 * 1024**2
     database.engine.dispose()
 
 
@@ -134,7 +135,7 @@ def test_thumbnails_are_small_webp_and_older_ones_are_shrunk(hub, tmp_path, sett
     storage = catalog.storage_for(str(settings.storage_dir))
     with database.session() as db:
         items = db.scalars(select(Item).where(Item.project_id == project["id"])).all()
-        assert {i.thumb_v for i in items} == {1}
+        assert {i.thumb_v for i in items} == {2}  # and the image as people see it
         with Image.open(io.BytesIO(storage.get_blob(items[0].thumb_key))) as made:
             assert (made.format, max(made.size)) == ("WEBP", 256)
         # one as a node before 0.61 sent it: 320 px JPEG at quality 75

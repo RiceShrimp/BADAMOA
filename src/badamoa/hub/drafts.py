@@ -11,6 +11,7 @@ an ordinary version; discarding it leaves the new revisions in each image's labe
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import and_, delete, func, insert, literal, select
@@ -24,6 +25,7 @@ from .services import ServiceError
 
 DRAFT = "작업 중"  # the draft's version name; no version may be called this
 MAX_BOXES = 5000
+EDGE = 1.5e-6  # over the image's edge by no more than rounding to six places does
 MIN_SIDE = 0.0005  # a box thinner than this (as a share of the image) is a slip of the mouse
 
 # HTTP status of "someone else saved this image after you opened it": the screen offers to look or overwrite.
@@ -107,6 +109,20 @@ def _editors(db: Session, draft: Release) -> list[str]:
     return sorted(users)
 
 
+def by_modules(db: Session, draft: Release) -> list[dict[str, Any]]:
+    """The images whose labels a module left as they are now and nobody decided about: how many each module's."""
+    query, mine, _ = _changed_rows(draft)
+    ids = query.with_only_columns(mine.revision_id).subquery()
+    found = db.execute(
+        select(LabelRevision.source, func.count())
+        .join(ids, ids.c.revision_id == LabelRevision.id)
+        .where(LabelRevision.created_by.is_(None), LabelRevision.source.startswith("model:"))
+        .group_by(LabelRevision.source)
+        .order_by(func.count().desc(), LabelRevision.source)
+    )
+    return [{"name": source.partition(":")[2], "images": images} for source, images in found]
+
+
 def draft_info(db: Session, dataset_id: str) -> dict[str, Any] | None:
     """The dataset's work in progress, for the version screens: what it is based on and how much it changed."""
     draft = draft_of(db, dataset_id)
@@ -119,6 +135,8 @@ def draft_info(db: Session, dataset_id: str) -> dict[str, Any] | None:
         "base": {"id": base.id, "version": base.version} if base else None,
         "edited": edited_count(db, draft),
         "editors": _editors(db, draft),
+        "modules": [m["name"] for m in by_modules(db, draft)],
+        "added_classes": added_classes(db, draft),
         "created_at": iso(draft.created_at),
         # a newer version came in since: the draft can be moved onto it
         "behind": {"id": latest.id, "version": latest.version} if latest and base and latest.id != base.id else None,
@@ -157,6 +175,116 @@ def _new_draft(db: Session, user: User, base: Release) -> Release:
     db.flush()
     _copy_rows(db, base.id, draft.id)
     return draft
+
+
+# ---- more classes ----------------------------------------------------------------------------
+# Classes are added to the work in progress, after the ones there are: every label keeps its class number, so nothing
+# is rewritten and no version changes. An image says which classes it was looked at for
+# (``LabelRevision.labelled_class_ids``): the new ones are not among them, so a training of all the classes leaves
+# the image out until someone looks at it again and saves it, and a training of the old ones still takes it.
+
+
+def _continues(more: LabelSpace | None, space: LabelSpace | None) -> bool:
+    """``more`` has every class of ``space`` under the same number and name (and maybe others): labels of the one can
+    be read as the other's."""
+    if more is None or space is None:
+        return False
+    names = {int(c["id"]): c["name"] for c in more.classes}
+    return all(names.get(int(c["id"])) == c["name"] for c in space.classes)
+
+
+def _base_space(db: Session, draft: Release) -> LabelSpace | None:
+    base = db.get(Release, draft.base_release_id) if draft.base_release_id else None
+    return db.get(LabelSpace, base.label_space_id) if base is not None else None
+
+
+def added_classes(db: Session, draft: Release) -> list[str]:
+    """The names of the classes the work in progress has and its base version has not."""
+    base = _base_space(db, draft)
+    if base is None or base.id == draft.label_space_id:
+        return []
+    known = {c["name"] for c in base.classes}
+    return [c["name"] for c in db.get(LabelSpace, draft.label_space_id).classes if c["name"] not in known]
+
+
+def add_classes(db: Session, user: User, release_id: str, names: list[str], via: str = "ui") -> dict[str, Any]:
+    """Add classes to the dataset's work in progress (made if there is none), looking at ``release_id``."""
+    wanted = list(dict.fromkeys(n.strip() for n in names if n and n.strip()))
+    if not wanted:
+        raise ServiceError(400, "더할 클래스 이름을 적으세요.")
+    if any(len(n) > 128 for n in wanted):
+        raise ServiceError(400, "클래스 이름은 128자까지입니다.")
+    release = catalog.get_release(db, release_id)
+    draft, why = edit_place(db, release)
+    if why:
+        raise ServiceError(409, why)
+    space = db.get(LabelSpace, (draft or release).label_space_id)
+    known = {c["name"] for c in space.classes}
+    new = [n for n in wanted if n not in known]
+    if not new:
+        raise ServiceError(400, f"이미 있는 클래스입니다: {', '.join(wanted)}")
+    like: dict[str, Any] = {}
+    if catalog.release_task(db, release) == "pose":  # every class of a keypoint dataset has the same points
+        like = {k: space.classes[0][k] for k in ("keypoints", "skeleton") if space.classes and space.classes[0].get(k)}
+        if not like:
+            raise ServiceError(400, "이 데이터셋에는 키포인트의 점 이름이 없어 클래스를 더할 수 없습니다.")
+    if draft is None:
+        draft = _new_draft(db, user, release)
+    first = max((int(c["id"]) for c in space.classes), default=-1) + 1
+    more = [{"id": first + n, "name": name, **like} for n, name in enumerate(new)]
+    _note_what_was_looked_for(db, draft, space)
+    project_id = db.get(Dataset, draft.dataset_id).project_id
+    now = catalog._space_for(db, project_id, [*space.classes, *more])
+    draft.label_space_id = now.id
+    draft.stats = {**(draft.stats or {}), "stale": True}
+    services.audit(db, user.id, via, "classes.add", draft.id, classes=new)
+    db.flush()
+    return {"release_id": draft.id, "added": new, "classes": now.classes}
+
+
+def _note_what_was_looked_for(db: Session, draft: Release, space: LabelSpace, item_id: int | None = None) -> None:
+    """A background image that names no class it was looked at for (all there were, or there were none to look for:
+    ``space``) says so now that there are more, or it would pass for empty of the new ones too. Where there was no
+    class it is one nobody has labelled. ``item_id``: this image only."""
+    query = (
+        select(ReleaseItem, LabelRevision)
+        .join(LabelRevision, LabelRevision.id == ReleaseItem.revision_id)
+        .where(ReleaseItem.release_id == draft.id, ReleaseItem.state == "background")
+    )
+    if item_id is not None:
+        query = query.where(ReleaseItem.item_id == item_id)
+    silent = [(member, old) for member, old in db.execute(query).all() if not old.labelled_class_ids]
+    looked = [int(c["id"]) for c in space.classes]
+    state = "background" if looked else "unlabelled"
+    for start in range(0, len(silent), 900):
+        page = silent[start : start + 900]
+        last = dict(
+            db.execute(
+                select(LabelRevision.item_id, func.max(LabelRevision.rev))
+                .where(LabelRevision.item_id.in_([m.item_id for m, _ in page]))
+                .group_by(LabelRevision.item_id)
+            ).all()
+        )
+        made = [
+            LabelRevision(
+                item_id=member.item_id,
+                rev=last[member.item_id] + 1,
+                label_space_id=space.id,
+                source=old.source,
+                state=state,
+                hidden=old.hidden or [],
+                hidden_count=old.hidden_count or 0,
+                labelled_class_ids=looked,
+                digest=catalog._digest(space.id, state, [], old.hidden),
+                parent_id=old.id,
+                created_by=old.created_by,
+            )
+            for member, old in page
+        ]
+        db.add_all(made)
+        db.flush()
+        for (member, _), revision in zip(page, made, strict=True):
+            member.revision_id, member.state = revision.id, state
 
 
 def _copy_rows(db: Session, source_id: str, target_id: str) -> None:
@@ -210,8 +338,9 @@ def _after_box(rest: list[float], task: str, keypoints: int) -> list[float]:
     return rest
 
 
-def clean_boxes(boxes: list[list[Any]], space: LabelSpace, task: str) -> list[list[float]]:
-    """The labels as stored: known classes, boxes inside the image, coordinates rounded to 5 places."""
+def clean_boxes(boxes: list[list[Any]], space: LabelSpace, task: str, digits: int = 5) -> list[list[float]]:
+    """The labels as stored: known classes, boxes inside the image, coordinates rounded to 5 places (``digits``: a
+    module's to 6, as it sends them, so that what is painted ends where its boxes do)."""
     if len(boxes) > MAX_BOXES:
         raise ServiceError(400, f"한 이미지의 라벨은 {MAX_BOXES:,}개까지입니다.")
     known = {int(c["id"]) for c in space.classes}
@@ -236,10 +365,124 @@ def clean_boxes(boxes: list[list[Any]], space: LabelSpace, task: str) -> list[li
             x1, y1, x2, y2 = min(rest[0::2]), min(rest[1::2]), max(rest[0::2]), max(rest[1::2])
         if x2 - x1 < MIN_SIDE or y2 - y1 < MIN_SIDE:
             continue  # nothing left inside the image
-        out.append([cls, round((x1 + x2) / 2, 5), round((y1 + y2) / 2, 5), round(x2 - x1, 5), round(y2 - y1, 5), *rest])
+        out.append([cls, *(round(v, digits) for v in ((x1 + x2) / 2, (y1 + y2) / 2, x2 - x1, y2 - y1)), *rest])
     if task == "classify" and len(out) > 1:
         raise ServiceError(400, "분류 이미지에는 클래스 하나만 고를 수 있습니다.")
     return out
+
+
+def clean_hidden(places: list[list[Any]], space: LabelSpace, task: str) -> list[list[float]]:
+    """Places to hide as stored: a box each, of a known class or none (-1), inside the image."""
+    if task == "classify" or not places:
+        return []
+    if len(places) > MAX_BOXES:
+        raise ServiceError(400, f"한 이미지의 가릴 곳은 {MAX_BOXES:,}개까지입니다.")
+    known = {int(c["id"]) for c in space.classes}
+    out: list[list[float]] = []
+    for place in places:
+        if len(place) < 5:
+            raise ServiceError(400, "가릴 곳은 [클래스 또는 -1, cx, cy, w, h] 형식입니다.")
+        cls = int(_number(place[0]))
+        if cls != -1 and cls not in known:
+            raise ServiceError(400, f"가릴 곳의 클래스({cls})가 클래스 목록에 없습니다.")
+        cx, cy, w, h = (_number(v) for v in place[1:5])
+        x1, y1, x2, y2 = cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2
+        if min(x1, y1) >= -EDGE and max(x2, y2) <= 1 + EDGE and min(w, h) >= MIN_SIDE:
+            out.append([cls, *(round(v, 6) for v in (cx, cy, w, h))])  # stored before, or fits: its numbers stay
+            continue
+        x1, y1, x2, y2 = max(0.0, x1), max(0.0, y1), min(1.0, x2), min(1.0, y2)
+        if x2 - x1 < MIN_SIDE or y2 - y1 < MIN_SIDE:
+            continue
+        one = [cls, *(round(v, 6) for v in ((x1 + x2) / 2, (y1 + y2) / 2, x2 - x1, y2 - y1))]
+        if one not in out:
+            out.append(one)
+    return out
+
+
+@dataclass
+class Fix:
+    """New labels of one image (``clean_boxes``' form), where they came from and the classes looked for."""
+
+    item_id: int
+    labels: list[list[float]]
+    source: str
+    seen: list[int]
+    by: str | None = None
+    parent_id: int | None = None
+    hidden: list[list[float]] = field(default_factory=list)  # places to hide (``clean_hidden``' form)
+
+
+def revise(db: Session, space: LabelSpace, fixes: list[Fix], by_source: bool = False) -> dict[int, LabelRevision]:
+    """A label revision for each fix (one per image): an earlier one saying the same (``by_source``: and coming from
+    the same place), else a new one.
+
+    No labels means background only when every class was looked for; an image looked at for some of them, where
+    none was found, still counts as not labelled yet, with what was looked for kept beside it."""
+    every = {int(c["id"]) for c in space.classes}
+    history: dict[int, list[LabelRevision]] = {}
+    for r in db.scalars(select(LabelRevision).where(LabelRevision.item_id.in_([f.item_id for f in fixes]))):
+        history.setdefault(r.item_id, []).append(r)
+    out: dict[int, LabelRevision] = {}
+    created: list[LabelRevision] = []
+    for fix in fixes:  # (``every``: with no classes at all nobody can have looked for anything)
+        state = "labelled" if fix.labels else "background" if every and every <= set(fix.seen) else "unlabelled"
+        digest = catalog._digest(space.id, state, fix.labels, fix.hidden)
+        past = history.setdefault(fix.item_id, [])
+        source = fix.source[:255]
+        same = next(
+            (
+                r
+                for r in past
+                if r.digest == digest
+                and set(r.labelled_class_ids or []) == set(fix.seen)
+                and (r.source == source or not by_source)
+            ),
+            None,
+        )
+        if same is None:
+            same = LabelRevision(
+                item_id=fix.item_id,
+                rev=max((r.rev for r in past), default=0) + 1,
+                label_space_id=space.id,
+                source=source,
+                state=state,
+                box_count=len(fix.labels),
+                boxes=fix.labels,
+                hidden=fix.hidden,
+                hidden_count=len(fix.hidden),
+                labelled_class_ids=list(fix.seen),
+                digest=digest,
+                parent_id=fix.parent_id,
+                created_by=fix.by,
+            )
+            db.add(same)
+            created.append(same)
+            past.append(same)
+        out[fix.item_id] = same
+    db.flush()
+    for revision in created:
+        counts = Counter(int(b[0]) for b in revision.boxes)
+        db.add_all(RevisionClass(revision_id=revision.id, class_id=cid, count=n) for cid, n in counts.items())
+    return out
+
+
+def save_many(db: Session, draft: Release, fixes: list[Fix]) -> dict[int, int]:
+    """Put many images' labels into the work in progress at once (a module's results, a batch at a time):
+    image → its revision there now. The caller decides which images may change and notes who did it."""
+    space = db.get(LabelSpace, draft.label_space_id)
+    ids = [f.item_id for f in fixes]
+    members = {
+        m.item_id: m
+        for m in db.scalars(select(ReleaseItem).where(ReleaseItem.release_id == draft.id, ReleaseItem.item_id.in_(ids)))
+    }
+    pinned = revise(db, space, [f for f in fixes if f.item_id in members], by_source=True)
+    for item_id, revision in pinned.items():
+        member = members[item_id]
+        member.revision_id, member.state, member.box_count = revision.id, revision.state, revision.box_count
+    if pinned:
+        draft.stats = {**(draft.stats or {}), "stale": True}
+    db.flush()
+    return {item_id: revision.id for item_id, revision in pinned.items()}
 
 
 def save_labels(
@@ -254,12 +497,15 @@ def save_labels(
     label_set: str = "",
     source: str = "",
     seen: list[int] | None = None,
+    hidden: list[list[Any]] | None = None,
     via: str = "ui",
 ) -> dict[str, Any]:
     """Save a person's labels of one image into the dataset's work in progress (made on the first fix).
 
     ``source`` and ``seen`` are for labels a model drew (오토라벨): where they came from, and the classes it
     looked for (a person looks for all of them).
+
+    ``hidden``: the places to hide from trainings; None (whoever saves knows of none) leaves them as they are.
 
     ``parent_id`` is the revision the person started from: if someone else saved this image in the
     meantime the save is refused (unless ``force``) so nobody overwrites a fix without seeing it.
@@ -280,30 +526,18 @@ def save_labels(
         raise ServiceError(CHANGED_MEANWHILE, "다른 사람이 이 이미지의 라벨을 먼저 고쳤습니다.")
 
     space = db.get(LabelSpace, draft.label_space_id)
-    labels = clean_boxes(boxes, space, catalog.release_task(db, draft))
-    state = "labelled" if labels else "background"
-    digest = catalog._digest(space.id, state, labels)
-    history = db.scalars(select(LabelRevision).where(LabelRevision.item_id == item_id)).all()
-    revision = next((r for r in history if r.digest == digest), None)
-    if revision is None:
-        revision = LabelRevision(
-            item_id=item_id,
-            rev=max((r.rev for r in history), default=0) + 1,
-            label_space_id=space.id,
-            source=source or f"human:{user.username}",
-            state=state,
-            box_count=len(labels),
-            boxes=labels,
-            # A person who saves an image has seen all of it: every class was looked for.
-            labelled_class_ids=list(seen) if seen is not None else [int(c["id"]) for c in space.classes],
-            digest=digest,
-            parent_id=member.revision_id,
-            created_by=user.id,
-        )
-        db.add(revision)
-        db.flush()
-        counts = Counter(int(b[0]) for b in labels)
-        db.add_all(RevisionClass(revision_id=revision.id, class_id=cid, count=n) for cid, n in counts.items())
+    task = catalog.release_task(db, draft)
+    if not space.classes and not hidden:
+        why = "이 데이터셋에는 클래스가 없어 라벨을 달거나 배경으로 정할 수 없습니다"
+        raise ServiceError(400, f"{why}. 클래스를 먼저 더하세요.")
+    labels = clean_boxes(boxes, space, task)
+    now = db.get(LabelRevision, member.revision_id)
+    places = (now.hidden or [] if now is not None else []) if hidden is None else clean_hidden(hidden, space, task)
+    # A person who saves an image has seen all of it: every class was looked for.
+    looked = list(seen) if seen is not None else [int(c["id"]) for c in space.classes]
+    came_from = source or f"human:{user.username}"
+    fix = Fix(item_id, labels, came_from, looked, by=user.id, parent_id=member.revision_id, hidden=places)
+    revision = revise(db, space, [fix])[item_id]
     member.revision_id, member.state, member.box_count = revision.id, revision.state, revision.box_count
     draft.stats = {**(draft.stats or {}), "stale": True}
     services.audit(db, user.id, via, "label.edit", draft.id, item=item_id, revision=revision.id, boxes=len(labels))
@@ -315,6 +549,7 @@ def save_labels(
         "revision_id": revision.id,
         "state": revision.state,
         "box_count": revision.box_count,
+        "hidden_count": revision.hidden_count or 0,
         "edited": edited_count(db, draft),
     }
 
@@ -334,10 +569,13 @@ def revert_item(db: Session, user: User, draft_id: str, item_id: int, via: str =
     if member is None or base is None:
         raise ServiceError(404, "되돌릴 이미지를 찾을 수 없습니다.")
     member.revision_id, member.state, member.box_count = base.revision_id, base.state, base.box_count
+    if added_classes(db, draft):
+        db.flush()
+        _note_what_was_looked_for(db, draft, _base_space(db, draft), item_id)
     draft.stats = {**(draft.stats or {}), "stale": True}
     services.audit(db, user.id, via, "label.revert", draft.id, item=item_id)
     db.flush()
-    return {"release_id": draft.id, "revision_id": base.revision_id, "edited": edited_count(db, draft)}
+    return {"release_id": draft.id, "revision_id": member.revision_id, "edited": edited_count(db, draft)}
 
 
 def discard(db: Session, user: User, draft_id: str, via: str = "ui") -> dict[str, Any]:
@@ -356,8 +594,8 @@ def discard(db: Session, user: User, draft_id: str, via: str = "ui") -> dict[str
 def confirm(db: Session, user: User, draft_id: str, version: str, note: str = "", via: str = "ui") -> dict[str, Any]:
     """Make the work in progress a version: it stops changing and can be trained on."""
     draft = _get_draft(db, draft_id)
-    edited = edited_count(db, draft)
-    if edited == 0:
+    edited, added = edited_count(db, draft), added_classes(db, draft)
+    if edited == 0 and not added:
         raise ServiceError(400, "고친 이미지가 없어 새 버전을 만들 수 없습니다.")
     version = version.strip()
     if not version:
@@ -372,7 +610,9 @@ def confirm(db: Session, user: User, draft_id: str, version: str, note: str = ""
 
     draft.review = review.record(db, draft)  # 검수 kept with the version: problems before and after, who
     draft.version = version
-    draft.note = note.strip() or f"이미지 {edited:,}장의 라벨을 고침"
+    said = [f"클래스를 더함: {', '.join(added)}"] if added else []
+    said += [f"이미지 {edited:,}장의 라벨을 고침"] if edited else []
+    draft.note = note.strip() or " · ".join(said)
     draft.status = "ready"
     draft.created_at = utcnow()
     draft.created_by = user.id
@@ -393,7 +633,10 @@ def rebase(db: Session, user: User, draft_id: str, via: str = "ui") -> dict[str,
     latest = latest_ready(db, draft.dataset_id)
     if latest is None or latest.id == draft.base_release_id:
         return {"base": latest.version if latest else None, "kept": 0, "overlapping": [], "dropped": 0}
-    if latest.label_space_id != draft.label_space_id:
+    now, theirs = db.get(LabelSpace, draft.label_space_id), db.get(LabelSpace, latest.label_space_id)
+    if _continues(theirs, now):
+        draft.label_space_id = theirs.id
+    elif not _continues(now, theirs):  # (classes only added here: they stay)
         raise ServiceError(
             409, f"{latest.version}은(는) 클래스 목록이 달라 옮길 수 없습니다. 작업 중을 먼저 버전으로 확정하세요."
         )
@@ -413,6 +656,9 @@ def rebase(db: Session, user: User, draft_id: str, via: str = "ui") -> dict[str,
         member.revision_id, member.state, member.box_count = revision_id, state, box_count
         kept += 1
     draft.base_release_id = latest.id
+    if added_classes(db, draft):
+        db.flush()
+        _note_what_was_looked_for(db, draft, theirs)
     draft.stats = {**(latest.stats or {}), "stale": True}
     services.audit(db, user.id, via, "release.rebase", draft.id, base=latest.id, kept=kept, dropped=dropped)
     db.flush()
@@ -430,6 +676,7 @@ def item_edit_view(db: Session, release: Release, item_id: int) -> dict[str, Any
     draft, why = edit_place(db, release)
     latest = latest_ready(db, release.dataset_id)
     here = db.get(ReleaseItem, (release.id, item_id))
+    space = db.get(LabelSpace, (draft or release).label_space_id)
     member = db.get(ReleaseItem, (draft.id, item_id)) if draft is not None else None
     start = member.revision_id if member else (here.revision_id if here else None)
     base = db.get(ReleaseItem, (draft.base_release_id, item_id)) if draft is not None and draft.base_release_id else None
@@ -438,6 +685,7 @@ def item_edit_view(db: Session, release: Release, item_id: int) -> dict[str, Any
         "reason": why,
         "latest": {"id": latest.id, "version": latest.version} if latest else None,
         "draft_id": draft.id if draft is not None else None,
+        "classes": space.classes if space else [],  # to label with: the work in progress may have more than this version
         "revision_id": start,  # the labels a fix starts from: the work in progress's, else this version's
         # the work in progress changed this image (its labels differ from the base version's)
         "fixed": bool(member and base and member.revision_id != base.revision_id),
@@ -469,13 +717,25 @@ def change_counts(db: Session, draft: Release, item_ids: list[int]) -> dict[int,
     if not item_ids:
         return {}
     return {
-        item: label_diff.counts(label_diff.diff(before.boxes or [], after.boxes or []))
+        item: {**label_diff.counts(label_diff.diff(before.boxes or [], after.boxes or [])), **_places(before, after)}
         for item, before, after in _changed_labels(db, draft, item_ids)
     }
 
 
+def _places(before: LabelRevision, after: LabelRevision) -> dict[str, int]:
+    """Places to hide that came or went, when any did."""
+    if not (before.hidden_count or after.hidden_count):
+        return {}
+    change = label_diff.places(before.hidden or [], after.hidden or [])
+    both = change["added"] + change["removed"]
+    return {"hidden": both} if both else {}
+
+
 def items_changed(db: Session, draft: Release, kind: str) -> list[int]:
-    """The images the work in progress changed in this way (added, removed, moved or reclassed labels)."""
+    """The images the work in progress changed in this way (added, removed, moved or reclassed labels; ``hidden``:
+    places to hide)."""
+    if kind == "hidden":
+        return [item for item, before, after in _changed_labels(db, draft) if _places(before, after)]
     return [
         item
         for item, before, after in _changed_labels(db, draft)
@@ -492,8 +752,12 @@ def changes(db: Session, draft: Release) -> dict[str, Any]:
     reclassed: Counter = Counter()
     states: Counter = Counter()
     editors: Counter = Counter()
+    hiding = {"added": 0, "removed": 0, "images": 0}
     rows = _changed_labels(db, draft)
     for _, before, after in rows:
+        if _places(before, after):
+            change = label_diff.places(before.hidden or [], after.hidden or [])
+            hiding = {"images": hiding["images"] + 1, **{k: hiding[k] + change[k] for k in ("added", "removed")}}
         found = label_diff.diff(before.boxes or [], after.boxes or [])
         for kind in KINDS:
             boxes[kind] += len(found[kind])
@@ -513,7 +777,9 @@ def changes(db: Session, draft: Release) -> dict[str, Any]:
         "images": len(rows),
         "boxes": {kind: boxes[kind] for kind in KINDS},
         "images_by_kind": {kind: images[kind] for kind in KINDS},
+        "hidden": hiding,  # places to hide that came and went, and on how many images
         "class_changes": [{"from": a, "to": b, "count": n} for (a, b), n in reclassed.most_common(20)],
         "states": [{"from": a, "to": b, "count": n} for (a, b), n in states.most_common()],
         "editors": [{"name": people.get(uid, "?"), "images": n} for uid, n in editors.most_common()],
+        "modules": by_modules(db, draft),  # what modules labelled and no person decided about
     }

@@ -165,7 +165,8 @@ def manifest_stream(client: httpx.Client, base: str) -> tuple[dict[str, Any], It
     """The manifest header plus a lazy stream of its items (paged by item id)."""
 
     def page(after: int) -> dict[str, Any]:
-        resp = send(client.get, f"{base}/manifest", params={"after": after, "limit": MANIFEST_PAGE})
+        # paints: this node hides what is to be hidden (the Hub gives a version with such places to no other)
+        resp = send(client.get, f"{base}/manifest", params={"after": after, "limit": MANIFEST_PAGE, "paints": 1})
         if resp.status_code != 200:
             raise RuntimeError(f"Hub가 거부했습니다 ({resp.status_code}): {resp.text[:300]}")
         return resp.json()
@@ -376,6 +377,7 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
             val_fraction=float(params.get("val_fraction", 0.2)),
             # a Linux container on Windows cannot follow a link to C:\…: hard links or copies
             symlinks=not (in_container and os.name == "nt"),
+            painted=where.painted,
         )
         shutil.rmtree(work, ignore_errors=True)
         data_format = template.get("data_format", "yolo")
@@ -383,6 +385,9 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
         if build is None:
             raise RuntimeError(f"이 노드의 MOA는 데이터 형식 {data_format}을 지원하지 않습니다. 노드를 업데이트하세요.")
         summary = build(items, header["classes"], locations, work / "data", options)
+        held = header.get("held")
+        if held and summary["val_source"] == "release":  # the Hub chose what to validate on: whole videos
+            summary["val_source"] = "video" if held["by"] == "video" else "video-end"
         counts, left_out = summary["items"], summary["excluded"]
         print(
             f"이미지 train {counts['train']:,} · val {counts['val']:,} · test {counts['test']:,} · "
@@ -390,6 +395,10 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
         )
         if summary["val_source"] == "holdout":
             print(f"버전에 val split이 없어 train의 {options.val_fraction:.0%}를 검증용으로 떼었습니다.")
+        elif summary["val_source"] == "video":
+            print(f"버전에 val split이 없어 영상 {held['videos']:,}개를 통째로 검증용으로 떼었습니다.")
+        elif summary["val_source"] == "video-end":
+            print("버전에 val split이 없고 영상이 하나뿐이라 그 영상의 뒤쪽을 검증용으로 떼었습니다.")
         elif summary["val_source"] == "test":
             print("버전에 val split이 없어 test split으로 검증합니다.")
         elif summary["val_source"] == "train":
@@ -399,6 +408,11 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
                 f"제외: 미라벨 {left_out['unlabelled']:,} · 일부 클래스만 라벨 {left_out['partial']:,} · "
                 f"파일 없음 {left_out['missing']:,}"
             )
+        if summary.get("painted"):
+            print(f"애매한 곳을 회색으로 칠한 이미지 {summary['painted']:,}장 (원본은 그대로입니다)")
+        if left_out.get("over_half") or left_out.get("unreadable"):
+            over, bad = left_out.get("over_half", 0), left_out.get("unreadable", 0)
+            print(f"칠할 곳 때문에 뺀 이미지: 절반 넘게 가려야 함 {over:,}장 · 읽지 못함 {bad:,}장")
         post("/report", {"event": "export", "data": {k: v for k, v in summary.items() if k != "data_yaml"}})
 
         # 2–3. code and environment

@@ -25,7 +25,7 @@ from typing import Any
 
 import httpx
 
-from badamoa.node import cache
+from badamoa.node import cache, paint, places
 
 STREAMS = 4  # batches fetched at once
 BATCH_FILES = 1000
@@ -349,7 +349,11 @@ def check(params: dict[str, Any]) -> dict[str, Any]:
                 needed.add(item["sha256"])
     complete = sum(1 for release in first["check"] if found[release]["items"])
     print(f"Hub 기록과 맞춰 봄: 버전 {len(found)}개 중 {complete}개의 이미지가 있습니다.")
-    swept = cache.sweep(root, needed, clean, since=started)
+    gone: set[str] = set()
+    swept = cache.sweep(root, needed, clean, since=started, gone=gone)
+    if gone and os.environ.get("BADAMOA_NODE_HOME"):  # nothing of them stays, their painted copies neither
+        where = places.of(Path(os.environ["BADAMOA_NODE_HOME"]))
+        paint.forget(where.everywhere("cache", "painted"), gone)
     unknown, removed = swept["unknown"], swept["removed"]
     if unknown["files"]:
         print(f"남길 버전이 쓰지 않는 파일 {unknown['files']:,}개 ({_size(unknown['bytes'])})")

@@ -79,6 +79,18 @@ def data_sync(params: dict[str, Any]) -> dict[str, Any]:
     return sync.run(params)
 
 
+def data_videos(params: dict[str, Any]) -> dict[str, Any]:
+    from badamoa.node import video
+
+    return video.look(params)
+
+
+def data_frames(params: dict[str, Any]) -> dict[str, Any]:
+    from badamoa.node import frames
+
+    return frames.sweep(params)
+
+
 def data_check(params: dict[str, Any]) -> dict[str, Any]:
     from badamoa.node import sync
 
@@ -107,6 +119,12 @@ def model_embed(params: dict[str, Any]) -> dict[str, Any]:
     from badamoa.node import embedder
 
     return embedder.run(params)
+
+
+def module_run(params: dict[str, Any]) -> dict[str, Any]:
+    from badamoa.node import modules
+
+    return modules.run(params)
 
 
 def env_check(params: dict[str, Any]) -> dict[str, Any]:
@@ -243,9 +261,12 @@ HANDLERS = {
     "data.export": data_export,
     "data.sync": data_sync,
     "data.check": data_check,
+    "data.videos": data_videos,
+    "data.frames": data_frames,
     "train.run": train_run,
     "model.run": model_run,
     "model.embed": model_embed,
+    "module.run": module_run,
     "template.check": template_check,
     "env.check": env_check,
     "env.prepare": env_prepare,

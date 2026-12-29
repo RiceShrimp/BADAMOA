@@ -14,6 +14,7 @@ import { ClassFilter } from "./ClassFilter";
 import { MoveDatasetDialog } from "./DatasetMove";
 import { EmbedHistory, NewEmbedding } from "./Explore";
 import { FolderBrowser, LAYOUT_NAME } from "./FolderBrowser";
+import { HiddenRecord, HiddenSurvey } from "./HiddenList";
 import { ImportProgress, announceImport, useImports } from "./Imports";
 import { ListDownload } from "./ListDownload";
 import { ChangeSummary, DraftActions, DraftLine, DraftNotice } from "./DraftBar";
@@ -23,9 +24,12 @@ import { NewSetDialog } from "./Labeling";
 import { Pager, usePaging } from "./Pager";
 import { Fingerprint, ReleaseCopies } from "./NodeCopies";
 import { ExportDialog, type ItemFilter, NewReleaseDialog, describeFilter } from "./ReleaseMaker";
+import { AddClassesDialog, NoClasses } from "./AddClasses";
+import { ClassNames, VIDEO_DEFAULTS, VideoImport, VideoRecord, type VideoSettings, useSurvey, videoProblem } from "./VideoImport";
 import { ChartsTab, ClassesTab, ModelsTab, ReleasesTab, colorFor } from "./ReleaseTabs";
 import { type Job, type NodeInfo, api } from "./api";
 import {
+  type ChangeFilter,
   type ChangeKind,
   type CompareResult,
   type DraftChanges,
@@ -158,6 +162,9 @@ function ReleaseView({
   }, [query]);
   const [view, setViewState] = useState(rememberedView);
   const [showBoxes, setShowBoxes] = useState(true);
+  const [addingClasses, setAddingClasses] = useState(false);
+  const [showHidden, setShowHidden] = useState(true); // places to hide, hatched grey
+  const [hiding, setHiding] = useState(""); // yes: only images with places to hide · no: only those without
   // A model run's predictions over the thumbnails (evaluation or 오토라벨): picked in the toolbar, kept per version.
   const [gridRun, setGridRun] = useState<string>(() => kept(`badamoa.gridPredictions.${releaseId}`));
   const { data: predictionRuns } = usePolling(() => api<PredictionRun[]>(`/releases/${releaseId}/prediction-runs`), 60000, [releaseId]);
@@ -178,7 +185,7 @@ function ReleaseView({
   const [camera, setCamera] = useState("");
   const [q, setQ] = useState("");
   const [fixedOnly, setFixedOnly] = useState(false); // only the images the work in progress changed
-  const [changeKind, setChangeKind] = useState<ChangeKind | "">(""); // and only those changed this way
+  const [changeKind, setChangeKind] = useState<ChangeFilter>(""); // and only those changed this way
   const { page, setPage, pageSize, setPageSize } = usePaging();
   const listTop = useRef<HTMLDivElement>(null); // the pager above the images: the one under them brings it back
   const [viewing, setViewing] = useState<number | null>(null);
@@ -200,6 +207,7 @@ function ReleaseView({
     const params = new URLSearchParams();
     if (split !== "all") params.set("split", split === "none" ? "" : split);
     if (state) params.set("state", state);
+    if (hiding) params.set("hidden", hiding);
     if (classIds.length) params.set("class_id", classIds.join(","));
     if (site) params.set("site", site);
     if (camera) params.set("camera", camera);
@@ -207,7 +215,7 @@ function ReleaseView({
     if (fixedOnly) params.set("edited", "true");
     if (fixedOnly && changeKind) params.set("changed", changeKind);
     return params.toString();
-  }, [split, state, classIds, site, camera, q, fixedOnly, changeKind]);
+  }, [split, state, classIds, site, camera, q, fixedOnly, changeKind, hiding]);
   // The images a model's evaluation finds likely wrong are 검수's (its model cards), not this list's order.
   useEffect(() => setPage(0), [filterQuery]);
   // The same filters as the Hub takes them for a new release.
@@ -215,12 +223,13 @@ function ReleaseView({
     const out: ItemFilter = {};
     if (split !== "all") out.split = split === "none" ? "" : split;
     if (state) out.state = state;
+    if (hiding) out.hidden = hiding;
     if (classIds.length) out.class_id = classIds.join(",");
     if (site) out.site = site;
     if (camera) out.camera = camera;
     if (q.trim()) out.q = q.trim();
     return out;
-  }, [split, state, classIds, site, camera, q]);
+  }, [split, state, classIds, site, camera, q, hiding]);
 
   const { data: items, refresh: refreshItems } = usePolling(
     () =>
@@ -246,7 +255,7 @@ function ReleaseView({
   const isDraft = release.status === "draft";
   // The work in progress that changes this version's images: this one, or the one based on it.
   const fixing = isDraft || release.draft?.base?.id === release.id ? release.draft : null;
-  const pickChange = (kind: ChangeKind | "") => {
+  const pickChange = (kind: ChangeFilter) => {
     setChangeKind(kind);
     if (kind) setFixedOnly(true);
   };
@@ -378,6 +387,8 @@ function ReleaseView({
         )}
       </div>
       <DraftNotice release={release} />
+      <NoClasses release={release} onAdd={() => setAddingClasses(true)} />
+      {addingClasses && <AddClassesDialog release={release} onClose={() => setAddingClasses(false)} />}
       {release.status === "ready" && <ReviewRecordCard releaseId={release.id} />}
       {release.status === "ready" && <EmbedHistory releaseId={release.id} fold />}
       {isDraft && fixing && fixing.edited > 0 && (
@@ -399,10 +410,23 @@ function ReleaseView({
         {(stats.states?.unlabelled ?? 0) > 0 && (
           <Stat icon="edit" label="아직 안 함" value={(stats.states?.unlabelled ?? 0).toLocaleString()} sub="라벨할 이미지 · 학습에서 빠짐" />
         )}
+        {(stats.partial ?? 0) > 0 && (
+          <Stat icon="review" label="일부만 라벨" value={(stats.partial ?? 0).toLocaleString()} sub="일부 클래스만 라벨함 · 학습에서 빠짐" />
+        )}
+        {(stats.hidden?.items ?? 0) > 0 && (
+          <Stat
+            icon="eye"
+            label="가릴 곳 있는 이미지"
+            value={(stats.hidden?.items ?? 0).toLocaleString()}
+            sub={`${(stats.hidden?.places ?? 0).toLocaleString()}곳 · 학습할 때 회색으로 칠함`}
+          />
+        )}
       </div>
 
       {release.status === "building" && <BuildingBar releaseId={release.id} />}
       {release.status === "ready" && <ReleaseCopies releaseId={release.id} />}
+      <VideoRecord stats={stats} picked={camera} onPick={setCamera} />
+      {release.status === "ready" && <HiddenRecord stats={stats} />}
       {release.note && (
         <details className="card fold">
           <summary>메모</summary>
@@ -422,7 +446,7 @@ function ReleaseView({
       </nav>
 
       {tab === "classes" && (
-        <ClassesTab release={release} onChanged={() => void refresh()} onEditClasses={release.status === "ready" ? () => setMaking("classes") : undefined} />
+        <ClassesTab release={release} onChanged={() => void refresh()} onAddClasses={release.fixable ? () => setAddingClasses(true) : undefined} onEditClasses={release.status === "ready" ? () => setMaking("classes") : undefined} />
       )}
       {tab === "charts" && <ChartsTab release={release} />}
       {tab === "models" && <ModelsTab release={release} />}
@@ -451,6 +475,13 @@ function ReleaseView({
           ))}
         </select>
         <ClassFilter classes={classes} picked={classIds} onChange={setClassIds} />
+        {((stats.hidden?.items ?? 0) > 0 || hiding) && (
+          <select value={hiding} onChange={(e) => setHiding(e.target.value)} aria-label="가릴 곳">
+            <option value="">가릴 곳 있음 · 없음</option>
+            <option value="yes">가릴 곳 있는 것만 ({(stats.hidden?.items ?? 0).toLocaleString()})</option>
+            <option value="no">가릴 곳 없는 것만</option>
+          </select>
+        )}
         {(stats.sites?.length ?? 0) > 0 && (
           <select value={site} onChange={(e) => setSite(e.target.value)} aria-label="사이트">
             <option value="">모든 사이트</option>
@@ -458,8 +489,8 @@ function ReleaseView({
           </select>
         )}
         {(stats.cameras?.length ?? 0) > 0 && (
-          <select value={camera} onChange={(e) => setCamera(e.target.value)} aria-label="카메라">
-            <option value="">모든 카메라</option>
+          <select value={camera} onChange={(e) => setCamera(e.target.value)} aria-label={stats.frames ? "영상" : "카메라"}>
+            <option value="">{stats.frames ? "모든 영상" : "모든 카메라"}</option>
             {stats.cameras?.map((c) => <option key={c}>{c}</option>)}
           </select>
         )}
@@ -478,13 +509,14 @@ function ReleaseView({
           </label>
         )}
         {fixing && fixedOnly && (
-          <select value={changeKind} onChange={(e) => setChangeKind(e.target.value as ChangeKind | "")} aria-label="바뀐 종류">
+          <select value={changeKind} onChange={(e) => setChangeKind(e.target.value as ChangeFilter)} aria-label="바뀐 종류">
             <option value="">모든 바뀜</option>
             {(Object.keys(CHANGE_LABEL) as ChangeKind[]).map((k) => (
               <option key={k} value={k}>
                 {CHANGE_LABEL[k]}된 라벨이 있는 것
               </option>
             ))}
+            <option value="hidden">가릴 곳이 바뀐 것</option>
           </select>
         )}
         <span className="muted count">{(items?.total ?? 0).toLocaleString()}개</span>
@@ -505,6 +537,12 @@ function ReleaseView({
           <label className="check inline-check">
             <input type="checkbox" checked={showBoxes} onChange={(e) => setShowBoxes(e.target.checked)} />
             박스
+          </label>
+        )}
+        {(stats.hidden?.items ?? 0) > 0 && (
+          <label className="check inline-check" title="학습할 때 회색으로 칠할 자리를 빗금으로 보입니다">
+            <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} />
+            가릴 곳
           </label>
         )}
         {task !== "classify" && predictionRuns && predictionRuns.length > 0 && (
@@ -555,7 +593,7 @@ function ReleaseView({
                   <td className="item-thumb">
                     {item.thumb_url && (
                       <Shot
-                        shot={{ url: item.thumb_url, width: item.width, height: item.height, boxes: item.boxes }}
+                        shot={{ url: item.thumb_url, width: item.width, height: item.height, boxes: item.boxes, hidden: showHidden ? item.hidden : undefined }}
                         colorOf={colorOf}
                         boxes={showBoxes}
                         task={task}
@@ -589,7 +627,7 @@ function ReleaseView({
             <span className="thumb-image">
               {item.thumb_url ? (
                 <Shot
-                  shot={{ url: item.thumb_url, width: item.width, height: item.height, boxes: item.boxes }}
+                  shot={{ url: item.thumb_url, width: item.width, height: item.height, boxes: item.boxes, hidden: showHidden ? item.hidden : undefined }}
                   colorOf={colorOf}
                   boxes={showBoxes}
                   task={task}
@@ -724,19 +762,20 @@ function ReleaseView({
 }
 
 /** On a thumbnail: how the work in progress changed this image's labels (+added −removed ⤢moved ⇄reclassed). */
-function ChangeBadge({ change, draft }: { change: Record<ChangeKind, number>; draft: boolean }) {
+function ChangeBadge({ change, draft }: { change: Record<ChangeKind, number> & { hidden?: number }; draft: boolean }) {
   const parts: [ChangeKind, string][] = [
     ["added", "+"],
     ["removed", "−"],
     ["moved", "⤢"],
     ["reclassed", "⇄"],
   ];
-  const title = parts.map(([k]) => `${CHANGE_LABEL[k]} ${change[k]}`).join(" · ");
+  const title = [...parts.map(([k]) => `${CHANGE_LABEL[k]} ${change[k]}`), ...(change.hidden ? [`가릴 곳 ${change.hidden}`] : [])].join(" · ");
   const shown = parts.filter(([k]) => change[k] > 0);
   return (
     <span className="change-badge" title={`${draft ? "이 작업 중에서" : "작업 중에서"} 고침: ${title}`}>
       <Icon name="edit" size={10} />
-      {shown.length === 0 ? <span>상태</span> : shown.map(([k, sign]) => (
+      {change.hidden ? <span>▨{change.hidden}</span> : null}
+      {shown.length === 0 ? !change.hidden && <span>상태</span> : shown.map(([k, sign]) => (
         <span key={k} className={`change-${k}`}>
           {sign}
           {change[k]}
@@ -755,8 +794,8 @@ function DraftChangesCard({
 }: {
   releaseId: string;
   edited: number;
-  picked: ChangeKind | "";
-  onPick: (kind: ChangeKind | "") => void;
+  picked: ChangeFilter;
+  onPick: (kind: ChangeFilter) => void;
 }) {
   const { data: changes } = usePolling(() => api<DraftChanges>(`/releases/${releaseId}/changes`), 30000, [releaseId, edited]);
   if (!changes) return null;
@@ -811,6 +850,14 @@ function CompareCard({ releaseId, otherId, onClose }: { releaseId: string; other
             <Stat icon="x" label="제거된 항목" value={diff.removed.toLocaleString()} />
             <Stat icon="review" label="라벨이 바뀐 항목" value={diff.relabelled.toLocaleString()} sub="가리키는 개정이 다름" />
             <Stat icon="flow" label="split이 바뀐 항목" value={diff.moved_split.toLocaleString()} />
+            {(diff.release.hidden > 0 || diff.other.hidden > 0) && (
+              <Stat
+                icon="eye"
+                label="가릴 곳 있는 이미지"
+                value={diff.release.hidden.toLocaleString()}
+                sub={`${diff.other.version} ${diff.other.hidden.toLocaleString()} · 둘 다 있는 이미지에서 +${diff.hidden.added.toLocaleString()}곳 −${diff.hidden.removed.toLocaleString()}곳`}
+              />
+            )}
           </div>
           {diff.label_space_changed && <div className="notice">두 버전의 라벨 공간이 다릅니다. 클래스는 이름으로 맞춰 비교했습니다.</div>}
           <div className="table-wrap">
@@ -987,6 +1034,8 @@ function ImportDialog({ projectId, onClose }: { projectId: string; onClose: () =
     unlabelled: "auto", // an image without a label file: auto | background | unlabelled
     classes: "", // class names for a folder of images to label, "car, person"
   });
+  // a folder of videos: how pictures are taken from them
+  const [video, setVideo] = useState<VideoSettings>(VIDEO_DEFAULTS);
   // read every file, even those the project holds unchanged (same path, size and modification time)
   const [fullRead, setFullRead] = useState(false);
   const [job, setJob] = useState<Job | null>(null);
@@ -1040,6 +1089,10 @@ function ImportDialog({ projectId, onClose }: { projectId: string; onClose: () =
   const [browsing, setBrowsing] = useState(false);
   const [layout, setLayout] = useState(""); // what the picked folder looks like
   const node = nodes.find((n) => n.id === form.node_id);
+  const survey = useSurvey(form.node_id, form.path, node?.status === "online" && !job);
+  // videos and no images: videos, told by nobody; both: images unless videos are picked
+  const mixed = Boolean(survey && survey.videos > 0 && survey.images > 0);
+  const asVideo = form.format === "video" || (form.format === "auto" && Boolean(survey && survey.videos > 0 && survey.images === 0));
 
   // A version of a dataset picked from the list keeps that dataset's task. A new dataset's name must be
   // new: one already taken is not quietly made its next version (with that dataset's task) but offered as such.
@@ -1056,7 +1109,8 @@ function ImportDialog({ projectId, onClose }: { projectId: string; onClose: () =
         .split(/[,\n]/)
         .map((c) => c.trim())
         .filter(Boolean);
-      setJob(await api<Job>(`/projects/${projectId}/imports`, { body: { ...form, classes, task, full_read: fullRead } }));
+      const how = asVideo ? { format: "video", unlabelled: "auto", video } : {};
+      setJob(await api<Job>(`/projects/${projectId}/imports`, { body: { ...form, ...how, classes, task, full_read: !asVideo && fullRead } }));
       announceImport();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -1084,7 +1138,8 @@ function ImportDialog({ projectId, onClose }: { projectId: string; onClose: () =
       ) : !job ? (
         <form onSubmit={submit}>
           <p className="muted">
-            노드에 있는 폴더를 그대로 등록합니다. 이미지는 복사하지 않고, 해시·크기·라벨·썸네일만 Hub에 저장합니다.
+            노드에 있는 폴더를 그대로 등록합니다. 이미지는 복사하지 않고, 해시·크기·라벨·썸네일만 Hub에 저장합니다. 영상 폴더면 화면을 뽑아
+            이미지로 등록합니다.
           </p>
           <label>
             데이터가 있는 노드
@@ -1120,6 +1175,20 @@ function ImportDialog({ projectId, onClose }: { projectId: string; onClose: () =
               </button>
             </div>
             {layout && <span className="muted small field-hint">{LAYOUT_NAME[layout] ?? layout} 형식으로 보입니다. 형식은 자동 감지로 두면 됩니다.</span>}
+            {!asVideo && form.path && <HiddenSurvey found={survey?.hidden} version={node?.agent_version ?? ""} />}
+            {mixed && survey && (
+              <div className="notice compact pick-kind" role="radiogroup" aria-label="가져올 것">
+                <span>이 폴더에는 이미지와 영상이 함께 있습니다. 무엇을 가져올까요?</span>
+                <label>
+                  <input type="radio" checked={!asVideo} onChange={() => setForm({ ...form, format: "auto" })} />
+                  이미지 {survey.images.toLocaleString()}장{survey.partial ? " 이상" : ""}
+                </label>
+                <label>
+                  <input type="radio" checked={asVideo} onChange={() => setForm({ ...form, format: "video" })} />
+                  영상 {survey.videos.toLocaleString()}개{survey.partial ? " 이상" : ""}에서 뽑은 이미지
+                </label>
+              </div>
+            )}
             {node && node.status !== "online" && <span className="muted small field-hint">노드가 꺼져 있어 폴더를 볼 수 없습니다. 경로를 직접 적으세요.</span>}
           </div>
           <div className="field-label">
@@ -1169,9 +1238,23 @@ function ImportDialog({ projectId, onClose }: { projectId: string; onClose: () =
                 <option value="yolo">YOLO</option>
                 <option value="coco">COCO</option>
                 <option value="imagefolder">클래스별 폴더</option>
+                <option value="video">영상</option>
               </select>
+              {asVideo && form.format === "auto" && <span className="muted small field-hint">영상만 있는 폴더라 영상으로 가져옵니다.</span>}
             </label>
           </div>
+          {asVideo && (
+            <>
+              <VideoImport nodeId={form.node_id} path={form.path} survey={survey} value={video} onChange={setVideo} />
+              <ClassNames
+                projectId={projectId}
+                value={form.classes}
+                onChange={(classes) => setForm((f) => ({ ...f, classes }))}
+                inherits={picked}
+                inheritsSpace={live.find((d) => d.name === picked)?.releases.find((r) => !r.deleted_at && r.status === "ready")?.label_space}
+              />
+            </>
+          )}
           <div className="field-label">
             태스크
             {existingTask ? (
@@ -1217,7 +1300,9 @@ function ImportDialog({ projectId, onClose }: { projectId: string; onClose: () =
                 </div>
                 <span className="muted small field-hint">
                   {taskChoice === ""
-                    ? "클래스별 폴더는 Cls, kpt_shape · keypoints가 있으면 Kpt, 윤곽이 있으면 Seg, 그 밖은 Det."
+                    ? asVideo
+                      ? "영상에서 뽑은 이미지는 Det(검출)로 등록합니다. 분할(Seg)이나 분류(Cls)로 라벨하려면 고르세요."
+                      : "클래스별 폴더는 Cls, kpt_shape · keypoints가 있으면 Kpt, 윤곽이 있으면 Seg, 그 밖은 Det."
                     : taskChoice === CUSTOM_TASK
                       ? "라벨 값을 그대로 둡니다. 학습은 이 태스크를 적은 모델 템플릿으로 합니다."
                       : "폴더의 라벨이 이 태스크에 맞지 않으면 가져오지 않고 이유를 알립니다."}
@@ -1225,6 +1310,7 @@ function ImportDialog({ projectId, onClose }: { projectId: string; onClose: () =
               </>
             )}
           </div>
+          {!asVideo && (
           <details className="advanced" open={form.unlabelled !== "auto" || Boolean(form.classes)}>
             <summary>
               라벨이 없는 이미지 <span className="muted">(라벨할 이미지를 가져올 때)</span>
@@ -1242,15 +1328,23 @@ function ImportDialog({ projectId, onClose }: { projectId: string; onClose: () =
               <input value={form.classes} onChange={set("classes")} placeholder="예: car, person, bike" />
             </label>
             <p className="muted small">
-              이미지만 있는 폴더는 클래스 목록이 없습니다. 여기 적은 클래스로 라벨을 고칠 수 있습니다. 비우면 기존 데이터셋의 새 버전일 때 그
+              이미지만 있는 폴더는 클래스 목록이 없습니다. 여기 적은 클래스로 라벨을 고칠 수 있고, 새 데이터셋에서 비워 두면 클래스를 더할
+              때까지 라벨을 달 수 없습니다(나중에 라벨 고치기나 클래스 탭에서 더함). 비우면 기존 데이터셋의 새 버전일 때 그
               데이터셋의 클래스를 씁니다. "아직 안 함" 이미지는 학습에서 빠지고, 이미지 보기의 "라벨 고치기"로 라벨하면 들어갑니다.
             </p>
           </details>
+          )}
+          {picked && asVideo && (
+            <p className="muted small">
+              같은 영상을 같은 설정으로 다시 가져오면 뽑아 둔 이미지를 그대로 씁니다. 새 영상의 이미지만 더해지고, 있던 이미지의 라벨과 split은
+              이어집니다.
+            </p>
+          )}
           <label>
             메모 (선택)
             <input value={form.note} onChange={set("note")} placeholder="이 버전에서 달라진 점" />
           </label>
-          {live.length > 0 && (
+          {live.length > 0 && !asVideo && (
             <div className="full-read">
               <label className="check inline-check">
                 <input type="checkbox" checked={fullRead} onChange={(e) => setFullRead(e.target.checked)} />
@@ -1268,7 +1362,7 @@ function ImportDialog({ projectId, onClose }: { projectId: string; onClose: () =
             <button type="button" onClick={onClose}>
               취소
             </button>
-            <button className="primary" disabled={!form.node_id || Boolean(clash)}>
+            <button className="primary" disabled={!form.node_id || Boolean(clash) || (asVideo && Boolean(videoProblem(video)))}>
               가져오기
             </button>
           </div>

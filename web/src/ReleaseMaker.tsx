@@ -13,6 +13,7 @@ export interface ItemFilter {
   site?: string;
   camera?: string;
   q?: string;
+  hidden?: string; // yes · no: with places to hide, or without
 }
 
 interface Preview {
@@ -48,9 +49,24 @@ function classChanges(classes: LabelClass[], names: Record<number, string>, drop
 }
 
 /** v3 → v4, 2026.1 → 2026.2, anything else → name-2. */
-export function nextVersion(version: string): string {
+function nextVersion(version: string): string {
   const match = version.match(/^(.*?)(\d+)$/);
   return match ? `${match[1]}${Number(match[2]) + 1}` : `${version}-2`;
+}
+
+/** The next name after ``version`` no version of the dataset has. */
+export function freeVersion(version: string, taken: Set<string>): string {
+  let next = nextVersion(version);
+  while (taken.has(next)) next = nextVersion(next);
+  return next;
+}
+
+/** The names a dataset's versions have, those in the trash too: the Hub gives none of them out again. */
+export function useTakenVersions(release: ReleaseInfo, dataset: string): Set<string> {
+  const { data: tree } = usePolling(() => api<TreeDataset[]>(`/projects/${release.project_id}/datasets?trash=true`), 0, [release.project_id]);
+  const same = dataset.trim() === release.dataset.name;
+  const found = tree?.filter((d) => d.name === dataset.trim()).flatMap((d) => d.releases.map((r) => r.version)) ?? [];
+  return new Set([...found, ...(same ? [release.version, ...release.siblings.map((s) => s.version)] : [])]);
 }
 
 export function describeFilter(filter: ItemFilter, release: ReleaseInfo): string {
@@ -63,7 +79,8 @@ export function describeFilter(filter: ItemFilter, release: ReleaseInfo): string
     parts.push(names.length > 3 ? `${names.slice(0, 3).join(", ")} 외 ${names.length - 3}개 클래스` : names.join(", "));
   }
   if (filter.site) parts.push(`사이트 ${filter.site}`);
-  if (filter.camera) parts.push(`카메라 ${filter.camera}`);
+  if (filter.camera) parts.push(`${release.stats.frames ? "영상" : "카메라"} ${filter.camera}`);
+  if (filter.hidden) parts.push(filter.hidden === "yes" ? "가릴 곳 있음" : "가릴 곳 없음");
   if (filter.q) parts.push(`"${filter.q}" 포함`);
   return parts.filter(Boolean).join(" · ");
 }
@@ -105,10 +122,13 @@ export function NewReleaseDialog({
   const classes = release.label_space.classes;
   const plan = useMemo(() => classChanges(classes, names, dropped), [classes, names, dropped]);
   const [dataset, setDataset] = useState(release.dataset.name);
-  const [version, setVersion] = useState(nextVersion(release.version));
+  const [typed, setVersion] = useState<string | null>(null); // null: the next free name
+  const taken = useTakenVersions(release, dataset);
+  const version = typed ?? freeVersion(release.version, taken);
   const [resplit, setResplit] = useState(false);
   const [ratios, setRatios] = useState({ train: 80, val: 10, test: 10 });
-  const [groupBy, setGroupBy] = useState("");
+  const films = release.stats.frames?.videos ?? 0; // taken from this many videos: each stays whole by default
+  const [groupBy, setGroupBy] = useState(films > 0 ? "camera" : "");
   const [extra, setExtra] = useState<string[]>([]);
   const [note, setNote] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -170,7 +190,7 @@ export function NewReleaseDialog({
   const needle = classQ.trim().toLowerCase();
   const listed = classes.filter((c) => !needle || c.name.toLowerCase().includes(needle) || (names[c.id] ?? "").toLowerCase().includes(needle));
   const groups = [
-    ...((release.stats.cameras?.length ?? 0) > 0 ? [["camera", "같은 카메라끼리"]] : []),
+    ...((release.stats.cameras?.length ?? 0) > 0 ? [["camera", films > 0 ? "같은 영상끼리 (권장)" : "같은 카메라끼리"]] : []),
     ...((release.stats.sites?.length ?? 0) > 0 ? [["site", "같은 사이트끼리"]] : []),
   ];
   return (
@@ -247,6 +267,10 @@ export function NewReleaseDialog({
             <p className="muted small">
               이미지(또는 카메라 · 사이트)마다 정해진 쪽으로 가므로, 같은 항목은 언제 다시 나눠도 같은 split에 들어갑니다.
               {groupBy && " 같은 묶음의 이미지는 모두 한 split에 들어가 train과 val에 비슷한 장면이 섞이지 않습니다."}
+              {films > 0 && !groupBy && (
+                <span className="bad-text"> 같은 영상의 거의 같은 화면이 train과 val에 섞여, 점수가 실제보다 높게 나옵니다.</span>
+              )}
+              {films === 1 && groupBy === "camera" && " 영상이 하나뿐이라 모두 한 split에 들어갑니다."}
             </p>
           </>
         )}
@@ -255,7 +279,7 @@ export function NewReleaseDialog({
             클래스 바꾸기 <span className="muted">(이름 바꾸기 · 합치기 · 빼기)</span>
           </summary>
           <p className="muted small">
-            새 이름을 같게 적으면 합쳐집니다. 라벨은 새 개정으로 기록되고, 이 버전은 그대로 남습니다.{" "}
+            새 클래스는 클래스 탭의 "클래스 더하기"로 작업 중에 더합니다. 새 이름을 같게 적으면 합쳐집니다. 라벨은 새 개정으로 기록되고, 이 버전은 그대로 남습니다.{" "}
             {task === "classify" ? "뺀 클래스의 이미지는 새 버전에 담지 않습니다." : "뺀 클래스의 박스는 지우고 이미지는 남깁니다."}
           </p>
           {classes.length > 10 && (
@@ -376,7 +400,9 @@ interface ExportEntry {
   file: string | null;
   bytes: number | null;
   counts: Record<string, number> | null;
-  skipped: { unlabelled: number; missing: number } | null;
+  skipped: { unlabelled: number; missing: number; over_half?: number; unreadable?: number } | null;
+  painted?: number; // images that went in with places painted grey
+  covered?: number; // images whose places to hide are listed instead (hidden.json)
   error: string | null;
   download_url: string | null;
 }
@@ -399,6 +425,8 @@ export function ExportDialog({ release, task, onClose }: { release: ReleaseInfo;
   const formats = FORMATS[task] ?? FORMATS.detect;
   const [format, setFormat] = useState(formats[0][0]);
   const [images, setImages] = useState(true);
+  const [paint, setPaint] = useState(true); // places to hide painted grey, as trainings get them
+  const hidden = release.stats.hidden?.items ?? 0;
   const [error, setError] = useState<string | null>(null);
   const [lastLog, setLastLog] = useState("");
   const { data: exports, refresh } = usePolling(() => api<ExportEntry[]>(`/releases/${release.id}/exports`), 3000, [release.id]);
@@ -414,7 +442,7 @@ export function ExportDialog({ release, task, onClose }: { release: ReleaseInfo;
     e.preventDefault();
     try {
       setError(null);
-      await api(`/releases/${release.id}/exports`, { body: { format, images } });
+      await api(`/releases/${release.id}/exports`, { body: { format, images, paint } });
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -443,6 +471,16 @@ export function ExportDialog({ release, task, onClose }: { release: ReleaseInfo;
           <input type="checkbox" checked={images} onChange={(e) => setImages(e.target.checked)} />
           이미지도 담기 <span className="muted">(약 {bytesLabel(size)} · 끄면 라벨과 파일 목록만)</span>
         </label>
+        {hidden > 0 && images && (
+          <label className="check">
+            <input type="checkbox" checked={paint} onChange={(e) => setPaint(e.target.checked)} />
+            애매한 곳을 회색으로 칠하기{" "}
+            <span className="muted">
+              ({hidden.toLocaleString()}장, 학습할 때와 같음 · 끄면 원본을 담고 가릴 곳 목록을 hidden.json으로 넣음)
+            </span>
+          </label>
+        )}
+        {hidden > 0 && !images && <p className="muted small">가릴 곳이 있는 이미지 {hidden.toLocaleString()}장의 자리는 hidden.json에 들어갑니다.</p>}
         {error && <div className="error">{error}</div>}
         <div className="modal-actions">
           <button type="button" onClick={onClose}>
@@ -475,6 +513,9 @@ export function ExportDialog({ release, task, onClose }: { release: ReleaseInfo;
                       {Object.entries(e.counts)
                         .map(([s, n]) => `${s} ${n.toLocaleString()}`)
                         .join(" · ")}
+                      {e.painted ? ` · 회색으로 칠함 ${e.painted.toLocaleString()}` : ""}
+                      {e.covered ? ` · 가릴 곳 목록 ${e.covered.toLocaleString()}장` : ""}
+                      {e.skipped?.over_half ? ` · 절반 넘게 가려야 해서 뺌 ${e.skipped.over_half.toLocaleString()}` : ""}
                       {e.skipped && e.skipped.unlabelled + e.skipped.missing > 0
                         ? ` · 뺀 것 ${(e.skipped.unlabelled + e.skipped.missing).toLocaleString()}`
                         : ""}

@@ -27,6 +27,8 @@ QA_NOW = 20_000  # images: a bigger version without a fresh check shows its prob
 def _problems(db: Session, release: Release) -> dict[str, Any]:
     """The release's flagged images now: by group and by check (what was let be left out), and how many were let be."""
     qa.run(db, release)
+    if not db.in_nested_transaction():  # a pipeline confirms inside a savepoint: that is kept or undone as a whole
+        db.commit()  # what the checks found stands by itself; held on to, the next version's checks keep others waiting
     counts = qa.check_counts(db, release.id)
     return {
         "groups": qa.groups(db, release.id),
@@ -54,12 +56,19 @@ def record(db: Session, draft: Release) -> dict[str, Any]:
     after = _problems(db, draft)
     before = _problems(db, base) if base else None
     edited = drafts.edited_items(draft)  # SQL: the images the work in progress changed
+    by_modules = drafts.by_modules(db, draft)  # labels a module put there and nobody looked at are nobody's 검수
+    modules_own = select(ReleaseItem.item_id).join(LabelRevision, LabelRevision.id == ReleaseItem.revision_id)
+    modules_own = modules_own.where(
+        ReleaseItem.release_id == draft.id, LabelRevision.created_by.is_(None), LabelRevision.source.startswith("model:")
+    )
     fixed_flagged = 0
     if base is not None:
         fixed_flagged = (
             db.scalar(
                 select(func.count()).select_from(
-                    _flagged_items(base.id).where(QaResult.item_id.in_(edited)).subquery()
+                    _flagged_items(base.id)
+                    .where(QaResult.item_id.in_(edited), QaResult.item_id.not_in(modules_own))
+                    .subquery()
                 )
             )
             or 0
@@ -134,7 +143,9 @@ def record(db: Session, draft: Release) -> dict[str, Any]:
         "base": {"id": base.id, "version": base.version} if base else None,
         "before": before,
         "after": after,
-        "fixed": drafts.edited_count(db, draft),  # images whose labels changed
+        # images whose labels changed, but for those a module labelled and nobody decided about (``modules``)
+        "fixed": drafts.edited_count(db, draft) - sum(m["images"] for m in by_modules),
+        "modules": by_modules,
         "fixed_flagged": fixed_flagged,  # of the images flagged in the base version
         "let_be": let_be,  # images whose flagged labels someone judged right
         "model": model,

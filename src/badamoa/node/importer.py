@@ -38,6 +38,8 @@ import httpx
 
 from badamoa.core import tasks as task_names
 
+from . import hidden_list
+
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 SPLIT_ALIASES = {
     "train": "train",
@@ -93,6 +95,11 @@ class Entry:
     # labelled | background (nothing to find in it) | unlabelled (nobody has labelled it yet)
     state: str = "background"
     boxes: list[list[float]] = field(default_factory=list)
+    # a picture taken from a video (``video``): which one, and when in it (milliseconds)
+    camera: str = ""
+    frame_ms: int | None = None
+    # places to hide the folder's list has for it (``hidden_list``): [class name or None, cx, cy, w, h] each
+    hidden: list[list[Any]] | None = None
 
 
 @dataclass
@@ -102,6 +109,8 @@ class Scan:
     entries: list[Entry]
     # Keypoint (pose) datasets: {"count": K, "names": [...], "skeleton": [[a, b], ...]} (0-based pairs)
     keypoints: dict[str, Any] | None = None
+    # split folders as the folder itself writes them, for images reached through a link: (where it is, "images/train")
+    folders: list[tuple[Path, str]] = field(default_factory=list)
 
 
 # COCO's 17 body keypoints: the names and limbs used when a dataset gives none for 17 points.
@@ -221,12 +230,25 @@ def _yolo_label_path(image: Path, tops: tuple[Path, ...] = ()) -> Path:
     return Path(*parts).with_suffix(".txt")
 
 
-def _clamp(v: float) -> float:
-    return round(min(1.0, max(0.0, v)), 5)
+DIGITS = 5  # places a label's numbers are kept to
+
+
+def _digits(root: Path) -> int:
+    """Six for a download of MOA's own (its ``files.csv`` says so): a module's labels are kept to six places, and the
+    same labels have to come back from it. Any other folder is read as ever, or its fingerprints would change."""
+    try:
+        with (root / "files.csv").open(encoding="utf-8-sig") as f:
+            return 6 if f.readline().strip() == "split,file,sha256,registered_path" else DIGITS
+    except (OSError, ValueError):
+        return DIGITS
+
+
+def _clamp(v: float, digits: int = DIGITS) -> float:
+    return round(min(1.0, max(0.0, v)), digits)
 
 
 def _read_yolo_label(
-    path: Path, kpt_shape: list[int] | None = None, as_is: bool = False
+    path: Path, kpt_shape: list[int] | None = None, as_is: bool = False, digits: int = DIGITS
 ) -> tuple[str, list[list[float]]]:
     """Boxes of a YOLO label file: [class, cx, cy, w, h], then an outline (segmentation) or keypoints (pose).
 
@@ -248,7 +270,7 @@ def _read_yolo_label(
         except ValueError:
             continue
         if as_is:
-            boxes.append([cls, *(_clamp(v) for v in raw[:4]), *raw[4:]])
+            boxes.append([cls, *(_clamp(v, digits) for v in raw[:4]), *raw[4:]])
             continue
         if kpt_shape:  # pose: box, then K points of (x, y) or (x, y, visibility)
             count, dims = kpt_shape[0], (kpt_shape[1] if len(kpt_shape) > 1 else 3)
@@ -258,7 +280,7 @@ def _read_yolo_label(
                 x, y = (points[k * dims], points[k * dims + 1]) if len(points) >= (k + 1) * dims else (0.0, 0.0)
                 seen = points[k * dims + 2] if dims >= 3 and len(points) >= (k + 1) * dims else (2.0 if x or y else 0.0)
                 keypoints += [_clamp(x), _clamp(y), float(int(seen))]
-            boxes.append([cls, *(_clamp(v) for v in raw[:4]), *keypoints])
+            boxes.append([cls, *(_clamp(v, digits) for v in raw[:4]), *keypoints])
             continue
         values = [_clamp(v) for v in raw]
         if len(values) >= 6 and len(values) % 2 == 0:
@@ -267,7 +289,7 @@ def _read_yolo_label(
             box = [(min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, max(xs) - min(xs), max(ys) - min(ys)]
             boxes.append([cls, *(round(v, 5) for v in box), *values])
         else:
-            boxes.append([cls, *values[:4]])
+            boxes.append([cls, *(_clamp(v, digits) for v in raw[:4])])
     return ("labelled" if boxes else "background"), boxes
 
 
@@ -280,6 +302,7 @@ def scan_yolo(root: Path, as_is: bool = False, report: Report = _quiet) -> Scan:
         base = Path(config["path"])
 
     split_dirs: list[tuple[str, Path]] = []
+    folders: list[tuple[Path, str]] = []
     for key in ("train", "val", "test"):
         if config.get(key):
             candidate = (base / config[key]).resolve()
@@ -287,6 +310,8 @@ def scan_yolo(root: Path, as_is: bool = False, report: Report = _quiet) -> Scan:
                 candidate = (root / config[key]).resolve()
             if candidate.is_dir():
                 split_dirs.append((key, candidate))
+                if not Path(config[key]).is_absolute():
+                    folders.append((candidate, Path(config[key]).as_posix()))
     if not split_dirs:
         images = root / "images" if (root / "images").is_dir() else root
         # Folder names decide the split; COCO-style names such as "train2017" count too.
@@ -306,15 +331,16 @@ def scan_yolo(root: Path, as_is: bool = False, report: Report = _quiet) -> Scan:
     # the dataset's own folders: an "images" folder above them is not where its labels are
     tops = tuple(dict.fromkeys((root, root.resolve(), base.resolve())))
     listings = _Listings()
+    digits = _digits(root)
 
     def read(pair: tuple[str, Path]) -> Entry:
         split, image = pair
         label = _yolo_label_path(image, tops)
-        state, boxes = _read_yolo_label(label, kpt_shape, as_is)
+        state, boxes = _read_yolo_label(label, kpt_shape, as_is, digits)
         beside = image.with_suffix(".txt")
         if state == "unlabelled" and label != beside and listings.has(beside):
             # no labels folder for it, but a label file next to it (images/train/a.jpg + images/train/a.txt)
-            state, boxes = _read_yolo_label(beside, kpt_shape, as_is)
+            state, boxes = _read_yolo_label(beside, kpt_shape, as_is, digits)
         return Entry(path=image, split=split, state=state, boxes=boxes)
 
     entries = []
@@ -331,7 +357,7 @@ def scan_yolo(root: Path, as_is: bool = False, report: Report = _quiet) -> Scan:
     top = max((int(b[0]) for e in entries for b in e.boxes), default=-1)
     classes += [f"class_{i}" for i in range(len(classes), top + 1)]
     keypoints = keypoint_info(kpt_shape[0]) if kpt_shape else None
-    return Scan(format="yolo", classes=classes, entries=entries, keypoints=keypoints)
+    return Scan(format="yolo", classes=classes, entries=entries, keypoints=keypoints, folders=folders)
 
 
 # ---- COCO ----------------------------------------------------------------------
@@ -340,6 +366,8 @@ def scan_yolo(root: Path, as_is: bool = False, report: Report = _quiet) -> Scan:
 def _coco_files(root: Path) -> list[Path]:
     found = []
     for path in sorted([*root.glob("*.json"), *(root / "annotations").glob("*.json")]):
+        if path.name == hidden_list.NAME:  # places to hide, which any layout may come with
+            continue
         try:
             with path.open(encoding="utf-8") as f:
                 head = f.read(4096)
@@ -421,6 +449,7 @@ def scan_coco(root: Path, report: Report = _quiet) -> Scan:
 
     entries = []
     listings = _Listings()
+    digits = _digits(root)
     total = sum(len(data["images"]) for _, data in parsed)
     looked = 0
     for path, data in parsed:
@@ -434,7 +463,7 @@ def scan_coco(root: Path, report: Report = _quiet) -> Scan:
                 continue
             x, y, bw, bh = (float(v) for v in bbox[:4])
             box = [index[ann["category_id"]], (x + bw / 2) / w, (y + bh / 2) / h, bw / w, bh / h]
-            row = [box[0], *(round(min(1.0, max(0.0, v)), 5) for v in box[1:])]
+            row = [box[0], *(_clamp(v, digits) for v in box[1:])]
             if keypoints:  # pose: the points (x, y, visibility), as fractions of the image
                 points = list(ann.get("keypoints") or [])
                 extra: list[float] = []
@@ -518,6 +547,23 @@ def settle(found: Scan, rule: str = "auto") -> Scan:
     return found
 
 
+def hide(found: Scan, root: Path) -> dict[str, Any] | None:
+    """Give the images the places to hide the folder lists (``hidden.json``). Returns what to tell of the list, or
+    None when the folder has none."""
+    listed = hidden_list.read(root)
+    if listed is None:
+        return None
+
+    # as text: asking ``Path`` for every one of some hundred thousand images takes many seconds
+    tops = [(os.path.join(top, ""), before) for top, before in [(root, ""), *((t, f"{s}/") for t, s in found.folders)]]
+
+    def names(entry: Entry) -> list[str]:
+        path = str(entry.path)
+        return [before + path[len(top) :].replace(os.sep, "/") for top, before in tops if path.startswith(top)]
+
+    return hidden_list.give(listed, found.entries, names)
+
+
 def scan(root: Path, fmt: str = "auto", unlabelled: str = "auto", task: str = "", report: Report = _quiet) -> Scan:
     """The images and labels of a dataset folder. ``unlabelled``: see ``settle``.
 
@@ -582,6 +628,47 @@ def _scan(root: Path, fmt: str = "auto", as_is: bool = False, report: Report = _
 # ---- reading images and uploading ------------------------------------------------
 
 
+def seen(image: Any) -> tuple[int, int, bytes]:
+    """An opened image's width, height and thumbnail the way people see it: a photo stored on its side or upside down
+    is turned as its EXIF says (its labels are drawn that way too)."""
+    from PIL import ImageOps
+
+    turned = image.getexif().get(0x0112, 1) if image.format == "JPEG" else 1
+    width, height = image.size if turned not in (5, 6, 7, 8) else image.size[::-1]
+    # JPEG: decode at 1/2 … 1/8 scale straight away, enough for a thumbnail and many times faster
+    image.draft("RGB", (THUMB_SIDE, THUMB_SIDE))
+    image.thumbnail((THUMB_SIDE, THUMB_SIDE))
+    if turned not in (0, 1):
+        image = ImageOps.exif_transpose(image) or image
+    out = io.BytesIO()
+    image.convert("RGB").save(out, format="WEBP", quality=THUMB_QUALITY, method=4)
+    return width, height, out.getvalue()
+
+
+def look_again(paths: list[str]) -> dict[str, Any]:
+    """Of these registered photos, those their EXIF turns: ``path → [width, height, thumbnail]`` as people see them,
+    and those that could not be read. For images registered before nodes looked at this; only the head of a photo
+    that is upright is read."""
+    from PIL import Image
+
+    def look(path: str) -> list[Any] | str:
+        try:
+            with Image.open(path) as image:
+                if image.format != "JPEG" or image.getexif().get(0x0112, 1) in (0, 1):
+                    return ""
+                width, height, thumb = seen(image)
+        except (OSError, ValueError):
+            return "unreadable"  # not there now, or not a picture any more
+        return [width, height, base64.b64encode(thumb).decode()]
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        found = dict(zip(paths, pool.map(look, paths), strict=True))
+    return {
+        "turned": {path: said for path, said in found.items() if isinstance(said, list)},
+        "unreadable": [path for path, said in found.items() if said == "unreadable"],
+    }
+
+
 def describe(entry: Entry, root: Path) -> dict[str, Any] | None:
     """Hash the file, read its size, and build a thumbnail. None if it is not a readable image."""
     from PIL import Image, UnidentifiedImageError
@@ -591,12 +678,7 @@ def describe(entry: Entry, root: Path) -> dict[str, Any] | None:
             mtime_ns = os.fstat(f.fileno()).st_mtime_ns
             raw = f.read()
         with Image.open(io.BytesIO(raw)) as image:
-            width, height = image.size
-            # JPEG: decode at 1/2 … 1/8 scale straight away, enough for a thumbnail and many times faster
-            image.draft("RGB", (THUMB_SIDE, THUMB_SIDE))
-            image.thumbnail((THUMB_SIDE, THUMB_SIDE))
-            out = io.BytesIO()
-            image.convert("RGB").save(out, format="WEBP", quality=THUMB_QUALITY, method=4)
+            width, height, thumb = seen(image)
     except (OSError, UnidentifiedImageError, ValueError):
         return None
     try:
@@ -613,9 +695,17 @@ def describe(entry: Entry, root: Path) -> dict[str, Any] | None:
         "split": entry.split,
         "state": entry.state,
         "boxes": entry.boxes,
-        "thumb_b64": base64.b64encode(out.getvalue()).decode(),
+        "thumb_b64": base64.b64encode(thumb).decode(),
+        "upright": True,
         "mtime_ns": mtime_ns,
+        **_more(entry),
     }
+
+
+def _more(entry: Entry) -> dict[str, Any]:
+    """What only some images have: the video they are from, places to hide."""
+    film = {"camera": entry.camera, "frame_ms": entry.frame_ms} if entry.frame_ms is not None else {}
+    return {**film, **({"hidden": entry.hidden} if entry.hidden else {})}
 
 
 def as_registered(entry: Entry, rel: str, known: dict[str, Any]) -> dict[str, Any]:
@@ -632,15 +722,12 @@ def as_registered(entry: Entry, rel: str, known: dict[str, Any]) -> dict[str, An
         "boxes": entry.boxes,
         "thumb_b64": None,  # the Hub has its thumbnail
         "mtime_ns": known["mtime_ns"],
+        **_more(entry),
     }
 
 
-def chunks(
-    scan_result: Scan, root: Path, workers: int = WORKERS, unchanged: dict[str, dict[str, Any]] | None = None
-) -> Iterator[tuple[list[dict[str, Any]], int]]:
-    """Yield (items, skipped) batches of CHUNK described images, read ``workers`` at a time, in order. Files in
-    ``unchanged`` ({path in the folder: what the Hub has}) are not read."""
-    same = unchanged or {}
+def reader(root: Path, same: dict[str, dict[str, Any]]) -> Callable[[Entry], dict[str, Any] | None]:
+    """How an entry becomes what the Hub is sent: read, or taken as registered when ``same`` holds it."""
 
     def read(entry: Entry) -> dict[str, Any] | None:
         if same:
@@ -649,8 +736,16 @@ def chunks(
                 return as_registered(entry, rel, same[rel])
         return describe(entry, root)
 
+    return read
+
+
+def chunks(
+    scan_result: Scan, root: Path, workers: int = WORKERS, unchanged: dict[str, dict[str, Any]] | None = None
+) -> Iterator[tuple[list[dict[str, Any]], int]]:
+    """Yield (items, skipped) batches of CHUNK described images, read ``workers`` at a time, in order. Files in
+    ``unchanged`` ({path in the folder: what the Hub has}) are not read."""
     with ThreadPoolExecutor(max(1, workers)) as pool:
-        yield from _batches(_ordered(pool, read, scan_result.entries, workers * 4))
+        yield from _batches(_ordered(pool, reader(root, unchanged or {}), scan_result.entries, workers * 4))
 
 
 def _ordered(pool: ThreadPoolExecutor, fn: Any, items: list[Any], ahead: int) -> Iterator[Any]:
@@ -688,19 +783,22 @@ class Progress:
         "find": "이미지 찾는 중: {done:,}장",
         "labels": "라벨 읽는 중: {done:,} / {total:,}",
         "same": "바뀌지 않은 파일 찾는 중: {done:,} / {total:,}",
+        "probe": "영상 살펴보는 중: {done:,} / {total:,}",
+        "video": "영상 {done:,} / {total:,}",
     }
 
     def __init__(self, client: httpx.Client, url: str) -> None:
         self.client, self.url = client, url
         self.step, self.sent, self.logged = "", 0.0, time.monotonic()
 
-    def __call__(self, step: str, done: int, total: int) -> None:
+    def __call__(self, step: str, done: int, total: int, **more: Any) -> None:
+        """``more``: of a folder of videos, ``part`` (how far the videos under way are) and ``frames`` registered."""
         now = time.monotonic()
         if step == self.step and now - self.sent < PROGRESS_EVERY_S:
             return
         self.step, self.sent = step, now
         try:
-            self.client.post(self.url, json={"step": step, "done": done, "total": total}, timeout=15)
+            self.client.post(self.url, json={"step": step, "done": done, "total": total, **more}, timeout=15)
         except httpx.HTTPError:
             pass  # a Hub older than this, or a moment's trouble: the import goes on
         if now - self.logged >= LOG_EVERY_S:
@@ -770,6 +868,25 @@ def _known_paths(client: httpx.Client, base: str) -> set[str]:
         after = page["next"]
 
 
+def told(hidden: dict[str, Any] | None) -> list[str]:
+    """What became of the places to hide, for the job's log (what did not match was said before)."""
+    said = hidden or {}
+    out = []
+    if said.get("put") is not None:
+        out.append(f"가릴 곳 {said['put']:,}곳을 이미지 {said.get('put_images', 0):,}장에 넣었습니다.")
+    if said.get("twice"):
+        out.append(f"같은 이미지가 폴더에 두 번 있어 넣지 않은 가릴 곳: {said['twice']:,}곳")
+    if said.get("unread"):
+        out.append(f"읽지 못한 이미지의 가릴 곳: {said['unread']:,}곳")
+    if said.get("unnamed"):
+        names = ", ".join(said.get("unnamed_examples") or [])
+        out.append(f"클래스 목록에 없는 이름({names})의 가릴 곳 {said['unnamed']:,}곳은 이름 없이 넣었습니다.")
+    if said.get("kept"):
+        kept = f"{said['kept']:,}곳(이미지 {said['kept_images']:,}장)"
+        out.append(f"폴더에 가릴 곳 목록이 없어, 앞 버전의 가릴 곳 {kept}을 이어 갑니다.")
+    return out
+
+
 def run(params: dict[str, Any]) -> dict[str, Any]:
     """Job entry point (``data.import``)."""
     hub, token, job_id = (os.environ.get(k) for k in ("BADAMOA_HUB_URL", "BADAMOA_NODE_TOKEN", "BADAMOA_JOB_ID"))
@@ -781,14 +898,26 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
     with httpx.Client(base_url=hub, headers={"Authorization": f"Bearer {token}"}, timeout=120) as client:
         report = Progress(client, base + "/progress")
         began = time.monotonic()
+        fmt = params.get("format") or "auto"
+        if fmt == "video":
+            from badamoa.node import video
+
+            return video.run(client, base, params, root, report)
         found = scan(
             root,
-            params.get("format") or "auto",
+            fmt,
             params.get("unlabelled") or "auto",
             params.get("task") or "",
             report=report,
         )
         total = len(found.entries)
+        if fmt == "auto":
+            from badamoa.node import video
+
+            films = len(video.find(root)) if total == 0 else 0
+            if films:  # a folder of videos and nothing else
+                print(f"이미지는 없고 영상이 {films:,}개 있어, 영상에서 이미지를 뽑아 등록합니다.", flush=True)
+                return video.run(client, base, params, root, report)
         print(
             f"형식 {found.format} · 클래스 {len(found.classes)}개 · 이미지 {total:,}장"
             f" (찾고 라벨 읽는 데 {time.monotonic() - began:,.0f}초)",
@@ -799,6 +928,20 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
             print(f"라벨 파일이 없는 이미지 {waiting:,}장은 '아직 라벨 안 함'으로 등록합니다.")
         if total == 0:
             raise RuntimeError("이미지를 찾지 못했습니다. 경로와 형식을 확인하세요.")
+        if found.format == "imagefolder":
+            hidden = None
+            if (root / hidden_list.NAME).is_file():
+                print(f"분류 데이터셋에는 가릴 곳이 없어 {hidden_list.NAME}은 넣지 않습니다.", flush=True)
+        else:
+            hidden = hide(found, root)
+        if hidden is not None:
+            print(f"가릴 곳({hidden_list.NAME}): 이미지 {hidden['images']:,}장에 {hidden['places']:,}곳", flush=True)
+            if hidden["unmatched"]:
+                gone = f"폴더에 없는 이미지 {hidden['unmatched']:,}장의 가릴 곳 {hidden['unmatched_places']:,}곳"
+                print(f"{gone}은 넣지 못합니다. 예: {', '.join(hidden['unmatched_examples'])}", flush=True)
+            if hidden["bad"]:
+                gone = f"형식이 다른 가릴 곳 {hidden['bad']:,}곳"
+                print(f"{gone}은 넣지 못합니다. 예: {' / '.join(hidden['bad_examples'])}", flush=True)
         # Files the project holds unchanged are not read again (before the version exists: its own step)
         unchanged: dict[str, dict[str, Any]] = {}
         if params.get("full_read"):
@@ -829,6 +972,7 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
                 "format": found.format,
                 "keypoints": found.keypoints,
                 "outlines": outlines,
+                "hidden": hidden,
             },
         )
         if began_import.get("hub_bytes"):  # Hub 0.61+: what the thumbnails and records will take there
@@ -889,5 +1033,7 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
         result = post("/finish", {})
     if skipped:
         print(f"읽을 수 없는 파일 {skipped}개는 건너뛰었습니다.")
+    for line in told(result.get("hidden")):
+        print(line)
     print(f"완료: 버전 {result.get('version')} · 항목 {result.get('items'):,}개")
     return {**result, "skipped": skipped, "format": found.format, "unchanged": len(unchanged)}
