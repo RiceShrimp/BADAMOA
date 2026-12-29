@@ -15,6 +15,14 @@
           theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
         }
         document.documentElement.dataset.theme = theme;
+        // The look (looks.tsx): no attribute is the usual design.
+        var look = null;
+        try {
+          look = localStorage.getItem("badamoa.look");
+        } catch (e) {}
+        if (look === "clear" || look === "glass" || look === "liquid") {
+          document.documentElement.dataset.look = look;
+        }
       })();
     </script>
   </head>

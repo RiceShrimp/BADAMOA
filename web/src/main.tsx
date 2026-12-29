@@ -5,6 +5,7 @@ import "./styles.css";
 import "./catalog.css";
 import "./data.css";
 import "./training.css";
+import "./looks.css"; // last: the other looks change what the files above set
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

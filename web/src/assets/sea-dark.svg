@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1200" viewBox="0 0 900 600" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="b" x2=".6" y2="1"><stop stop-color="#04141c"/><stop offset="1" stop-color="#062a38"/></linearGradient>
+<linearGradient id="g0" x1="0" y1="0" x2="0.35" y2="1"><stop stop-color="#0f6775"/><stop offset=".45" stop-color="#073644"/><stop offset="1" stop-color="#04161f"/></linearGradient>
+<linearGradient id="g1" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#0d4d74"/><stop offset=".45" stop-color="#062c47"/><stop offset="1" stop-color="#03141f"/></linearGradient>
+<linearGradient id="g2" x1="0" y1="0" x2="0.35" y2="1"><stop stop-color="#138092"/><stop offset=".45" stop-color="#074453"/><stop offset="1" stop-color="#041a24"/></linearGradient>
+<linearGradient id="g3" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#0b3f66"/><stop offset=".45" stop-color="#052237"/><stop offset="1" stop-color="#020c14"/></linearGradient>
+<filter id="s" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="5"/></filter><filter id="t" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation="1"/></filter></defs><rect width="900" height="600" fill="url(#b)"/>
+<path d="M-50 120C180 20 330 210 560 110S860 10 960 80V700H-50z" fill="url(#g0)" filter="url(#s)"/><path d="M-50 120C180 20 330 210 560 110S860 10 960 80V700H-50z" fill="none" stroke="#7fe3ee" stroke-width="1.6" opacity=".38" filter="url(#t)"/>
+<path d="M-50 260C120 150 300 330 520 220S800 130 960 240V700H-50z" fill="url(#g1)" filter="url(#s)"/><path d="M-50 260C120 150 300 330 520 220S800 130 960 240V700H-50z" fill="none" stroke="#69c9e6" stroke-width="1.6" opacity=".38" filter="url(#t)"/>
+<path d="M-50 330C200 430 340 250 560 350S820 420 960 330V700H-50z" fill="url(#g2)" filter="url(#s)"/><path d="M-50 330C200 430 340 250 560 350S820 420 960 330V700H-50z" fill="none" stroke="#8ff0f5" stroke-width="1.6" opacity=".38" filter="url(#t)"/>
+<path d="M-50 500C150 380 380 560 600 440S850 420 960 480V700H-50z" fill="url(#g3)" filter="url(#s)"/><path d="M-50 500C150 380 380 560 600 440S850 420 960 480V700H-50z" fill="none" stroke="#5fb8e0" stroke-width="1.6" opacity=".38" filter="url(#t)"/>
+</svg>

@@ -12,6 +12,7 @@ import { Labeling } from "./Labeling";
 import { Review } from "./Review";
 import { Models } from "./Models";
 import { NodeDetail } from "./NodeDetail";
+import { LookPicker } from "./looks";
 import { Nodes } from "./Nodes";
 import { OnlineTray } from "./Online";
 import { Pipelines } from "./Pipelines";
@@ -226,7 +227,7 @@ function Shell({
             <div className="nav-group" key={section.group ?? i}>
               {section.group && (
                 <div className="nav-label">
-                  {section.group}
+                  <b>{section.group}</b>
                   <span>{section.hint}</span>
                 </div>
               )}
@@ -296,6 +297,7 @@ function Shell({
               {unseen && <i />}
               {loaded ? `v${loaded}` : "릴리즈"}
             </a>
+            <LookPicker />
             <button
               className="icon-btn"
               onClick={toggleTheme}
@@ -335,7 +337,7 @@ function Shell({
             </button>
           </div>
         )}
-        <main className="content">
+        <main className="content" data-page={sub && page === "nodes" ? "node" : page}>
           {page === "home" && <Home user={user} nodes={nodes} />}
           {page === "explore" && <Explore sub={sub} arg={arg} />}
           {page === "datasets" && <Datasets sub={sub} arg={arg} isAdmin={isAdmin} />}

@@ -1,0 +1,494 @@
+/* ---- the other looks (looks.tsx) ----
+   Everything but the picker sits under :root[data-look]; the usual design has no such attribute.
+   Colours that mean something (servers' bars, GPU tiles, roles, classes, splits) stay as they are. */
+
+/* in every look: the menu's group names as they were, and the picker */
+.nav-label b {
+  font-weight: inherit;
+}
+.look-picker {
+  position: relative;
+  display: inline-flex;
+}
+.look-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  display: grid;
+  gap: 2px;
+  width: 268px;
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.2);
+}
+.look-menu button {
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  text-align: left;
+}
+.look-menu button:hover:not(:disabled),
+.look-menu button[aria-pressed="true"] {
+  background: var(--surface-2);
+}
+.look-menu span {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+}
+.look-menu strong,
+.look-menu small {
+  display: block;
+  line-height: 1.4;
+}
+.look-menu small {
+  color: var(--muted);
+  font-weight: 400;
+}
+.look-sample {
+  flex: none;
+  width: 38px;
+  height: 28px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: linear-gradient(90deg, #fff 32%, #f6f7f9 32%);
+}
+.look-sample.clear {
+  background: linear-gradient(90deg, #e6f3f4 32%, #fff 32%);
+}
+.look-sample.glass {
+  background: linear-gradient(135deg, #b9e2e6, #eef4f5 60%, #cfe0f0);
+}
+.look-sample.liquid {
+  background: url("./assets/sea-light.svg") center / cover;
+}
+
+/* ---- colours ---- */
+:root[data-look][data-theme="light"] {
+  --bg: #f6f8f8;
+  --surface: #ffffff;
+  --surface-2: #eff4f5;
+  --border: #e6ecee;
+  --border-strong: #d2dcdf;
+  --text: #13201f;
+  --muted: #586769;
+  --accent-soft: #eff8f9;
+  --primary-bg: #0a7c8c;
+  --primary-text: #ffffff;
+  --shadow: 0 1px 2px rgb(16 40 44 / 0.04), 0 8px 24px -12px rgb(16 40 44 / 0.1);
+  --radius: 16px;
+  --gpu-fill: 13%;
+  --chip-fill: 9%;
+}
+:root[data-look][data-theme="dark"] {
+  --bg: #0b0f10;
+  --surface: #13191b;
+  --surface-2: #1b2427;
+  --border: #20282b;
+  --border-strong: #344044;
+  --text: #e9eff0;
+  --muted: #93a1a5;
+  --accent-soft: #152a2e;
+  --primary-bg: #4fd0e2;
+  --primary-text: #04252b;
+  --radius: 16px;
+  --gpu-fill: 17%;
+  --chip-fill: 13%;
+}
+:root[data-look="glass"][data-theme="light"] {
+  --bg: #eef4f5;
+  --border: #e1eaeb;
+  --radius: 20px;
+}
+:root[data-look="glass"][data-theme="dark"] {
+  --bg: #0a1012;
+  --surface: #12191c;
+  --border: #223034;
+  --radius: 20px;
+}
+/* over the sea nothing may be faint: text is darker (lighter in the dark), and a plain surface stays solid */
+:root[data-look="liquid"][data-theme="light"] {
+  --bg: #d9f2f5;
+  --surface: #f5fcfc;
+  --surface-2: #e2f2f4;
+  --border: rgb(6 50 62 / 0.15);
+  --border-strong: rgb(6 50 62 / 0.26);
+  --text: #06232b;
+  --muted: #143c46;
+  --accent: #076878;
+  --accent-soft: #d3eef1;
+  --shadow: 0 14px 30px -18px rgb(0 60 80 / 0.45);
+  --radius: 22px;
+  --gpu-fill: 42%;
+  --pane: rgb(255 255 255 / 0.6);
+  --pane-on: rgb(255 255 255 / 0.62);
+  --chip: rgb(255 255 255 / 0.78);
+  --rim: linear-gradient(135deg, #fff, rgb(255 255 255 / 0.35) 30%, rgb(255 255 255 / 0.2) 60%, rgb(255 255 255 / 0.95));
+  --sea: url("./assets/sea-light.svg");
+  --sea-soft: url("./assets/sea-light-soft.webp");
+}
+:root[data-look="liquid"][data-theme="dark"] {
+  --bg: #062029;
+  --surface: #0c1b21;
+  --surface-2: #14282f;
+  --border: rgb(255 255 255 / 0.14);
+  --border-strong: rgb(255 255 255 / 0.26);
+  --text: #f4fbfc;
+  --muted: #cfe2e6;
+  --accent-soft: #113840;
+  --shadow: 0 16px 32px -18px #000;
+  --radius: 22px;
+  --gpu-fill: 27%;
+  --pane: rgb(5 20 27 / 0.62);
+  --pane-on: rgb(255 255 255 / 0.17);
+  --chip: rgb(4 20 27 / 0.66);
+  --rim: linear-gradient(135deg, rgb(255 255 255 / 0.6), rgb(255 255 255 / 0.1) 30%, rgb(255 255 255 / 0.06) 60%, rgb(255 255 255 / 0.5));
+  --sea: url("./assets/sea-dark.svg");
+  --sea-soft: url("./assets/sea-dark-soft.webp");
+}
+
+/* ---- shared by the three: the frame ---- */
+:root[data-look] .brand strong {
+  letter-spacing: 0.01em;
+}
+/* the group's Korean word alone; the usual design has the English one before it */
+:root[data-look] .nav-label {
+  padding-top: 2px;
+  font-family: inherit;
+  letter-spacing: 0;
+}
+:root[data-look] .nav-label b {
+  display: none;
+}
+:root[data-look] .nav-label span {
+  font-size: 11.5px;
+  font-weight: 500;
+  opacity: 1;
+}
+:root[data-look] .sidebar nav {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+:root[data-look] .nav-item {
+  border-radius: 10px;
+}
+:root[data-look] .crumbs span {
+  font-family: inherit;
+  letter-spacing: 0;
+  text-transform: none;
+}
+:root[data-look] :is(button, .btn):not(.link, .icon-btn, .look-menu button, .board-add) {
+  border-radius: 10px;
+}
+:root[data-look] .eyebrow {
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+:root[data-look="clear"] .sidebar {
+  background: transparent;
+}
+
+/* links lie on tinted ground here, not only on white */
+:root[data-look]:not([data-look="clear"]) .content .link {
+  color: color-mix(in srgb, var(--accent) 80%, var(--text));
+}
+:root[data-look="liquid"] .home-block > .card-head .link {
+  color: color-mix(in srgb, var(--accent) 45%, var(--text));
+}
+
+/* ---- home ---- */
+/* six numbers on one sheet; the lines between them are each cell's left shadow, cut off at the edge */
+:root[data-look] .stats.six {
+  gap: 14px 0;
+  padding: 16px 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+:root[data-look] .stats.six .stat {
+  padding: 0 18px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: -1px 0 0 var(--border);
+}
+:root[data-look] .stats.six .stat-value {
+  margin-top: 2px;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+
+/* ---- nodes ---- */
+:root[data-look] .card.board {
+  padding: 4px 18px;
+}
+:root[data-look] .role-chip {
+  --c: var(--muted);
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--c) var(--chip-fill), var(--surface));
+  color: color-mix(in srgb, var(--c) 90%, var(--text));
+  font-weight: 550;
+}
+:root[data-look] .role-chip.role-compute {
+  --c: var(--accent);
+}
+:root[data-look] .role-chip.role-autolabel {
+  --c: var(--role-autolabel, #7a4fc9);
+}
+:root[data-look] .role-chip.role-inference {
+  --c: var(--ok);
+}
+:root[data-look] .role-chip.role-storage {
+  --c: var(--warn);
+}
+:root[data-look] .role-chip.role-embedding {
+  --c: var(--role-embedding, #c2417e);
+}
+:root[data-look] .sys-bar {
+  height: 5px;
+  margin-top: 4px;
+}
+:root[data-look] .swatch,
+:root[data-look] .card-classes i {
+  border-radius: 50%;
+}
+/* what holds the GPU on top, its numbers at the bottom, its memory as water */
+:root[data-look] .gpu-tile {
+  --c: var(--muted);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 138px;
+  border-color: var(--border);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--c) 4%, var(--surface));
+}
+:root[data-look] .gpu-tile.job {
+  --c: var(--gpu-job);
+}
+:root[data-look] .gpu-tile.busy {
+  --c: var(--gpu-person);
+}
+:root[data-look] .gpu-tile .gpu-level {
+  border-top: 0;
+  background: color-mix(in srgb, var(--c) var(--gpu-fill), var(--surface));
+}
+:root[data-look] .gpu-level::before {
+  content: "";
+  position: absolute;
+  bottom: calc(100% - 0.5px);
+  left: 0;
+  width: 200%;
+  height: 7px;
+  background: inherit;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 8' preserveAspectRatio='none'%3E%3Cpath d='M0 8V4q50-6 100 0t100 0V8'/%3E%3C/svg%3E") 0 0 / 50% 100% repeat-x;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 8' preserveAspectRatio='none'%3E%3Cpath d='M0 8V4q50-6 100 0t100 0V8'/%3E%3C/svg%3E") 0 0 / 50% 100% repeat-x;
+}
+/* only a GPU that BADAMOA is computing on moves */
+:root[data-look] .gpu-tile.job .gpu-level::before {
+  animation: look-wave 11s linear infinite;
+}
+@keyframes look-wave {
+  to {
+    transform: translateX(-50%);
+  }
+}
+:root[data-look] .gpu-body {
+  padding: 11px 12px;
+}
+:root[data-look] .gpu-head > span:first-child::before {
+  content: "GPU ";
+}
+:root[data-look] :is(.gpu-head, .gpu-what, .gpu-stats dt, .gpu-who.quiet) {
+  color: color-mix(in srgb, var(--muted) 88%, var(--text));
+}
+:root[data-look] .gpu-stats {
+  margin-top: auto;
+  padding-top: 8px;
+}
+:root[data-look] .gpu-stats dd {
+  font-weight: 550;
+}
+
+/* ---- 리퀴드 글라스 · 리퀴드 글라스 풀: a menu that floats over the water ---- */
+:root[data-look="glass"][data-theme="light"] body {
+  background: radial-gradient(70% 60% at 0 0, #b9e2e6, transparent 65%), radial-gradient(60% 60% at 0 100%, #cfe0f0, transparent 70%),
+    radial-gradient(50% 40% at 100% 0, #d9eff0, transparent 70%), var(--bg);
+  background-attachment: fixed;
+}
+:root[data-look="glass"][data-theme="dark"] body {
+  background: radial-gradient(70% 60% at 0 0, #0f4751, transparent 65%), radial-gradient(60% 60% at 0 100%, #152c45, transparent 70%), var(--bg);
+  background-attachment: fixed;
+}
+:root[data-look="liquid"] body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: var(--sea) center / cover;
+}
+:root:is([data-look="glass"], [data-look="liquid"]) .topbar {
+  border-bottom-color: transparent;
+}
+:root:is([data-look="glass"], [data-look="liquid"]) :is(button, .btn):not(.link, .icon-btn, .look-menu button, .board-add) {
+  border-radius: 99px;
+}
+:root[data-look="glass"] .topbar {
+  background: color-mix(in srgb, var(--bg) 60%, transparent);
+  backdrop-filter: blur(16px);
+}
+:root[data-look="glass"][data-theme="light"] .sidebar {
+  --muted: #48595d;
+  border-color: rgb(255 255 255 / 0.7);
+  background: rgb(255 255 255 / 0.42);
+}
+:root[data-look="glass"][data-theme="dark"] .sidebar {
+  --muted: #a3b1b5;
+  border-color: rgb(255 255 255 / 0.12);
+  background: rgb(12 22 25 / 0.55);
+}
+:root[data-look="glass"] .nav-item.active {
+  background: rgb(255 255 255 / 0.75);
+  color: var(--text);
+}
+:root[data-look="glass"][data-theme="dark"] .nav-item.active {
+  background: rgb(255 255 255 / 0.1);
+}
+:root:is([data-look="glass"], [data-look="liquid"]) .nav-item.active .icon {
+  color: var(--accent);
+}
+@media (min-width: 861px) {
+  :root:is([data-look="glass"], [data-look="liquid"]) .shell {
+    grid-template-columns: 252px minmax(0, 1fr);
+  }
+  :root:is([data-look="glass"], [data-look="liquid"]) .sidebar {
+    top: 12px;
+    height: calc(100vh - 24px);
+    margin: 12px 0 12px 12px;
+    border-width: 1px;
+    border-style: solid;
+    border-radius: 22px;
+  }
+  :root:is([data-look="glass"], [data-look="liquid"]) .sidebar nav {
+    gap: 9px;
+  }
+}
+
+/* ---- 리퀴드 글라스 풀 ----
+   A pane is the sea already blurred (a small picture) held to the window, under a tint: it looks like
+   frosted glass, works in every browser, and leaves dialogs opened inside a card placed against the window. */
+:root[data-look="liquid"] .topbar {
+  background: color-mix(in srgb, var(--bg) 45%, transparent);
+  backdrop-filter: blur(14px);
+}
+:root[data-look="liquid"] .sidebar {
+  border-color: transparent;
+  background: linear-gradient(var(--pane), var(--pane)) padding-box, var(--rim) border-box;
+  box-shadow: var(--shadow);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: var(--lens, blur(6px));
+}
+:root[data-look="liquid"] .nav-item {
+  border-radius: 99px;
+}
+:root[data-look="liquid"] a.nav-item:hover {
+  background: rgb(255 255 255 / 0.22);
+}
+:root[data-look="liquid"][data-theme="dark"] a.nav-item:hover {
+  background: rgb(255 255 255 / 0.08);
+}
+:root[data-look="liquid"] .nav-item.active {
+  background: var(--pane-on);
+  color: var(--text);
+}
+:root[data-look="liquid"] .content:is([data-page="home"], [data-page="nodes"]) :is(.card:not(.disk-alerts), .stats.six, .data-card, .board-count) {
+  border: 1px solid transparent;
+  background: linear-gradient(var(--pane), var(--pane)) padding-box, var(--sea-soft) center / cover fixed padding-box, var(--rim) border-box;
+}
+:root[data-look="liquid"] .content:is([data-page="home"], [data-page="nodes"]) .board-count {
+  border-radius: 99px;
+}
+:root[data-look="liquid"] :is(.head-actions > button, .head-actions > .btn, .refresh-now > button):not(.primary, .primary-link) {
+  border-color: transparent;
+  background: linear-gradient(var(--pane), var(--pane)) padding-box, var(--rim) border-box;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: var(--lens, blur(6px));
+}
+/* text that lies on the water itself: the screens not done yet keep a calmer ground */
+:root[data-look="liquid"] .shell:has(.content:not([data-page="home"], [data-page="nodes"])) {
+  background: linear-gradient(color-mix(in srgb, var(--bg) 82%, transparent) 0 0), var(--sea-soft) center / cover fixed;
+}
+:root[data-look="liquid"] .content[data-page="nodes"] :is(.page-head p, .board-legend),
+:root[data-look="liquid"] .content[data-page="home"] .page-head p {
+  color: var(--text);
+}
+:root[data-look="liquid"] .role-chip {
+  border-radius: 99px;
+  background: var(--chip);
+  color: color-mix(in srgb, var(--c) 86%, var(--text));
+  font-weight: 620;
+}
+:root[data-look="liquid"] .gpu-tile {
+  border-color: rgb(255 255 255 / 0.55);
+  border-radius: 18px;
+  background: rgb(255 255 255 / 0.22);
+}
+:root[data-look="liquid"][data-theme="dark"] .gpu-tile {
+  border-color: rgb(255 255 255 / 0.2);
+  background: rgb(255 255 255 / 0.05);
+}
+:root[data-look="liquid"] .gpu-tile .gpu-level {
+  background: color-mix(in srgb, var(--c) var(--gpu-fill), transparent);
+}
+:root[data-look="liquid"] .gpu-tile:is(.free, .reserved) {
+  --gpu-fill: 20%;
+}
+/* the rows are see-through too, but one being dragged is not */
+:root[data-look="liquid"] .content[data-page="nodes"] .sort-item:not(.dragging) > .board-row {
+  background: none;
+}
+:root[data-look="liquid"] .gpu-tile :is(.gpu-who, .gpu-who.quiet) {
+  color: var(--text);
+}
+:root[data-look="liquid"] .gpu-tile :is(.gpu-head, .gpu-what, .gpu-stats dt) {
+  color: var(--muted);
+}
+:root[data-look="liquid"] .gpu-temp:is(.warn-text, .bad-text) {
+  margin: -1px -4px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--surface);
+}
+:root[data-look="liquid"] tr.clickable:hover td {
+  background: rgb(255 255 255 / 0.18);
+}
+:root[data-look="liquid"][data-theme="dark"] tr.clickable:hover td {
+  background: rgb(255 255 255 / 0.06);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-look] .gpu-tile.job .gpu-level::before {
+    animation: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-look="liquid"][data-theme] {
+    --pane: var(--surface);
+    --chip: var(--surface);
+  }
+  :root[data-look="glass"][data-theme] .sidebar {
+    background: var(--surface);
+  }
+}
