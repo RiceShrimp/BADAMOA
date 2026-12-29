@@ -1,5 +1,5 @@
-"""Evaluate, export, test and 오토라벨 with a trained Ultralytics YOLO model: the ``eval`` / ``export`` /
-``predict`` entry points (오토라벨 is predict with ``action = "autolabel"``)."""
+"""Evaluate, export, test, serve and 오토라벨 with a trained Ultralytics YOLO model: the ``eval`` / ``export`` /
+``predict`` / ``serve`` entry points (오토라벨 is predict with ``action = "autolabel"``)."""
 
 from __future__ import annotations
 
@@ -195,9 +195,7 @@ def predict(run, model) -> None:
     for result in results:
         name = Path(result.path).name
         if getattr(result, "probs", None) is not None:  # classification: the five likeliest classes
-            top = [
-                [int(i), round(float(p), 4)] for i, p in zip(result.probs.top5, result.probs.top5conf.tolist(), strict=False)
-            ]
+            top = top_five(result)
             result.save(filename=str(run.out / name))
             bm.log_artifact(run.out / name)
             predictions.append({"image": name, "top": top})
@@ -232,6 +230,29 @@ def autolabel(run, model) -> None:
     bm.finish(images=len(predicted), labels=labels)
 
 
+def top_five(result) -> list[list]:
+    """The five likeliest classes of a classified image."""
+    probs = result.probs
+    return [[int(i), round(float(p), 4)] for i, p in zip(probs.top5, probs.top5conf.tolist(), strict=False)]
+
+
+def serve(run, model) -> None:
+    """The model stays loaded and answers images as they come (추론)."""
+    settings = {"imgsz": run.train_params.get("imgsz", 640), "device": run.device}
+
+    def answer(images: list[Path], conf: float) -> list[dict]:
+        found = {}
+        for image, result in predict_each(model, images, conf=conf, **settings):
+            classified = getattr(result, "probs", None) is not None
+            found[image] = {"top": top_five(result)} if classified else as_labels(result)
+        missing = [p.name for p in images if p not in found]
+        if missing:
+            raise ValueError(f"이미지를 읽지 못했습니다: {', '.join(missing[:3])}")
+        return [found[p] for p in images]
+
+    bm.serve(answer)
+
+
 def main() -> None:
     run = bm.init()
     os.chdir(run.cache)
@@ -246,6 +267,8 @@ def main() -> None:
         evaluate(run, model)
     elif action == "autolabel":
         autolabel(run, model)
+    elif action == "serve":
+        serve(run, model)
     else:
         predict(run, model)
 

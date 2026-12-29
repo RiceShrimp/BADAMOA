@@ -192,18 +192,19 @@ def gpu_busy_view(db: Session, settings: HubSettings) -> dict[str, Any]:
     for node in db.scalars(select(Node).where(Node.enabled.is_(True)).order_by(Node.name)):
         if services.node_status(node, settings) != "online":
             continue
-        live = {g.get("index"): g for g in (node.metrics or {}).get("gpus") or []}
         names = {g.get("index"): g.get("name") or "" for g in (node.info or {}).get("gpus") or []}
         for state in resources.gpu_states(node, settings, assigned.get(node.id)):
-            now = live.get(state["index"], {})
-            used, total = now.get("memory_used_mb"), now.get("memory_total_mb")
             gpus.append(
                 {
                     "node": node.name,
                     "index": state["index"],
                     "name": names.get(state["index"], ""),
-                    "memory_pct": round(used / total * 100, 1) if isinstance(used, int | float) and total else 0.0,
-                    "util_pct": now.get("utilization_pct") or 0,
+                    "memory_pct": state["work_pct"],  # what is judged: without the desktop's share
+                    "util_pct": state["util_pct"],
+                    "used_mb": state["used_mb"],
+                    "desktop_mb": state["desktop_mb"],
+                    "total_mb": state["memory_total_mb"],
+                    "programs": state["programs"],
                     "state": state["state"],
                     "reserved": bool(state.get("reserved")),
                     "users": state.get("users") or [],

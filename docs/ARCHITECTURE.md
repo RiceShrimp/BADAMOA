@@ -101,6 +101,7 @@ Teacher로 써서 데이터를 찾고·만들고·자동 라벨링해 경량 Stu
 - **플러그인**: Trainer / Labeler / Generator / Exporter / Curator. 각자 `manifest`(지원 OS, 최소 VRAM, CUDA, 의존성 lock)와 독립 venv를 가진다. 스케줄러는 매니페스트에 맞는 노드에만 배정한다.
   - 구현(0.6.0): 학습 코드는 **모델 템플릿**이다 — 폴더 하나에 선언 파일 `badamoa.toml`(진입점 · 설정 항목 · 데이터 형식 · 기본 환경)과 코드. 내장 YOLO도 같은 형식(`badamoa/templates/yolo`)이고, 사내 코드는 `badamoa template push`로 Hub에 올리면 노드가 받아 해시로 캐시한다. **환경**은 자동 설치(`<노드 홈>/envs/<해시>`에 uv로, 같은 요구사항이면 공유) 또는 서버에 이미 있는 Python이다(`node/envs.py`). 코드는 BADAMOA를 import하지 않고, 노드 쪽 래퍼(`node/trainer.py`)와 표준 출력으로만 주고받는다(`@@badamoa {JSON}` 한 줄이 이벤트). 형식은 `core/templates.py`, 등록은 `hub/registry.py`.
   - 다음 단계(계획): Docker 이미지 환경, 평가·추론 진입점, 지표 외 기록(파일·이미지·시스템 지표) — [EXECUTION_PLAN.md](EXECUTION_PLAN.md).
+  - 켜 두는 모델(0.125.0, 추론 화면): `model.serve` 작업이 템플릿의 `serve` 진입점을 띄워 두고, Hub에 다음 입력을 물어(long-poll) 표준 입력으로 넘기고 답을 올린다. 노드는 여기서도 Hub로 나가는 연결만 쓴다. GPU 배정 · 대기는 보통 작업과 같고, 끝나는 때만 다르다: 5분 동안 쓰지 않음, 다른 작업이 그 GPU를 기다림, 사람이 끔. 에이전트가 죽거나 Hub가 1분 넘게 답하지 않으면 스스로 끝난다(`hub/infer.py`, `node/serving.py`). 영상은 노드가 한 번 읽으면서 화면을 모델에 주고 같은 화면으로 재생용 사본(VP8, 2초씩)을 만든다. 사본의 그림마다 어느 화면인지 함께 보내므로 박스가 화면과 어긋나지 않는다(`video/watch.py`).
   - 실행 방식 두 가지: **로컬 venv**(노드에서 직접) / **원격 엔드포인트**(이미 떠 있는 추론 서버·NIM을 호출). Cosmos Transfer나 대형 VLM은 12GB급 GPU에서 못 돌리므로 후자가 필요하다.
 
 ### 4.3 저장 위치

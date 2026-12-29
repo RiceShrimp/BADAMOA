@@ -1,6 +1,6 @@
 name = "classify"
 title = "torchvision 분류"
-version = "6"
+version = "7"
 description = "이미지 분류: ResNet · EfficientNet · MobileNetV3 · ConvNeXt · RegNet · ViT · Swin (torchvision, ImageNet 사전학습). torchvision 모델 종류로 합쳐졌습니다. 이것으로 학습한 모델은 이 코드로 평가 · 테스트 · 내보내기 · 오토라벨을 합니다."
 task = "classify"
 data_format = "imagefolder"
@@ -22,6 +22,7 @@ train = "python train.py --config {config}"
 eval = "python ops.py --config {config}"
 export = "python ops.py --config {config}"
 predict = "python ops.py --config {config}"
+serve = "python ops.py --config {config}"
 
 [params.model]
 type = "string"

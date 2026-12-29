@@ -43,6 +43,14 @@ def settings(values: dict[str, Any], task: str, manifest: Path = MANIFEST) -> bm
     return out
 
 
+def picture_of(path: Path | str) -> Any:
+    """An image as people see it and as its labels are drawn: turned as its EXIF says, in RGB."""
+    from PIL import Image, ImageOps
+
+    with Image.open(path) as opened:
+        return ImageOps.exif_transpose(opened).convert("RGB")
+
+
 def device_of(run) -> Any:
     import torch
 

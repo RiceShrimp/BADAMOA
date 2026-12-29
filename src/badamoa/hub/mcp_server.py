@@ -32,6 +32,7 @@ from . import (
     checks,
     drafts,
     gpus,
+    infer,
     labeling,
     lineage,
     node_data,
@@ -63,6 +64,44 @@ BADAMOA는 설치형 비전 MLOps 플랫폼입니다. 이 서버로 Hub에 연�
 READ_ONLY = ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=False)
 WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
 DESTRUCTIVE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
+
+
+def _looked(view: dict[str, Any], confidence: float) -> dict[str, Any]:
+    """A look as an agent reads it: class names instead of numbers, the sure ones only."""
+    model = view["models"][0]
+    session = model["session"] or {}
+    names, tasks = model["classes"], {t["input"]: t for t in view["tasks"]}
+
+    def name(number: int) -> str:
+        return names[number] if 0 <= number < len(names) else f"#{number}"
+
+    images = []
+    for item in view["inputs"]:
+        task = tasks.get(item["key"]) or {}
+        found = task.get("result") or {}
+        one: dict[str, Any] = {"item_id": item["spec"].get("id"), "file_name": item["name"], "state": task.get("state")}
+        if task.get("error"):
+            one["error"] = task["error"]
+        if "top" in found:
+            one["top"] = [{"class": name(c), "confidence": p} for c, p in found["top"]]
+        elif "labels" in found:
+            one["predictions"] = [
+                {"class": name(b[0]), "confidence": s, "box": b[1:5]}
+                for b, s in zip(found["labels"], found["scores"], strict=False)
+                if (1 if s is None else s) >= confidence
+            ]
+        if item.get("truth"):
+            one["labels"] = len(item["truth"]["labels"])
+        images.append(one)
+    return {
+        "look_id": view["id"],
+        "finished": not view["active"],
+        "model": f"{model['name']} v{model['version']}",
+        "server": (session.get("node") or {}).get("name"),
+        "device": session.get("device"),
+        "waiting": session.get("wait_reason") or session.get("note") or "",
+        "images": images,
+    }
 
 
 class BearerGuard:
@@ -937,6 +976,48 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
             view = training.model_view(db, hub.settings, training.get_model(db, model_id), detail=True)
             view.pop("download_url", None)  # a signed browser link, not useful to an agent
             return view
+
+    @mcp.tool(title="이 모델로 이미지 추론", annotations=WRITE)
+    @guarded
+    def infer_images(
+        model_id: str,
+        release_id: str,
+        ctx: Context,
+        item_ids: list[int] | None = None,
+        count: int = 5,
+        split: str = "",
+        confidence: float = 0.25,
+        device: str = "",
+        look_id: str = "",
+        wait_seconds: int = 60,
+    ) -> dict[str, Any]:
+        """등록된 모델에 데이터셋 버전의 이미지를 넣어 무엇을 찾는지 봅니다 (추론 화면과 같음). 라벨은 바뀌지 않습니다.
+
+        item_ids: list_release_items의 이미지 id들(200개까지). 비우면 그 버전(split을 주면 그 split)에서 아무거나 count장.
+        모델은 서버에 켜 두었다가 5분 동안 쓰지 않으면 꺼지므로, 이어서 부르면 바로 답합니다. GPU가 차 있으면 기다리고
+        waiting에 이유가 나옵니다. 기다리지 않으려면 device="cpu".
+        wait_seconds 안에 다 끝나지 않으면 finished가 false입니다. 받은 look_id를 넣어 다시 부르면 이어서 기다립니다.
+        images: 이미지마다 predictions(class, confidence, box = [가운데 x, 가운데 y, 폭, 높이] 0~1 비율)와 정답 라벨 수
+        labels. 분류 모델은 top(클래스와 확률 다섯 개). confidence보다 낮은 것은 빼고 돌려줍니다(5%까지 찾아 둠).
+        """
+        user = user_of(ctx)
+        with hub.db.session() as db:
+            if not look_id:
+                n = max(1, min(int(count), infer.MAX_INPUTS))
+                ids = item_ids or infer.pick(db, release_id, n, split or None, "", None, "")
+                if not ids:
+                    raise ToolError("이 조건에 맞는 이미지가 없습니다.")
+                inputs = [{"kind": "item", "release": release_id, "id": i} for i in ids]
+                options = {"device": device}
+                look_id = infer.look_at(db, hub.settings, user, [{"what": f"model:{model_id}"}], inputs, options).id
+        deadline = time.monotonic() + max(0, min(int(wait_seconds), 120))
+        while True:
+            with hub.db.session() as db:
+                infer.settle(db, hub.settings)
+                view = infer.look_view(db, hub.settings, user, infer.get_look(db, user, look_id))
+            if not view["active"] or time.monotonic() >= deadline:
+                return _looked(view, confidence)
+            time.sleep(0.3)
 
     @mcp.tool(title="모델 계보", annotations=READ_ONLY)
     @guarded

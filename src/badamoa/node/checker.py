@@ -33,7 +33,7 @@ import httpx
 from badamoa.core import tasks as task_names
 from badamoa.core.templates import CONTRACT
 
-from . import containers, exporter, places, samples, trainer
+from . import containers, exporter, places, samples, serving, trainer
 
 STEP_NAMES = {
     "data": "시험 데이터",
@@ -41,6 +41,7 @@ STEP_NAMES = {
     "train": "학습",
     "predict": "테스트",
     "autolabel": "오토라벨",
+    "serve": "켜 두기",
     "eval": "평가",
     "export": "내보내기",
 }
@@ -345,6 +346,39 @@ def _trial(
         labels = sum(len(p["labels"]) for p in images if isinstance(p, dict) and isinstance(p.get("labels"), list))
         return f"이미지 {len(named)}장 모두 · 라벨 {labels}개"
 
+    def serve() -> str:
+        """The model loaded once and asked twice, as 추론 does."""
+        images = sorted((work / "sample" / "val").glob("*.png"))[:2]
+        (work / "out-serve").mkdir(parents=True, exist_ok=True)
+        command, env, _ = trainer.launch(
+            job_id=job_id, home=node_home, spec=spec, python=python, entrypoint=entrypoints["serve"],
+            config={**after, "action": "serve", "out": str(work / "out-serve")}, config_path=work / "config-serve.json",
+            code=code, work=work, mounts=[(places.of(node_home).models, True)],
+        )  # fmt: skip
+        if in_container:
+            command.insert(command.index("run") + 1, "-i")
+        elif not on_gpu:
+            env = {**env, "CUDA_VISIBLE_DEVICES": ""}
+
+        def watch() -> None:
+            if time.monotonic() > deadline:
+                raise Failed("serve", "정해진 시간 안에 끝나지 않았습니다 ([check] timeout_min).")
+
+        kept = serving.Kept(command, env, code, containers.inside if in_container else str)
+        try:
+            kept.ready(watch)
+            for image in images:
+                (row,), _ = kept.answer([image], 0.05, watch)
+                if not isinstance(row, dict) or not ({"labels", "top"} & set(row)):
+                    raise Failed("serve", "이미지마다 labels와 scores(분류는 top)를 돌려주어야 합니다.")
+        except (RuntimeError, ValueError) as e:
+            raise Failed("serve", str(e)) from e
+        finally:
+            kept.close()
+            if in_container:
+                containers.kill(job_id)
+        return f"한 번 불러와 이미지 {len(images)}장에 답함"
+
     def evaluate() -> str:
         config = {
             **after,
@@ -364,7 +398,8 @@ def _trial(
         outcome, _, _ = start("export", {**after, "action": "export", "out": str(work / "out-export")})
         return f"파일 {outcome['file']}" if outcome.get("file") else "끝남"
 
-    for name, act in (("predict", predict), ("autolabel", autolabel), ("eval", evaluate), ("export", export)):
+    every = (("predict", predict), ("autolabel", autolabel), ("serve", serve), ("eval", evaluate), ("export", export))
+    for name, act in every:
         entry = "predict" if name == "autolabel" else name
         if entry not in entrypoints:
             continue

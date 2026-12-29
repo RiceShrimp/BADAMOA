@@ -1,5 +1,5 @@
-"""Evaluate, export, test and 오토라벨 with a trained RF-DETR model: the ``eval`` / ``export`` / ``predict`` entry
-points (오토라벨 is predict with ``action = "autolabel"``)."""
+"""Evaluate, export, test, serve and 오토라벨 with a trained RF-DETR model: the ``eval`` / ``export`` / ``predict`` /
+``serve`` entry points (오토라벨 is predict with ``action = "autolabel"``)."""
 
 from __future__ import annotations
 
@@ -187,6 +187,9 @@ def main() -> None:
         export(run, model)
     elif action == "autolabel":
         autolabel(run, model, task)
+    elif action == "serve":  # the model stays loaded and answers images as they come (추론)
+        classes = len(run.classes)
+        bm.serve(lambda images, conf: [as_labels(rows) for *_, rows in predict_each(model, images, task, conf, classes)])
     else:
         predict(run, model, task)
 

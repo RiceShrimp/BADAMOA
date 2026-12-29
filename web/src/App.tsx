@@ -6,6 +6,7 @@ import { ApiError, type NodeInfo, type User, api, getToken, setToken } from "./a
 import { Datasets } from "./Datasets";
 import { TRASH_EVENT } from "./catalogTypes";
 import { Home } from "./Home";
+import { Infer } from "./Infer";
 import { Jobs } from "./Jobs";
 import { Labeling } from "./Labeling";
 import { Review } from "./Review";
@@ -22,7 +23,7 @@ import { Training } from "./Training";
 import { TrashPage } from "./Trash";
 import { Icon, Logo, usePolling, useTheme } from "./ui";
 
-type Page = "home" | "explore" | "datasets" | "labeling" | "review" | "autolabel" | "training" | "models" | "pipelines" | "nodes" | "jobs" | "agents" | "settings" | "trash" | "releases" | "guides";
+type Page = "home" | "explore" | "datasets" | "labeling" | "review" | "autolabel" | "training" | "models" | "infer" | "pipelines" | "nodes" | "jobs" | "agents" | "settings" | "trash" | "releases" | "guides";
 
 interface NavItem {
   label: string;
@@ -58,6 +59,7 @@ const NAV: { group?: string; hint?: string; items: NavItem[] }[] = [
     items: [
       { label: "학습", icon: "chart", page: "training" },
       { label: "모델", icon: "box", page: "models" },
+      { label: "추론", icon: "eye", page: "infer" }, // a model tried on images and videos, uploaded or a dataset's
     ],
   },
   {
@@ -142,6 +144,7 @@ export function App() {
   }
 
   const logout = () => {
+    void fetch("/api/infer/ticket", { method: "DELETE" }).catch(() => undefined); // this browser shows no uploads any more
     setToken(null);
     setUser(null);
     setState("login");
@@ -341,6 +344,7 @@ function Shell({
           {page === "autolabel" && <Autolabel sub={sub} arg={arg} user={user.username} isAdmin={isAdmin} />}
           {page === "training" && <Training runId={sub} arg={arg} />}
           {page === "models" && <Models modelId={sub} arg={arg} isAdmin={isAdmin} />}
+          {page === "infer" && <Infer isAdmin={isAdmin} />}
           {page === "pipelines" && <Pipelines sub={sub} arg={arg} />}
           {page === "nodes" && (sub ? <NodeDetail nodeId={sub} isAdmin={isAdmin} /> : <Nodes isAdmin={isAdmin} />)}
           {page === "jobs" && <Jobs />}

@@ -1436,6 +1436,18 @@ export function ItemViewer({
       <aside className="viewer-panel">
         <header>
           <strong title={item?.file_name}>{item?.file_name ?? "…"}</strong>
+          {item && (
+            <a
+              className="btn small"
+              href={`#/infer/item/${releaseId}-${item.id}`}
+              onClick={(e) => {
+                if (!close()) e.preventDefault();
+              }}
+              title="이 이미지를 모델에 넣어 봅니다"
+            >
+              추론
+            </a>
+          )}
           <button className="icon-btn" onClick={close} aria-label="닫기">
             <Icon name="x" />
           </button>

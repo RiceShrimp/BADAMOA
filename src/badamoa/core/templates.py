@@ -30,7 +30,8 @@ TASKS = ("detect", "segment", "classify", "pose")  # what the built-in templates
 DATA_FORMATS = ("yolo", "yolo-seg", "imagefolder", "yolo-pose")  # coco and manifest come with the templates that need them
 # Each built-in task's own format: what a template that trains several tasks reads for one it gives none for.
 NATURAL_FORMAT = {"detect": "yolo", "segment": "yolo-seg", "classify": "imagefolder", "pose": "yolo-pose"}
-ENTRYPOINTS = ("train", "eval", "predict", "export")
+# serve: the model stays loaded and answers image after image (추론 화면); without it predict runs once per image
+ENTRYPOINTS = ("train", "eval", "predict", "export", "serve")
 PARAM_TYPES = ("string", "integer", "number", "boolean", "object")
 # Set by BADAMOA for every run; a template may not use these as param names.
 RESERVED = {

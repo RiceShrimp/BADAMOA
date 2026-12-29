@@ -286,11 +286,15 @@ def heartbeat(db: Session, node: Node, req: HeartbeatRequest, seen_from: str = "
     running = db.scalars(select(Job).where(Job.node_id == node.id, Job.status == "running")).all()
     reported = set(req.running_job_ids)
     cancel_ids = []
+    up = req.metrics.get("agent_uptime_s")  # how long the node's program runs: it knows nothing of jobs from before
+    began = now - timedelta(seconds=float(up) + 1) if isinstance(up, int | float) else None
     for job in running:
         if job.id in reported:
             if job.cancel_requested:
                 cancel_ids.append(job.id)
-        elif job.started_at and (now - job.started_at).total_seconds() > 30:
+        elif job.started_at and (
+            (now - job.started_at).total_seconds() > 30 or (began is not None and job.started_at < began)
+        ):
             # The node no longer runs it (e.g. agent restarted mid-job).
             job.status = "failed"
             job.error = "노드가 더 이상 이 작업을 실행하고 있지 않습니다 (에이전트 재시작 등)."
@@ -511,10 +515,12 @@ def create_job(
     after: str | None = None,
     role: str = "compute",
     gpu_indices: list[int] | None = None,
+    need_mb: int = 0,
 ) -> Job:
     """``nodes``: the job may run on any of these (``node_id`` pins one). ``after``: it starts once that job succeeded.
     ``role``: the role a server needs to take it when it takes GPUs (autolabel: ``autolabel``).
-    ``gpu_indices``: these GPUs of the pinned node and no others (the job waits until all of them are free)."""
+    ``gpu_indices``: these GPUs of the pinned node and no others (the job waits until all of them are free).
+    ``need_mb``: GPU memory it needs: it also goes beside people's work where that much is unused (추론)."""
     try:
         clean = validate_params(job_type, params or {})
     except ValueError as e:
@@ -527,6 +533,8 @@ def create_job(
     requirements: dict[str, Any] = {}
     if gpu_count:
         requirements = {"roles": [role], "gpus": gpu_count, "min_vram_mb": min_vram_mb}
+        if need_mb:
+            requirements["need_mb"] = int(need_mb)
     if picked:
         if not node_id:
             raise ServiceError(400, "GPU를 고르려면 작업이 갈 노드를 하나로 정해야 합니다.")
@@ -588,7 +596,7 @@ def try_claim(db: Session, node: Node, settings: HubSettings) -> Job | None:
                 continue
             gpu_indices = list(req["gpu_indices"])
         elif req.get("gpus"):
-            free = resources.free_gpus(node, settings, assigned, req.get("min_vram_mb", 0))
+            free = resources.free_gpus(node, settings, assigned, req.get("min_vram_mb", 0), req.get("need_mb", 0))
             if len(free) < req["gpus"]:
                 if not req.get("gpu_if_free"):
                     continue  # not enough idle GPUs here right now
@@ -759,7 +767,8 @@ def explain_wait(db: Session, settings: HubSettings, job: Job) -> str:
             elif g["state"] == "job":
                 waiting.append(f"GPU {index} MOA 작업 중")
             elif g["state"] == "busy":
-                waiting.append(f"GPU {index} 사용 중" + (f" ({', '.join(g['users'])})" if g["users"] else ""))
+                who = f" ({', '.join(g['users'])})" if g["users"] else ""
+                waiting.append(f"GPU {index} 사용 중{who}: {resources.why_busy(g, settings)}")
             elif g["state"] == "reserved":
                 waiting.append(f"GPU {index} 사람 전용")
         if not waiting:
@@ -770,16 +779,21 @@ def explain_wait(db: Session, settings: HubSettings, job: Job) -> str:
         details = []
         for node in eligible:
             states = resources.gpu_states(node, settings, assigned.get(node.id))
-            free = resources.free_gpus(node, settings, assigned.get(node.id), req.get("min_vram_mb", 0))
+            room = req.get("need_mb", 0)
+            free = resources.free_gpus(node, settings, assigned.get(node.id), req.get("min_vram_mb", 0), room)
             if len(free) >= need:
                 return "빈 GPU가 있어 곧 배정됩니다."
-            users = sorted({u for g in states if g["state"] == "busy" for u in g["users"]})
             by_jobs = sum(1 for g in states if g["state"] == "job")
             kept = sum(1 for g in states if g["state"] == "reserved")
-            who = ", ".join(users) if users else ("다른 프로세스" if any(g["state"] == "busy" for g in states) else "")
             parts = [f"빈 GPU {len(free)}/{len(states)}개"]
-            if who:
-                parts.append(f"사용 중: {who}")
+            busy = [g for g in states if g["state"] == "busy"]
+            for g in busy[:4]:
+                who = ", ".join(g["users"]) or "다른 프로세스"
+                parts.append(f"GPU {g['index']} 사용 중: {who} ({resources.why_busy(g, settings)})")
+            if busy and room:
+                unused = max((g["memory_total_mb"] or 0) - (g["used_mb"] or 0) for g in busy)
+                least = resources.gb(room + resources.BESIDE_MB)
+                parts.append(f"비어 있는 메모리 {resources.gb(unused)}, {least}가 비면 함께 돎")
             if by_jobs:
                 parts.append(f"MOA 작업 {by_jobs}개")
             if kept:

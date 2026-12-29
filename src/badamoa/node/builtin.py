@@ -121,6 +121,18 @@ def model_embed(params: dict[str, Any]) -> dict[str, Any]:
     return embedder.run(params)
 
 
+def model_serve(params: dict[str, Any]) -> dict[str, Any]:
+    from badamoa.node import serving
+
+    return serving.run(params)
+
+
+def model_draw(params: dict[str, Any]) -> dict[str, Any]:
+    from badamoa.node import serving_video
+
+    return serving_video.draw(params)
+
+
 def module_run(params: dict[str, Any]) -> dict[str, Any]:
     from badamoa.node import modules
 
@@ -265,6 +277,8 @@ HANDLERS = {
     "data.frames": data_frames,
     "train.run": train_run,
     "model.run": model_run,
+    "model.serve": model_serve,
+    "model.draw": model_draw,
     "model.embed": model_embed,
     "module.run": module_run,
     "template.check": template_check,

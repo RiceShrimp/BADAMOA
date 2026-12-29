@@ -263,6 +263,7 @@ Flagged images can be fixed on the spot or turned into a **labeling set** handed
 - A finished run's weights become a model version.
 
 - Give it aliases such as SOTA or production, evaluate models on the same data to compare them, export to ONNX or TorchScript, and upload images to test it on the spot.
+- **Inference**: pick a model, drop in images or videos (or pick some from a dataset) and see what it finds at once. The model stays loaded until nobody uses it, and up to three can be compared side by side.
 
 - Its lineage traces back which data and settings produced it.
 

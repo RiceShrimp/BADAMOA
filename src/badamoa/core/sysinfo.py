@@ -20,6 +20,7 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 import psutil
 
@@ -52,16 +53,20 @@ def _nvidia_smi() -> str | None:
     return None
 
 
-def _run_smi(args: list[str]) -> list[list[str]]:
+def _smi_text(args: list[str]) -> str:
     exe = _nvidia_smi()
     if not exe:
-        return []
+        return ""
     try:
-        out = subprocess.run(
-            [exe, *args, "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10, check=True
+        return subprocess.run(
+            [exe, *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10, check=True
         ).stdout
     except (subprocess.SubprocessError, OSError):
-        return []
+        return ""
+
+
+def _run_smi(args: list[str]) -> list[list[str]]:
+    out = _smi_text([*args, "--format=csv,noheader,nounits"])
     return [[part.strip() for part in line.split(",")] for line in out.strip().splitlines() if line.strip()]
 
 
@@ -101,24 +106,70 @@ def gpus() -> list[dict[str, Any]]:
     return result
 
 
+DRAWS_AT_MOST_MB = 1024  # a program that only draws and holds more than this is a game or a renderer, not the desktop
+
+
+def gpu_use() -> dict[str, dict[str, Any]]:
+    """Per GPU uuid, who uses it for what:
+
+    ``processes``   those that compute: pid, owning user, name, memory, ``kind`` (``C``, or ``C+G`` for one that
+                    draws as well; ``G`` for one that only draws but too much for a desktop), ``own`` (started by
+                    this node: a job of BADAMOA's)
+    ``display``     a desktop is shown with this GPU
+    ``drawing_mb``  what the programs that only draw hold (the desktop, windows). None when the driver does not say
+                    how much each program holds: Windows never does
+    """
+    try:
+        tree = ElementTree.fromstring(_smi_text(["-q", "-x"]) or "<none/>")
+    except ElementTree.ParseError:
+        tree = ElementTree.fromstring("<none/>")
+    found: dict[str, dict[str, Any]] = {}
+    for gpu in tree.iter("gpu"):
+        entry: dict[str, Any] = {
+            "processes": [],
+            "display": (gpu.findtext("display_active") or "").strip().lower() == "enabled",
+            "drawing_mb": 0,
+        }
+        for info in gpu.iter("process_info"):
+            kind, pid = (info.findtext("type") or "").strip(), _num((info.findtext("pid") or "").strip(), int)
+            memory = _num((info.findtext("used_memory") or "").replace("MiB", "").strip(), int)
+            if kind == "G":
+                if memory is None:
+                    entry["drawing_mb"] = None
+                elif memory > DRAWS_AT_MOST_MB and pid is not None:
+                    entry["processes"].append(_process(pid, memory, kind))
+                elif entry["drawing_mb"] is not None:
+                    entry["drawing_mb"] += memory
+            elif pid is not None:
+                if memory is None:
+                    entry["drawing_mb"] = None
+                entry["processes"].append(_process(pid, memory, kind))
+        found[(gpu.findtext("uuid") or "").strip()] = entry
+    if found:
+        return found
+    for parts in _run_smi(["--query-compute-apps=gpu_uuid,pid,used_memory"]):  # a driver whose XML is another
+        if len(parts) == 3 and (pid := _num(parts[1], int)) is not None:
+            entry = found.setdefault(parts[0], {"processes": [], "display": False, "drawing_mb": None})
+            entry["processes"].append(_process(pid, _num(parts[2], int), ""))
+    return found
+
+
+def _process(pid: int, memory: int | None, kind: str) -> dict[str, Any]:
+    user = name = None
+    own = False
+    try:
+        proc = psutil.Process(pid)
+        name = proc.name()
+        user = _short_user(proc.username())
+        own = any(parent.pid == os.getpid() for parent in proc.parents())
+    except (psutil.Error, OSError):
+        pass
+    return {"pid": pid, "user": user, "name": name, "memory_mb": memory, "kind": kind, "own": own}
+
+
 def gpu_processes() -> dict[str, list[dict[str, Any]]]:
     """Compute processes per GPU uuid: pid, owning user, process name, memory."""
-    by_gpu: dict[str, list[dict[str, Any]]] = {}
-    for parts in _run_smi(["--query-compute-apps=gpu_uuid,pid,used_memory"]):
-        if len(parts) != 3:
-            continue
-        uuid, pid, mem = parts[0], _num(parts[1], int), _num(parts[2], int)
-        if pid is None:
-            continue
-        user = name = None
-        try:
-            proc = psutil.Process(pid)
-            name = proc.name()
-            user = _short_user(proc.username())
-        except (psutil.Error, OSError):
-            pass
-        by_gpu.setdefault(uuid, []).append({"pid": pid, "user": user, "name": name, "memory_mb": mem})
-    return by_gpu
+    return {uuid: use["processes"] for uuid, use in gpu_use().items()}
 
 
 def static_info() -> dict[str, Any]:
@@ -338,10 +389,11 @@ class MetricsSampler:
 
     @staticmethod
     def _gpus() -> list[dict[str, Any]]:
-        processes = gpu_processes()
+        uses = gpu_use()
         result = []
         for gpu in gpus():
-            procs = processes.get(gpu["uuid"], [])
+            use = uses.get(gpu["uuid"]) or {}
+            procs = use.get("processes") or []
             result.append(
                 {
                     "index": gpu["index"],
@@ -352,6 +404,9 @@ class MetricsSampler:
                     "power_w": gpu["power_w"],
                     "power_limit_w": gpu["power_limit_w"],
                     "processes": procs,
+                    # what the desktop takes of it: not someone's work (``hub/resources.py``)
+                    "display": bool(use.get("display")),
+                    "drawing_mb": use.get("drawing_mb"),
                     "users": sorted({p["user"] for p in procs if p["user"] and p["user"] not in _SYSTEM_USERS}),
                 }
             )

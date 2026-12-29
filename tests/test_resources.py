@@ -321,3 +321,51 @@ def test_a_run_names_gpus_on_one_server_and_never_the_ones_kept_for_people():
         training.pick_gpus(node, [node], [5])
     with pytest.raises(ServiceError, match="하나여야"):
         training.pick_gpus(node, [node, other], [0])
+
+
+SMI = """<nvidia_smi_log><gpu id="1"><uuid>GPU-a</uuid><display_active>Enabled</display_active><processes>
+{processes}</processes></gpu></nvidia_smi_log>"""
+
+
+def _smi(*processes) -> str:
+    return SMI.format(
+        processes="".join(
+            f"<process_info><pid>{pid}</pid><type>{kind}</type><process_name>x</process_name>"
+            f"<used_memory>{memory}</used_memory></process_info>"
+            for pid, kind, memory in processes
+        )
+    )
+
+
+def test_the_desktop_on_a_gpu_is_not_someones_work(client, admin, settings, monkeypatch):
+    """A PC whose monitor hangs on its GPU: what the screen takes does not hold up trainings, a person's work does."""
+    from badamoa.hub import resources as hub_resources
+
+    def sample(used: int, util: int, *processes) -> dict:
+        monkeypatch.setattr(sysinfo, "_smi_text", lambda args: _smi(*processes))
+        gpu = {"index": 0, "uuid": "GPU-a", "memory_used_mb": used, "memory_total_mb": 10240, "utilization_pct": util}
+        rest = {"temperature_c": 40, "power_w": 20, "power_limit_w": 200}
+        monkeypatch.setattr(sysinfo, "gpus", lambda: [{**gpu, **rest}])
+        return sysinfo.MetricsSampler._gpus()[0]
+
+    def judged(now: dict) -> tuple[str, int]:
+        info = {"gpus": [{"index": 0, "memory_total_mb": 10240}]}
+        node = SimpleNamespace(metrics={"gpus": [now]}, info=info, reserved_gpus=[])
+        (state,) = hub_resources.gpu_states(node, settings)
+        return state["state"], state["desktop_mb"]
+
+    screen = [(11, "G", "410 MiB"), (12, "G", "187 MiB"), (13, "G", "460 MiB")]
+    assert judged(sample(1159, 6, *screen)) == ("free", 1057)
+    assert judged(sample(1159, 80, *screen))[0] == "busy"  # hard at work, whatever it is
+    assert judged(sample(5600, 3, *screen, (14, "C", "4422 MiB")))[0] == "busy"
+    assert judged(sample(2300, 3, *screen, (14, "C+G", "1100 MiB")))[0] == "busy"  # computes as well as draws
+    assert judged(sample(4200, 3, *screen, (14, "G", "3000 MiB"))) == ("busy", 1057)  # a game, a renderer
+
+    # Windows: which programs, but not how much each holds
+    unknown = "Not available in WDDM driver model"
+    desktop = [(21, "C+G", unknown), (22, "C+G", unknown)]
+    assert judged(sample(1900, 5, *desktop)) == ("free", 1900)
+    assert judged(sample(4000, 5, *desktop))[0] == "busy"
+    assert judged(sample(1900, 5, *desktop, (23, "C", unknown))) == ("busy", 0)  # something there only computes
+    # an older node says nothing of it: all the memory counts
+    assert judged({"index": 0, "memory_used_mb": 1159, "memory_total_mb": 10240, "utilization_pct": 0}) == ("busy", 0)

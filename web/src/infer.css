@@ -1,0 +1,650 @@
+/* 추론: models, inputs, the pictures side by side and what is shown of them. */
+.infer > .card {
+  padding: 14px 18px;
+  margin-bottom: 12px;
+}
+.infer.over .infer-source {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.infer .spin {
+  display: inline-flex;
+  animation: spin 0.8s linear infinite;
+}
+.infer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.infer-row + .infer-row {
+  margin-top: 8px;
+}
+.infer .infer-row select,
+.infer .infer-row input:not([type="checkbox"]) {
+  width: auto;
+  margin: 0;
+  padding: 7px 10px;
+  max-width: 100%;
+}
+.infer-models .infer-row > select:not(.infer-place) {
+  max-width: 340px;
+}
+.infer-row .infer-place {
+  font-size: 13px;
+  color: var(--muted);
+}
+.infer-release {
+  max-width: 360px !important;
+}
+.infer-words {
+  display: inline-flex;
+  gap: 6px;
+}
+.infer-words input {
+  min-width: 230px;
+}
+.infer-note {
+  margin: 8px 0 0;
+}
+.infer-empty {
+  text-align: center;
+  padding: 26px 0;
+}
+.infer-session {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 10px;
+  min-height: 24px;
+}
+.infer-session .tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.infer-session button.link,
+.infer-source button.link,
+.infer-tools button.link {
+  border: 0;
+  padding: 0;
+  background: none;
+}
+.infer-session .infer-on {
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-variant-numeric: tabular-nums;
+}
+.infer-session .infer-wait {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.infer-said {
+  max-width: 60ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* two or three choices in one control */
+.infer-choice {
+  display: inline-flex;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.infer-choice button {
+  border: 0;
+  border-radius: 0;
+  padding: 6px 12px;
+}
+.infer-choice button + button {
+  border-left: 1px solid var(--border);
+}
+.infer-choice button.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.infer-tools .infer-choice {
+  display: flex;
+}
+.infer-tools .infer-choice button {
+  flex: 1;
+  padding: 4px 6px;
+  font-size: 12.5px;
+}
+
+/* ---- inputs ---- */
+.infer-drop {
+  margin-top: 10px;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: 10px;
+  padding: 20px 14px;
+  text-align: center;
+  line-height: 2;
+}
+.infer-drop.small {
+  padding: 8px 14px;
+}
+.infer-files-button {
+  display: inline-flex;
+  margin: 0;
+  padding: 5px 11px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.infer-files-button input {
+  position: absolute;
+  width: 1px !important;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+.infer-files-button:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.infer-sending {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+.infer-sending > .small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.infer-bar {
+  flex: 1;
+  min-width: 60px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.infer-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+}
+.infer-errors {
+  margin: 10px 0 0;
+}
+.infer-any {
+  display: inline-flex;
+}
+.infer-any button {
+  border-radius: 8px 0 0 8px;
+}
+.infer-any select {
+  border-radius: 0 8px 8px 0;
+  border-left: 0;
+}
+.infer-back {
+  display: inline-flex;
+  transform: scaleX(-1);
+}
+.infer-picker {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.infer-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 6px;
+  margin-top: 10px;
+  max-height: 340px;
+  overflow-y: auto;
+  padding: 2px;
+}
+.infer-grid button {
+  position: relative;
+  padding: 0;
+  height: 84px;
+  overflow: hidden;
+  border-width: 2px;
+}
+.infer-grid img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.infer-grid button.on {
+  border-color: var(--accent);
+}
+.infer-grid b {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  min-width: 20px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--surface);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+/* ---- the pictures ---- */
+.infer-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 248px;
+  gap: 12px;
+  align-items: start;
+}
+.infer-body > .card {
+  padding: 14px;
+  margin: 0;
+}
+.infer-tools {
+  position: sticky;
+  top: 64px;
+  max-height: calc(100vh - 76px);
+  overflow-y: auto;
+}
+.infer-sides {
+  display: grid;
+  gap: 12px;
+}
+.infer-sides.n2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.infer-sides.n3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.infer-side {
+  margin: 0;
+  position: relative;
+  min-width: 0;
+}
+.infer-side figcaption {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+.infer-side figcaption b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.infer-stage {
+  position: relative;
+  width: 100%;
+  margin: 0 auto;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--surface-2);
+  touch-action: pan-y;
+}
+.infer-stage.zoomed {
+  cursor: grab;
+  touch-action: none;
+}
+.infer-stage.zoomed:active {
+  cursor: grabbing;
+}
+.infer-canvas {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+}
+.infer-canvas > img,
+.infer-canvas > canvas,
+.infer-canvas > .infer-shapes {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+}
+.infer-shapes {
+  overflow: hidden;
+  pointer-events: none;
+}
+.infer-shapes text {
+  font-family: "Pretendard", system-ui, "Malgun Gothic", sans-serif;
+  font-weight: 600;
+}
+.infer-gone {
+  padding: 60px 20px;
+  text-align: center;
+  background: var(--surface-2);
+  border-radius: 8px;
+}
+.infer-doing {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 13px;
+  background: rgb(14 23 38 / 0.82);
+  color: #fff;
+}
+.infer-failed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--bad-soft);
+  color: var(--bad);
+  overflow-wrap: anywhere;
+}
+.infer-top {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+}
+.infer-top li {
+  display: grid;
+  grid-template-columns: minmax(70px, 30%) 1fr 56px;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 0;
+}
+.infer-top li.first span:first-child {
+  font-weight: 700;
+}
+.infer-top b {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.infer-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 12px 2px 4px;
+}
+.infer-thumb {
+  position: relative;
+  flex: 0 0 104px;
+}
+.infer-thumb > button:first-child {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border-width: 2px;
+  overflow: hidden;
+  text-align: left;
+}
+.infer-thumb.on > button:first-child {
+  border-color: var(--accent);
+}
+.infer-thumb img,
+.infer-film {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 62px;
+  object-fit: cover;
+  background: var(--surface-2);
+}
+.infer-thumb button > span:last-child {
+  display: block;
+  padding: 2px 6px;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.infer-thumb[data-state="busy"]::after,
+.infer-thumb[data-state="failed"]::after,
+.infer-thumb[data-state="stopped"]::after {
+  content: "";
+  position: absolute;
+  left: 7px;
+  top: 7px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid #fff;
+  background: var(--idle);
+}
+.infer-thumb[data-state="busy"]::after {
+  background: #e0a100;
+}
+.infer-thumb[data-state="failed"]::after {
+  background: #d4372c;
+}
+.infer-x {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  padding: 3px;
+  border-radius: 6px;
+  border-color: transparent;
+  background: rgb(14 23 38 / 0.7);
+  color: #fff;
+  opacity: 0;
+}
+.infer-x:hover:not(:disabled) {
+  background: rgb(14 23 38 / 0.95);
+}
+.infer-thumb:hover .infer-x,
+.infer-x:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .infer-x {
+    opacity: 1;
+  }
+}
+
+/* a video: its controls, and how many are found over its length */
+.infer-play {
+  margin-top: 10px;
+}
+.infer-tracks {
+  margin-top: 8px;
+}
+.infer-track-row + .infer-track-row {
+  margin-top: 6px;
+}
+.infer-track {
+  position: relative;
+  height: 38px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  overflow: hidden;
+  cursor: pointer;
+  touch-action: none;
+}
+.infer-track i {
+  position: absolute;
+  bottom: 0;
+  background: color-mix(in srgb, var(--accent) 62%, transparent);
+}
+.infer-track u {
+  position: absolute;
+  inset: 0 0 0 auto;
+  right: 0;
+  background: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--muted) 22%, transparent) 5px 7px);
+}
+.infer-track b {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: #e0479e;
+}
+.infer-far {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 14px;
+  margin-top: 6px;
+}
+.infer-now {
+  display: flex;
+  gap: 14px;
+  margin: 8px 0 0;
+}
+.infer-take-video > * + * {
+  margin-top: 6px;
+}
+.infer-take select {
+  width: auto;
+  margin: 0;
+  padding: 3px 6px;
+  font-size: 12.5px;
+}
+
+/* ---- beside them ---- */
+.infer-tools > * + * {
+  margin-top: 10px;
+}
+.infer-tools p {
+  margin-bottom: 0;
+}
+.infer-conf {
+  margin: 0;
+}
+.infer-conf > span {
+  display: flex;
+  justify-content: space-between;
+}
+.infer-conf input[type="range"] {
+  padding: 0;
+  margin-top: 8px;
+  border: 0;
+  background: none;
+  accent-color: var(--accent);
+}
+.infer-tools .infer-conf + p {
+  margin-top: 0;
+}
+.infer-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.infer-tools .infer-classes {
+  margin-top: 4px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.infer-classes label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 3px 0;
+  font-weight: 400;
+}
+.infer-classes label.none {
+  color: var(--muted);
+}
+.infer-classes i {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+.infer-classes span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.infer-classes b {
+  min-width: 24px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.infer-tools .infer-choice {
+  margin-top: 6px;
+}
+.infer-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 0;
+  font-weight: 400;
+}
+.infer-take {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.infer-take button {
+  padding: 4px 10px;
+}
+.infer-json pre {
+  margin: 0 0 8px;
+  padding: 10px;
+  max-height: 260px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--surface-2);
+  font: 11.5px/1.5 var(--mono);
+}
+.infer-files > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.infer-files > div:first-child {
+  border-top: 0;
+}
+.infer-files > div > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.infer-files a {
+  flex: 1;
+  min-width: 0;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.infer-files a:hover b {
+  text-decoration: underline;
+}
+.infer-files a .small {
+  display: block;
+}
+
+@media (max-width: 980px) {
+  .infer-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .infer-tools {
+    position: static;
+    max-height: none;
+  }
+}
+@media (max-width: 620px) {
+  .infer-sides.n2,
+  .infer-sides.n3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .infer-words,
+  .infer-words input {
+    min-width: 0;
+    flex: 1;
+  }
+  .infer-files > div {
+    flex-wrap: wrap;
+  }
+}

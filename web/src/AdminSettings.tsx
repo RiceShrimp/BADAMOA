@@ -335,6 +335,10 @@ interface GpuLoad {
   state: string;
   reserved: boolean;
   users: string[];
+  used_mb: number | null;
+  desktop_mb: number; // of it, what the desktop shown with this GPU holds: not counted
+  total_mb: number | null;
+  programs: { name: string; user: string | null; memory_mb: number | null }[];
 }
 
 interface GpuBusy {
@@ -401,7 +405,8 @@ export function GpuBusyPanel({ isAdmin }: { isAdmin: boolean }) {
           <h3>GPU 배정 기준</h3>
           <div className="muted small">
             MOA가 내주지 않은 GPU라도 메모리나 사용률이 이 값을 넘으면 누가 직접 쓰는 것으로 보고 작업을 보내지 않습니다. 공유 서버에서
-            사람의 작업과 부딪히지 않게 하는 기준입니다.
+            사람의 작업과 부딪히지 않게 하는 기준입니다. 모니터가 연결된 GPU에서 바탕 화면이 쓰는 메모리는 세지 않습니다. 추론은 이
+            기준을 넘어도 모델에 필요한 만큼 메모리가 비어 있으면 함께 돕니다.
           </div>
         </div>
       </div>
@@ -492,9 +497,21 @@ export function GpuBusyPanel({ isAdmin }: { isAdmin: boolean }) {
                   <tr key={`${g.node}-${g.index}`}>
                     <td>
                       {g.node} · GPU {g.index} <span className="muted small">{g.name}</span>
-                      {g.users.length > 0 && <span className="muted small"> · {g.users.join(", ")}</span>}
+                      {(g.programs ?? []).length > 0 ? (
+                        <div className="muted small">
+                          {g.programs
+                            .slice(0, 3)
+                            .map((p) => `${p.name}${p.user ? `(${p.user})` : ""}${p.memory_mb ? ` ${(p.memory_mb / 1024).toFixed(1)} GB` : ""}`)
+                            .join(", ")}
+                        </div>
+                      ) : (
+                        g.users.length > 0 && <span className="muted small"> · {g.users.join(", ")}</span>
+                      )}
                     </td>
-                    <td className="num right">{g.memory_pct.toFixed(1)}%</td>
+                    <td className="num right">
+                      {g.memory_pct.toFixed(1)}%
+                      {g.desktop_mb >= 100 && <div className="muted small">화면 {(g.desktop_mb / 1024).toFixed(1)} GB는 뺌</div>}
+                    </td>
                     <td className="num right">{g.util_pct}%</td>
                     <td>
                       <Badge kind={kind}>{text}</Badge>

@@ -374,6 +374,11 @@ function ReleaseView({
             </a>
           )}
           {release.status !== "building" && (
+            <a className="btn" href={`#/infer/release/${release.id}`} onClick={() => rememberProject(release.project_id)} title="이 버전의 이미지에 모델을 돌려 봅니다">
+              추론
+            </a>
+          )}
+          {release.status !== "building" && (
             <button onClick={() => setMoving(true)} title="이 데이터셋의 모든 버전 · 작업 중 · 라벨링 묶음을 다른 프로젝트로 옮깁니다">
               다른 프로젝트로
             </button>

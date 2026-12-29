@@ -2,7 +2,7 @@ import { FileList } from "./Files";
 import { LoggedTable } from "./Media";
 import { type FormEvent, Fragment, useEffect, useState } from "react";
 import { DataAfterChoice, type GpuChoice, GpuChips, ImagesNote, PlaceGrid, PlaceRow, type PlaceServer, ServerSelect, copiedTo, gpuBody, spaceShort } from "./ServerPlace";
-import { api, apiUpload } from "./api";
+import { api } from "./api";
 import { type ReleaseInfo, type TreeDataset, sameTask, taskLabel } from "./catalogTypes";
 import { METRIC_LABEL, type ModelDetail, type ModelOp, keyMetrics, metric } from "./trainTypes";
 import { Badge, Icon, Modal, STATUS_LABEL, timeAgo, usePolling } from "./ui";
@@ -20,7 +20,7 @@ const ACTIVE = ["queued", "running"];
 export function ModelOps({ model }: { model: ModelDetail }) {
   const [busy, setBusy] = useState(false);
   const { data: ops, refresh } = usePolling(() => api<ModelOp[]>(`/models/${model.id}/ops`), busy ? 2000 : 15000, [model.id]);
-  const [dialog, setDialog] = useState<"eval" | "export" | "predict" | null>(null);
+  const [dialog, setDialog] = useState<"eval" | "export" | null>(null);
   useEffect(() => setBusy(!!ops?.some((o) => ACTIVE.includes(o.status))), [ops]);
 
   const started = () => {
@@ -47,7 +47,7 @@ export function ModelOps({ model }: { model: ModelDetail }) {
             </div>
           </div>
           <div className="head-actions">
-            {(["eval", "export", "predict"] as const).map((action) => (
+            {(["eval", "export"] as const).map((action) => (
               <button
                 key={action}
                 onClick={() => setDialog(action)}
@@ -57,6 +57,15 @@ export function ModelOps({ model }: { model: ModelDetail }) {
                 {ACTION_LABEL[action]}
               </button>
             ))}
+            {model.actions.includes("predict") ? (
+              <a className="btn" href={`#/infer/model/${model.id}`} title="추론 화면에서 이미지나 영상에 돌려 봅니다">
+                {ACTION_LABEL.predict}
+              </a>
+            ) : (
+              <button disabled title={`${model.template.title}에는 ${ACTION_LABEL.predict} 코드가 없습니다`}>
+                {ACTION_LABEL.predict}
+              </button>
+            )}
           </div>
         </div>
 
@@ -196,7 +205,6 @@ export function ModelOps({ model }: { model: ModelDetail }) {
 
       {dialog === "eval" && <EvalDialog model={model} onClose={() => setDialog(null)} onStarted={started} />}
       {dialog === "export" && <ExportDialog model={model} onClose={() => setDialog(null)} onStarted={started} />}
-      {dialog === "predict" && <TestDialog model={model} onClose={() => setDialog(null)} onStarted={started} />}
     </>
   );
 }
@@ -581,57 +589,6 @@ function ExportDialog({ model, onClose, onStarted }: DialogProps) {
           </button>
           <button className="primary" disabled={busy || !placeReady(places, node)}>
             내보내기
-          </button>
-        </div>
-      </form>
-    </Modal>
-  );
-}
-
-function TestDialog({ model, onClose, onStarted }: DialogProps) {
-  const [files, setFiles] = useState<File[]>([]);
-  const [conf, setConf] = useState("0.25");
-  const [node, setNode] = useState("");
-  const { data: places, error: placesError } = usePlaces(model.id, "predict");
-  const { error, busy, submit } = useSubmit(onStarted);
-  const onSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    void submit(async () => {
-      const images = [];
-      for (const file of files) {
-        images.push(await apiUpload<{ name: string; blob: string }>(`/uploads?name=${encodeURIComponent(file.name)}`, file, file.type));
-      }
-      await api(`/models/${model.id}/predict`, { body: { images, conf: Number(conf), node_id: node } });
-    });
-  };
-  return (
-    <Modal title="이미지로 테스트" onClose={onClose}>
-      <form onSubmit={onSubmit}>
-        <p className="muted">이미지를 올리면 이 모델이 찾은 것을 보여 줍니다. 한 번에 20장까지 올릴 수 있습니다.</p>
-        <label>
-          이미지
-          <input
-            type="file"
-            accept="image/*"
-            multiple
-            required
-            onChange={(e) => setFiles(Array.from(e.target.files ?? []).slice(0, 20))}
-          />
-        </label>
-        {model.task !== "classify" && (
-          <label>
-            이 값보다 확신이 낮은 것은 버림 (0~1)
-            <input type="number" min={0} max={1} step={0.05} value={conf} onChange={(e) => setConf(e.target.value)} />
-          </label>
-        )}
-        <PlacePicker places={places} error={placesError} value={node} onChange={setNode} />
-        {error && <div className="error">{error}</div>}
-        <div className="modal-actions">
-          <button type="button" onClick={onClose}>
-            취소
-          </button>
-          <button className="primary" disabled={busy || files.length === 0 || !placeReady(places, node)}>
-            {busy ? "올리는 중…" : `테스트 (${files.length}장)`}
           </button>
         </div>
       </form>

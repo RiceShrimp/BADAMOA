@@ -47,6 +47,14 @@ elif action == "autolabel":
     print(f"오토라벨: {len(predicted)}장")
     bm.log_predictions(predicted)
     bm.finish(images=len(predicted), labels=sum(len(p["labels"]) for p in predicted))
+elif action == "serve":  # the model stays loaded: a sure box and an unsure one on every image
+
+    def look(image):
+        if image.stat().st_size == 13:  # a test's way to see one request fail
+            raise ValueError("읽을 수 없는 이미지입니다")
+        return {"labels": [[0, 0.5, 0.5, 0.2, 0.2], [0, 0.3, 0.3, 0.1, 0.1]], "scores": [0.9, 0.06]}
+
+    bm.serve(lambda images, conf: [look(p) for p in images])
 elif action == "export":
     exported = run.out / f"model.{run.config.get('format', 'onnx')}"
     exported.write_bytes(b"exported:" + run.weights.read_bytes())

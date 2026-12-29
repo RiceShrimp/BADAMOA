@@ -92,6 +92,7 @@ train   = "python train.py --config {config}"   # 필수
 eval    = "python ops.py --config {config}"     # 평가
 predict = "python ops.py --config {config}"     # 테스트 · 오토라벨
 export  = "python ops.py --config {config}"     # 내보내기 (ONNX · TorchScript)
+serve   = "python ops.py --config {config}"     # (선택) 모델을 켜 두고 추론 화면에 바로 답함 (6장)
 
 [environment]
 requirements = ["ultralytics>=8.3,<9"]   # 서버가 가상환경에 설치할 패키지
@@ -216,6 +217,8 @@ elif action == "export":                 # 내보내기
 elif action == "autolabel":              # 오토라벨 (predict 진입점)
     bm.log_predictions(label_every_image(model, run.source, run.config.get("conf", 0.25)))
     bm.finish()
+elif action == "serve":                  # 켜 두기: 추론 화면이 이미지를 줄 때마다
+    bm.serve(lambda images, conf: [predict_one(model, image, conf) for image in images])
 else:                                    # predict: 테스트
     bm.finish(predictions=predict_images(model, run.source, run.config.get("conf", 0.25)))
 ```
@@ -226,8 +229,18 @@ else:                                    # predict: 테스트
 | **테스트** `predict` | `run.source`(올린 이미지 폴더) · `run.config["conf"]` | `bm.finish(predictions=[{"image": 파일 이름, "boxes": [[클래스, 확신도, cx, cy, w, h], …]}, …])` (분류는 `"top": [[클래스, 확률], …]`) |
 | **오토라벨** (`predict`, `action = "autolabel"`) | `run.source`(파일 이름 = 이미지의 sha256) · `run.config["conf"]` | `bm.log_predictions([{"image": 파일 이름(확장자 뺀 것), "labels": [[클래스, cx, cy, w, h, …]], "scores": [확신도, …]}, …])` — 데이터셋의 라벨 형식 그대로(분할은 뒤에 윤곽 x, y …, 키포인트는 x, y, 보임 …, 분류는 `[[클래스]]`) |
 | **내보내기** `export` | `run.config["format"]`(`onnx` · `torchscript`) | `bm.log_artifact(파일)`, `bm.finish(file=...)` |
+| **켜 두기** `serve` | `run.weights`. 이미지는 `bm.serve`에 넘긴 함수로 옴 | 이미지마다 `{"labels": [[클래스, cx, cy, w, h, …]], "scores": [확신도, …]}` (오토라벨과 같은 모양, 분류는 `{"top": [[클래스, 확률], …]}` 다섯 개까지) |
 
 좌표는 모두 0~1 비율이고, 클래스 번호는 `run.classes`의 순서입니다.
+
+**켜 두기(`serve`)는 추론 화면을 빠르게 합니다.** 모델을 다 불러온 뒤 `bm.serve(함수)`를 부르면, 이미지가 들어올 때마다 `함수(이미지 경로 목록, 확신도)`가 불리고 돌려준 목록이 화면으로 갑니다.
+
+- 확신도는 0.05로 옵니다. 화면이 받은 것 중에서 골라 보여 주므로 그 값 이상을 모두 돌려주세요.
+- 이미지 한 장의 실패(읽지 못함, 메모리 부족)는 예외를 내면 됩니다. 그 요청만 실패로 알리고 모델은 켜진 채 다음을 기다립니다.
+- 끝내는 것은 MOA가 합니다. 표준 입력이 닫히면 `bm.serve`가 돌아오고 프로그램이 끝나면 됩니다. `bm.finish`는 부르지 않습니다. 표준 입력을 코드가 따로 읽으면 안 됩니다.
+- 영상은 화면 여러 장이 한 번에 옵니다(같은 크기, 8장까지).
+- `serve`가 없으면 추론 화면은 `predict`를 볼 때마다 한 번씩 부릅니다. 모델을 매번 새로 불러와 느리고, 화면에 그렇게 나옵니다. `autolabel = true`면 오토라벨 방식으로 불러 윤곽과 키포인트까지 받습니다.
+- 예전 버전으로 학습한 모델에도 켜 두기를 주려면 새 버전에 `serve`와 `reads_weights_from`을 적습니다(11장).
 
 **오토라벨은 선언합니다.** predict 코드가 `action = "autolabel"`을 처리한다면 선언 파일 맨 위에 `autolabel = true`를 적습니다(`predict`가 있어야 함). 적지 않은 모델 종류의 모델은 오토라벨 창에서 "이 모델 종류는 오토라벨을 하지 않습니다"로 막힙니다. 예측이 라벨 모양이 아닌 태스크처럼 오토라벨을 할 수 없으면 적지 않습니다. 시험 실행은 적었을 때만 오토라벨 모드를 돌려 모든 이미지에 예측 줄이 있는지 봅니다.
 
@@ -248,6 +261,7 @@ else:                                    # predict: 테스트
 | `bm.log_table(이름, 열, 행)` | 표 → 정렬 · 검색되는 표 |
 | `bm.overlay(그림, boxes=, truth=, …)` | 표 칸: 이미지 위에 박스 · 윤곽을 겹쳐 그림 |
 | `bm.log_predictions(이미지들)` | 이미지마다 예측 (평가 · 오토라벨) |
+| `bm.serve(함수)` | 모델을 켜 둔 채 이미지마다 답함 (`serve` 진입점) |
 | `bm.finish(지표, **결과)` | 끝 (모든 진입점에서 필수) |
 | `bm.lightning_callback()` · `bm.hf_callback()` | Lightning · HF Trainer용 콜백 |
 
@@ -265,7 +279,7 @@ badamoa template check my-model
 badamoa template check my-model --run
 ```
 
-**이 PC에서 서버와 같은 시험 실행**을 합니다. 작은 합성 데이터(색 사각형과 그 라벨)를 만들어 학습 → 테스트 · 오토라벨(선언했을 때) · 평가 · 내보내기를 `[check]` 설정으로 돌리고, 실패하면 단계와 이유를 보여 줍니다(종료 코드 1). 환경과 캐시는 `~/.badamoa/template-trial`에 둡니다(`--home`으로 바꿈).
+**이 PC에서 서버와 같은 시험 실행**을 합니다. 작은 합성 데이터(색 사각형과 그 라벨)를 만들어 학습 → 테스트 · 오토라벨(선언했을 때) · 켜 두기(`serve`가 있을 때) · 평가 · 내보내기를 `[check]` 설정으로 돌리고, 실패하면 단계와 이유를 보여 줍니다(종료 코드 1). 환경과 캐시는 `~/.badamoa/template-trial`에 둡니다(`--home`으로 바꿈).
 
 끝나면 **보고서**를 폴더의 `.badamoa/check-report.json`에 남깁니다: 단계별 결과와 시간, MOA SDK 버전, Python · OS · GPU, 설치된 패키지, 묶음의 sha256. 이 폴더는 올리는 묶음에 들어가지 않습니다. `template push`가 보고서를 함께 보내고, 코드를 바꾼 뒤에는 다시 `--run` 해야 합니다(보고서의 해시가 맞지 않음).
 

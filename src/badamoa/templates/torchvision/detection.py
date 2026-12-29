@@ -12,7 +12,17 @@ from pathlib import Path
 from typing import Any
 
 import badamoa_sdk as bm
-from common import COLORS, IMAGE_SUFFIXES, device_of, export, fit, optimizer_for, registered_names, start_from
+from common import (
+    COLORS,
+    IMAGE_SUFFIXES,
+    device_of,
+    export,
+    fit,
+    optimizer_for,
+    picture_of,
+    registered_names,
+    start_from,
+)
 
 # The metric each task's runs are ranked by, and the log line's numbers.
 PRIMARY = {"detect": "map50_95", "segment": "mask_map50_95", "pose": "pose_map50_95"}
@@ -78,8 +88,7 @@ class YoloFolder:
         from torchvision.transforms.functional import hflip, pil_to_tensor
 
         path = self.images[index]
-        with Image.open(path) as opened:
-            picture = opened.convert("RGB")
+        picture = picture_of(path)
         width, height = picture.size
         boxes, labels, masks, keypoints = [], [], [], []
         label_file = self.labels / f"{path.stem}.txt"
@@ -510,24 +519,30 @@ def operate(run, settings: bm.Params, task: str) -> None:
         }[task]
         example = ([torch.rand(3, side, side)],)  # the model takes one argument: a list of images
         export(run, model, example, {"input_names": ["images"], "output_names": outputs}, opset_version=17)
-    else:  # predict (test: pictures and boxes) or autolabel (a labeling set's images, named by their hash)
-        from PIL import Image
+    else:  # serve, predict (test: pictures and boxes) or autolabel (a labeling set's images, named by their hash)
         from torchvision.transforms.functional import pil_to_tensor
 
+        def look(path: Path, conf: float):
+            picture = picture_of(path)
+            with torch.no_grad():
+                out = model([(pil_to_tensor(picture).float() / 255).to(device)])[0]
+            return picture, found_in({k: v.cpu() for k, v in out.items()}, picture.size, task, conf, len(run.classes))
+
+        def labelled(found: list[dict[str, Any]]) -> dict[str, Any]:
+            return {"labels": [as_label(r) for r in found], "scores": [round(r["score"], 4) for r in found]}
+
+        if action == "serve":  # the model stays loaded and answers images as they come (추론)
+            bm.serve(lambda images, conf: [labelled(look(path, conf)[1]) for path in images])
+            return
         labelling = action == "autolabel"
         paths = sorted(p for p in run.source.iterdir() if p.suffix.lower() in IMAGE_SUFFIXES)
         if labelling:
             print(f"오토라벨: {len(paths):,}장을 확신도 {threshold} 이상으로 예측합니다", flush=True)
         predictions, predicted = [], []
         for n, path in enumerate(paths, 1):
-            with Image.open(path) as opened:
-                picture = opened.convert("RGB")
-            with torch.no_grad():
-                out = model([(pil_to_tensor(picture).float() / 255).to(device)])[0]
-            found = found_in({k: v.cpu() for k, v in out.items()}, picture.size, task, threshold, len(run.classes))
+            picture, found = look(path, threshold)
             if labelling:
-                labels = [as_label(r) for r in found]
-                predicted.append({"image": path.stem, "labels": labels, "scores": [round(r["score"], 4) for r in found]})
+                predicted.append({"image": path.stem, **labelled(found)})
                 if n % 200 == 0 or n == len(paths):
                     print(f"{n:,}/{len(paths):,}장", flush=True)
                 continue

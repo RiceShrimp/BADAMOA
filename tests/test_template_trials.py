@@ -105,7 +105,7 @@ def test_an_admin_tries_a_new_version_and_offers_it_once_it_passed(hub, tmp_path
 
     check = _try(hub, first["id"])
     assert check["state"] == "passed" and not check["offered"], check  # a pass waits for the admin
-    assert [s["step"] for s in check["steps"]] == ["data", "env", "train", "predict", "autolabel", "eval", "export"]
+    assert [s["step"] for s in check["steps"]] == ["data", "env", "train", "predict", "autolabel", "serve", "eval", "export"]
     assert check["node"] == "gpu-1" and check["metrics"] and check["by"] == "admin"
     assert "trial" not in _names(hub.member)
     offered = hub.post(f"/api/templates/{first['id']}/allow", json={})
@@ -140,7 +140,7 @@ def test_check_settings_skip_and_steps_that_say_what_is_wrong(hub, tmp_path):
     view = _upload(hub, _bundle(tmp_path, name="skips", extra=extra))
     check = _try(hub, view["id"])
     assert check["state"] == "passed", check
-    assert [s["step"] for s in check["steps"]] == ["data", "env", "train", "predict", "autolabel", "eval"]
+    assert [s["step"] for s in check["steps"]] == ["data", "env", "train", "predict", "autolabel", "serve", "eval"]
     assert hub.post(f"/api/templates/{view['id']}/check").status_code == 200  # again, on demand
     assert hub.post(f"/api/templates/{view['id']}/check").status_code == 409  # not twice at once
     assert _settled(hub, view["id"])["check"]["state"] == "passed"
@@ -149,7 +149,7 @@ def test_check_settings_skip_and_steps_that_say_what_is_wrong(hub, tmp_path):
 def test_check_declarations_are_checked_on_upload(tmp_path):
     bad = [
         ('\n[check]\nskip = ["train"]\n', "train은 넣을 수 없습니다"),
-        ('\n[check]\nskip = ["serve"]\n', "없는 진입점"),
+        ('\n[check]\nskip = ["deploy"]\n', "없는 진입점"),
         ("\n[check]\ntimeout_min = 0\n", "1~180분"),
         ("\n[check]\nparams = { nope = 1 }\n", "없는 설정"),
         ('\n[check]\nparams = { epochs = "many" }\n', "integer"),

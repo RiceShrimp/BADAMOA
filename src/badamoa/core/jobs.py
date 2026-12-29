@@ -192,6 +192,48 @@ BUILTIN_JOB_TYPES: dict[str, JobTypeSpec] = {
             },
         ),
         JobTypeSpec(
+            type="model.serve",
+            title="추론 (켜 둔 모델)",
+            description="고른 모델을 서버에서 불러와 켜 두고, 추론 화면에서 넣는 이미지와 영상에 바로 답합니다.",
+            hidden=True,
+            params_schema={
+                "type": "object",
+                "properties": {
+                    "session_id": {"type": "string"},
+                    "mode": {"type": "string"},  # serve · predict (one start per input) · module
+                    "labels": {"type": "boolean"},  # predict: ask for labels (outlines, keypoints) as 오토라벨 does
+                    "model_id": {"type": "string"},
+                    "template": {"type": "object"},
+                    "module": {"type": "object"},
+                    "environment": {"type": "object"},
+                    "train_params": {"type": "object", "default": {}},
+                    "classes": {"type": "array", "default": []},
+                    "weights": {"type": "object"},
+                },
+            },
+        ),
+        JobTypeSpec(
+            type="model.draw",
+            title="결과를 그린 영상",
+            description="추론 화면에서 본 영상에 찾은 것을 그려 내려받을 파일로 만듭니다.",
+            hidden=True,
+            params_schema={
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "integer"},
+                    "input": {"type": "object"},  # the video: where it may lie on the node, its size
+                    "classes": {"type": "array", "default": []},
+                    "task": {"type": "string", "default": "detect"},
+                    "conf": {"type": "number", "default": 0.25},
+                    "off": {"type": "array", "default": []},  # class names not drawn
+                    "tag": {"type": "string", "default": "both"},  # both | name | none
+                    "fill": {"type": "boolean", "default": True},
+                    "colours": {"type": "array", "default": []},
+                    "format": {"type": "string", "default": "webm"},  # webm | mp4
+                },
+            },
+        ),
+        JobTypeSpec(
             type="module.run",
             title="모듈 작업",
             description="설치한 모듈을 서버에서 돌립니다: 할 수 있는 것을 묻거나(describe), 버전의 이미지에 돌립니다(run).",

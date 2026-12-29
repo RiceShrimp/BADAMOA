@@ -1,6 +1,6 @@
 name = "rfdetr"
 title = "RF-DETR"
-version = "1"
+version = "2"
 description = "Roboflow RF-DETR: 객체 검출(Nano · Small · Medium · Large) · 인스턴스 분할 · 키포인트. 데이터셋의 태스크에 맞춰 학습합니다."
 # One library, one environment: the task of each run is its dataset's (the code reads it from its config).
 # Each task reads its own format: detect yolo · segment yolo-seg · pose yolo-pose.
@@ -24,6 +24,7 @@ train = "python train.py --config {config}"
 eval = "python ops.py --config {config}"
 export = "python ops.py --config {config}"
 predict = "python ops.py --config {config}"
+serve = "python ops.py --config {config}"
 
 [check]  # small images, one epoch, small batches: a few minutes on a CPU for each task
 params = { epochs = 1, imgsz = 192, batch = 2, accumulate = 1, workers = 0, multi_scale = false }

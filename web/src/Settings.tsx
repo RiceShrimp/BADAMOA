@@ -8,15 +8,17 @@ import { fileSize } from "./Files";
 import { type NodeInfo, type User, api, apiUpload } from "./api";
 import { type Project, announceTrash, taskLabel } from "./catalogTypes";
 import type { Environment, EnvironmentNode, Template, TemplateCheck, TemplateVersion } from "./trainTypes";
+import { InferSettings } from "./InferSettings";
 import { Badge, CopyBlock, Icon, Modal, timeAgo, useHubUrl, usePolling } from "./ui";
 
-const ENTRY_LABEL: Record<string, string> = { train: "학습", eval: "평가", predict: "추론", export: "내보내기" };
+const ENTRY_LABEL: Record<string, string> = { train: "학습", eval: "평가", predict: "테스트", serve: "켜 두기", export: "내보내기" };
 const STEP_LABEL: Record<string, string> = {
   data: "시험 데이터",
   env: "환경",
   train: "학습",
   predict: "테스트",
   autolabel: "오토라벨",
+  serve: "켜 두기",
   eval: "평가",
   export: "내보내기",
 };
@@ -192,6 +194,7 @@ export function Settings({ isAdmin, nodes, user, sub }: { isAdmin: boolean; node
       {part === "projects" && <ProjectDefaults />}
       {part === "gpu" && <GpuBusyPanel isAdmin={isAdmin} />}
       {part === "storage" && <StorageUsage isAdmin={isAdmin} />}
+      {part === "storage" && isAdmin && <InferSettings />}
       {part === "storage" && <VectorStorePanel isAdmin={isAdmin} />}
       {part === "users" && <UsersPanel me={user} />}
       {part === "hub" && <HubAutostartPanel />}

@@ -29,6 +29,8 @@ from . import (
     exports_api,
     frames,
     hub_storage,
+    infer,
+    infer_api,
     install,
     labeling_api,
     migration,
@@ -73,11 +75,16 @@ async def _sweeper(hub: Hub) -> None:
             lost = services.sweep_lost_jobs(db, hub.settings)
             catalog.drop_unfinished_imports(db, hub.settings)  # imports that ended unfinished, also from before
             frames.settle(db)  # pictures of videos that waited for an import to end
+            infer.settle(db, hub.settings)  # models kept on whose job ended
             return lost
 
     def prune() -> None:
         with hub.db.session() as db:
             resources.prune(db)
+
+    def infer_sweep() -> None:
+        with hub.db.session() as db:
+            infer.sweep(db, hub.settings)
 
     def fingerprint() -> int:
         with hub.db.session() as db:
@@ -137,6 +144,7 @@ async def _sweeper(hub: Hub) -> None:
         if ticks % 40 == 0:  # about every 10 minutes
             try:
                 await anyio.to_thread.run_sync(prune)
+                await anyio.to_thread.run_sync(infer_sweep)
             except Exception:
                 log.exception("metric prune failed")
         try:
@@ -240,6 +248,10 @@ def create_app(settings: HubSettings) -> FastAPI:
     app.include_router(modelops_api.router)
     app.include_router(modelops_api.agent_router)
     app.include_router(modelops_api.media_router)
+    app.include_router(infer_api.router)
+    app.include_router(infer_api.agent_router)
+    app.include_router(infer_api.draw_router)
+    app.include_router(infer_api.media_router)
     app.include_router(modules_api.router)
     app.include_router(modules_api.agent_router)
     app.include_router(modules_api.media_router)

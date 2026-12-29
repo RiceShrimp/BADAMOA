@@ -53,6 +53,11 @@ def _job_label(db: Session, job: Job, now: datetime) -> dict[str, Any]:
                 "label": f"{ACTION_LABEL.get(op.kind, op.kind)} · {model.name} v{model.version}",
                 "href": f"#/models/{model.id}",
             }
+    if job.type == "model.serve":  # a model kept on for 추론
+        params = job.params or {}
+        model = db.get(ModelVersion, params.get("model_id") or "")
+        name = f"{model.name} v{model.version}" if model else str((params.get("module") or {}).get("title") or "모델")
+        return {"label": f"추론 · {name}", "href": "#/infer"}
     if job.type == "module.run":
         run = db.scalar(select(ModuleRun).where(ModuleRun.job_id == job.id))
         if run is not None:

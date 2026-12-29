@@ -70,7 +70,7 @@ def test_manifest_defaults_and_param_checks():
     [
         (('name = "inhouse-det"', 'name = "In House"'), "name은"),
         (('train = "python train.py --config {config}"', 'train = "python train.py"'), "{config}"),
-        (('train = "python train.py --config {config}"', 'serve = "python s.py --config {config}"'), "알 수 없는 진입점"),
+        (('train = "python train.py --config {config}"', 'deploy = "python s.py --config {config}"'), "알 수 없는 진입점"),
         (("[params.epochs]", "[params.classes]"), "MOA가 쓰는 이름"),
         (("default = 10", 'default = "many"'), "기본값"),
         (('variant = "backbone"', 'variant = "arch"'), "variant"),
@@ -338,7 +338,8 @@ def test_yolo_hyperparameters_are_detailed_settings():
 def test_rfdetr_is_installed_on_first_use_and_offers_only_its_apache_models():
     manifest = fmt.load_manifest(shipped.builtin()["rfdetr"])
     assert manifest.trains() == ["detect", "segment", "pose"] and manifest.license == "Apache-2.0"
-    assert manifest.autolabel and manifest.resume and set(manifest.entrypoints) == {"train", "eval", "export", "predict"}
+    assert manifest.autolabel and manifest.resume
+    assert set(manifest.entrypoints) == {"train", "eval", "export", "predict", "serve"}
     # like Ultralytics, the library is no dependency of BADAMOA: a server installs it into the environment it makes
     assert manifest.environment.requirements[0].startswith("rfdetr[") and "plus" not in manifest.environment.requirements[0]
     pyproject = (Path(shipped.__file__).parents[3] / "pyproject.toml").read_text(encoding="utf-8")

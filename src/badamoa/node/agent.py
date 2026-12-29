@@ -52,6 +52,7 @@ LOG_FLUSH_INTERVAL_S = 1.0
 LOG_BATCH_MAX = 500
 CACHE_USAGE_EVERY_S = 1800.0  # how often what BADAMOA keeps here is measured again (and after jobs that change it)
 WORK_CHECK_EVERY_S = 3600.0  # how often the work folder is checked again (an admin's folder may become writable)
+JOB_FOLDERS = "tmp"  # under the node's home
 MOVE_RETRY_S = 3600.0  # after a move into the work folder that left something behind
 
 
@@ -185,6 +186,7 @@ def _terminate_tree(proc: subprocess.Popen) -> None:
 class NodeAgent:
     def __init__(self, config: NodeConfig, home: Path, max_jobs: int | None = None) -> None:
         self.config = config
+        self._began = time.monotonic()
         self.home = Path(home).resolve()  # jobs run in their own working directory
         # GPU jobs are limited by the GPUs the Hub hands out; this caps everything else.
         self.max_jobs = max_jobs or max(4, len(sysinfo.gpus()))
@@ -365,10 +367,19 @@ class NodeAgent:
                 self.stop_event.wait(backoff)
                 backoff = min(backoff * 2, 30.0)
 
+    def _job_folders(self) -> Path:
+        """Where running jobs have their (small) folders: this node's own, so that what a node that was killed left
+        is known for its own at the next start."""
+        folder = self.home / JOB_FOLDERS
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+
     def _end_leftovers(self) -> None:
-        """Modules still running from before, when this program was killed and could not stop them."""
+        """Modules still running from before, when this program was killed and could not stop them, and the folders of
+        the jobs it was running."""
         from badamoa.node import modules
 
+        shutil.rmtree(self.home / JOB_FOLDERS, ignore_errors=True)
         try:
             ended = modules.end_leftovers(self.home)
         except Exception as e:  # noqa: BLE001 - the node starts all the same
@@ -420,6 +431,8 @@ class NodeAgent:
                 sample = self._sampler.sample()
                 metrics = {
                     **sample,
+                    # jobs that began before this program did are not running any more (``services.heartbeat``)
+                    "agent_uptime_s": round(time.monotonic() - self._began, 1),
                     "serve": self._data.info(),
                     "cache": {
                         "dir": str(root),
@@ -666,7 +679,7 @@ class NodeAgent:
             flush()
             time.sleep(1)
         try:
-            with tempfile.TemporaryDirectory(prefix="badamoa-job-") as tmp:
+            with tempfile.TemporaryDirectory(prefix="job-", dir=self._job_folders()) as tmp:
                 params_path = Path(tmp) / "params.json"
                 result_path = Path(tmp) / "result.json"
                 params_path.write_text(json.dumps(job.get("params") or {}), encoding="utf-8")

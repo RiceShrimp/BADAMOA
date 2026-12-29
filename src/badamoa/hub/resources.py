@@ -271,6 +271,78 @@ def assignments(db: Session) -> dict[str, dict[int, str]]:
     return result
 
 
+# Windows does not say how much memory each program holds. On a GPU that shows a desktop, with no program there that
+# only computes, this much is taken to be the desktop's.
+DESKTOP_GUESS_MB = 2048
+BESIDE_MB = 1024  # a job that goes where there is room (``need_mb``) leaves this much more to whoever else is there
+
+
+def gpu_load(now: dict[str, Any], total: float | None) -> dict[str, Any]:
+    """How much of a GPU people's work takes: its memory without what a desktop shown with it holds.
+
+    ``now``: a node's sample. Which programs only draw, and how much they hold, the driver says on Linux
+    (``sysinfo.gpu_use``); a program that computes is never taken for the desktop. Where nothing is known (an older
+    node, a GPU without a screen) all the memory counts, as it always did."""
+    used = now.get("memory_used_mb")
+    desktop = 0
+    if isinstance(used, int | float):
+        if now.get("drawing_mb") is not None:
+            desktop = min(used, now["drawing_mb"])
+        elif now.get("display") and not any(p.get("kind") != "C+G" and not p.get("own") for p in now.get("processes") or []):
+            desktop = min(used, DESKTOP_GUESS_MB)
+    work = used - desktop if isinstance(used, int | float) else None
+    return {
+        "used_mb": used,
+        "desktop_mb": round(desktop),
+        "work_mb": work,
+        "work_pct": round(work / total * 100, 1) if work is not None and total else 0.0,
+        "util_pct": now.get("utilization_pct") or 0,
+        # who holds how much, the largest first
+        "programs": sorted(
+            ({"name": p.get("name") or "?", "user": p.get("user"), "memory_mb": p.get("memory_mb")}
+             for p in now.get("processes") or [] if not p.get("own")),
+            key=lambda p: -(p["memory_mb"] or 0),
+        )[:6],
+    }  # fmt: skip
+
+
+def _over(load: dict[str, Any], settings: HubSettings) -> bool:
+    return load["work_pct"] >= settings.gpu_busy_memory_pct or load["util_pct"] >= settings.gpu_busy_util_pct
+
+
+def others_busy(node: Node, settings: HubSettings, index: int) -> bool:
+    """Whether people keep a GPU busy beside the BADAMOA job on it: it would not be free if that job left."""
+    now = next((g for g in (node.metrics or {}).get("gpus") or [] if g.get("index") == index), {})
+    theirs = sum(p.get("memory_mb") or 0 for p in now.get("processes") or [] if not p.get("own"))
+    total = now.get("memory_total_mb") or 0
+    return bool(total) and theirs / total * 100 >= settings.gpu_busy_memory_pct
+
+
+def gb(mb: float | None) -> str:
+    return f"{(mb or 0) / 1024:.1f} GB"
+
+
+def why_busy(state: dict[str, Any], settings: HubSettings) -> str:
+    """What a busy GPU is busy with, against which level: "메모리 4.5 / 10.0 GB(45%, 기준 10%) · python(kgu) 4.4 GB"."""
+    parts = []
+    if state["work_pct"] >= settings.gpu_busy_memory_pct:
+        parts.append(
+            f"메모리 {gb(state['work_mb'])} / {gb(state['memory_total_mb'])}"
+            f"({state['work_pct']:.0f}%, 기준 {settings.gpu_busy_memory_pct:g}%)"
+        )
+    if state["util_pct"] >= settings.gpu_busy_util_pct:
+        parts.append(f"사용률 {state['util_pct']:.0f}%(기준 {settings.gpu_busy_util_pct:g}%)")
+    who = [
+        p["name"] + (f"({p['user']})" if p["user"] else "") + (f" {gb(p['memory_mb'])}" if p["memory_mb"] else "")
+        for p in state["programs"][:3]
+    ]
+    if who:
+        parts.append(", ".join(who))
+    if state["desktop_mb"] >= 100:
+        parts.append(f"화면이 쓰는 {gb(state['desktop_mb'])}는 뺀 값")
+    return " · ".join(parts)
+
+
 def gpu_states(node: Node, settings: HubSettings, assigned: dict[int, str] | None = None) -> list[dict[str, Any]]:
     """State of every GPU on a node: ``job`` (a BADAMOA job has it), ``busy`` (someone else is using it),
     ``reserved`` (kept for people, idle now) or ``free``."""
@@ -281,12 +353,11 @@ def gpu_states(node: Node, settings: HubSettings, assigned: dict[int, str] | Non
     for gpu in (node.info or {}).get("gpus") or []:
         index = gpu.get("index")
         now = live.get(index, {})
-        used, total = now.get("memory_used_mb"), now.get("memory_total_mb") or gpu.get("memory_total_mb")
-        memory_pct = used / total * 100 if isinstance(used, int | float) and total else 0.0
-        util = now.get("utilization_pct") or 0
+        total = now.get("memory_total_mb") or gpu.get("memory_total_mb")
+        load = gpu_load(now, total)
         if index in assigned:
             state = "job"
-        elif memory_pct >= settings.gpu_busy_memory_pct or util >= settings.gpu_busy_util_pct:
+        elif _over(load, settings):
             state = "busy"
         elif index in kept:
             state = "reserved"
@@ -300,6 +371,7 @@ def gpu_states(node: Node, settings: HubSettings, assigned: dict[int, str] | Non
                 "users": now.get("users") or [],
                 "memory_total_mb": total,
                 "reserved": index in kept,
+                **load,
             }
         )
     return states
@@ -340,10 +412,14 @@ def record_people(db: Session, node: Node, assigned: dict[int, str] | None, now:
 
 
 def free_gpus(
-    node: Node, settings: HubSettings, assigned: dict[int, str] | None = None, min_vram_mb: int = 0
+    node: Node, settings: HubSettings, assigned: dict[int, str] | None = None, min_vram_mb: int = 0, need_mb: int = 0
 ) -> list[int]:
-    return [
-        g["index"]
-        for g in gpu_states(node, settings, assigned)
-        if g["state"] == "free" and (g["memory_total_mb"] or 0) >= min_vram_mb
-    ]
+    """The GPUs a job may have now. ``need_mb`` (추론): a GPU someone uses will do too, after the free ones, when that
+    much and ``BESIDE_MB`` more is unused; never one kept for people or one a BADAMOA job has."""
+    states = [g for g in gpu_states(node, settings, assigned) if (g["memory_total_mb"] or 0) >= min_vram_mb]
+    free = [g["index"] for g in states if g["state"] == "free"]
+    if need_mb:
+        beside = [g for g in states if g["state"] == "busy" and not g["reserved"] and g["used_mb"] is not None]
+        roomy = [g for g in beside if g["memory_total_mb"] - g["used_mb"] >= need_mb + BESIDE_MB]
+        free += [g["index"] for g in sorted(roomy, key=lambda g: g["used_mb"] - g["memory_total_mb"])]
+    return free

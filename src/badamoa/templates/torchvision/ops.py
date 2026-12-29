@@ -1,5 +1,6 @@
-"""Evaluate, export, test and 오토라벨 with a trained torchvision model: the ``eval`` / ``export`` / ``predict``
-entry points (오토라벨 is predict with ``action = "autolabel"``). The model's task picks the code, as in training."""
+"""Evaluate, export, test, serve and 오토라벨 with a trained torchvision model: the ``eval`` / ``export`` / ``predict``
+/ ``serve`` entry points (오토라벨 is predict with ``action = "autolabel"``). The model's task picks the code, as in
+training."""
 
 from __future__ import annotations
 

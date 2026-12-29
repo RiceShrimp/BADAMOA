@@ -41,10 +41,12 @@ from __future__ import annotations
 
 import json
 import sys
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-__version__ = "7"
+__version__ = "8"
 
 
 # ---- 설정 선언 ---------------------------------------------------------------------------
@@ -490,6 +492,34 @@ def log_table(
     path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     name = f"{_key(key)}/{at:06d}.table.json"
     _emit("artifact", path=str(path.resolve()), name=name, key=_key(key), step=at, media="table")
+
+
+def serve(answer: Callable[[list[Path], float], list[dict[str, Any]]]) -> None:
+    """모델을 켜 둔 채 이미지를 받을 때마다 답합니다 (serve 진입점, 추론 화면에서 씀). 모델을 다 불러온 뒤에 부르세요.
+
+        model = load(run.weights)
+        bm.serve(lambda images, conf: [predict(model, image, conf) for image in images])
+
+    answer(이미지 경로 목록, 확신도)는 이미지마다 하나씩, 받은 순서대로 돌려줍니다:
+    {"labels": [[클래스 번호, cx, cy, w, h, …], …], "scores": [확신도, …]} — log_predictions와 같은 모양
+    (분할은 뒤에 윤곽 x, y …, 키포인트는 x, y, 보임(0 · 2) …). 분류는 {"top": [[클래스 번호, 확률], …]} 다섯 개까지.
+
+    확신도는 낮게(0.05) 옵니다. 화면이 받은 것 중에서 골라 보여 주므로 그 값 이상을 모두 돌려주세요.
+    한 번의 실패(읽지 못한 이미지, 메모리 부족)는 그 요청의 오류로 알리고 계속 기다립니다. 표준 입력이 닫히면 끝납니다.
+    """
+    _current()
+    _emit("ready")
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        request = json.loads(line)
+        started = time.perf_counter()
+        try:
+            rows = answer([Path(p) for p in request["images"]], float(request.get("conf", 0.05)))
+            found: dict[str, Any] = {"images": list(rows)}
+        except Exception as e:  # noqa: BLE001 - this request's answer; the next one may work
+            found = {"error": f"{type(e).__name__}: {e}"[:500]}
+        _emit("answer", id=request.get("id"), seconds=round(time.perf_counter() - started, 4), **found)
 
 
 def finish(metrics: dict[str, Any] | None = None, **extra: Any) -> None:

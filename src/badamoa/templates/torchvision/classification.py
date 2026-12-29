@@ -10,7 +10,16 @@ from __future__ import annotations
 from pathlib import Path
 
 import badamoa_sdk as bm
-from common import IMAGE_SUFFIXES, device_of, export, fit, optimizer_for, registered_names, start_from
+from common import (
+    IMAGE_SUFFIXES,
+    device_of,
+    export,
+    fit,
+    optimizer_for,
+    picture_of,
+    registered_names,
+    start_from,
+)
 
 MEAN, STD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)  # ImageNet statistics the pretrained weights expect
 SAMPLES = 48  # validation images shown with their predictions
@@ -143,8 +152,8 @@ def train(run, hp: bm.Params) -> None:
     plain = plain_transform(hp.imgsz)
     val_split = "val" if (run.data_dir / "val").is_dir() else "train"
     # allow_empty: with a class subset or a small val split, some class folders have no images
-    train_data = ImageFolder(str(run.data_dir / "train"), augment, allow_empty=True)
-    val_data = ImageFolder(str(run.data_dir / val_split), plain, allow_empty=True)
+    train_data = ImageFolder(str(run.data_dir / "train"), augment, loader=picture_of, allow_empty=True)
+    val_data = ImageFolder(str(run.data_dir / val_split), plain, loader=picture_of, allow_empty=True)
     drop_last = len(train_data) > hp.batch  # a last batch of one image breaks batch normalisation
     # Workers kept between epochs: starting them again each epoch costs seconds (Windows starts a new Python).
     workers = {"num_workers": hp.workers, "persistent_workers": hp.workers > 0}
@@ -246,6 +255,17 @@ def per_image(model, data, loader, device, run) -> None:
     print(f"틀린 이미지 {len(wrong):,}장 / {len(rows):,}장 (그림으로 남긴 것 {len(cells)}장)")
 
 
+def top_five(model, transform, path, device, run) -> list[list]:
+    """The five likeliest classes of an image with their probabilities, the likeliest first."""
+    import torch
+
+    batch = transform(picture_of(path)).unsqueeze(0).to(device)
+    with torch.no_grad():
+        probabilities = model(batch).softmax(1)[0].cpu()
+    best = probabilities.topk(min(5, len(run.classes)))
+    return [[int(i), round(float(p), 4)] for i, p in zip(best.indices.tolist(), best.values.tolist(), strict=True)]
+
+
 def operate(run, settings: bm.Params) -> None:
     import torch
 
@@ -262,7 +282,7 @@ def operate(run, settings: bm.Params) -> None:
         from torch.utils.data import DataLoader
         from torchvision.datasets import ImageFolder
 
-        data = ImageFolder(str(run.data_dir / run.split), plain, allow_empty=True)
+        data = ImageFolder(str(run.data_dir / run.split), plain, loader=picture_of, allow_empty=True)
         loader = DataLoader(data, batch_size=int(settings.batch))
         loss = torch.nn.CrossEntropyLoss()
         scores, precision, recall, f1, confusion = evaluate(model, loader, device, len(run.classes), loss)
@@ -281,34 +301,23 @@ def operate(run, settings: bm.Params) -> None:
     elif action == "export":
         names = {"input_names": ["images"], "output_names": ["logits"]}
         export(run, model, torch.zeros(1, 3, size, size), names, trace=True, dynamic_axes={"images": {0: "batch"}})
+    elif action == "serve":  # the model stays loaded and answers images as they come (추론)
+        bm.serve(lambda images, _: [{"top": top_five(model, plain, path, device, run)} for path in images])
     elif action == "autolabel":  # a labeling set's images, named by their hash: the top class of each
-        from PIL import Image
-
         paths = sorted(p for p in run.source.iterdir() if p.suffix.lower() in IMAGE_SUFFIXES)
         print(f"오토라벨: {len(paths):,}장의 클래스를 고릅니다", flush=True)
         predicted = []
         for n, path in enumerate(paths, 1):
-            with Image.open(path) as opened:
-                batch = plain(opened.convert("RGB")).unsqueeze(0).to(device)
-            with torch.no_grad():
-                probabilities = model(batch).softmax(1)[0].cpu()
-            score, guess = probabilities.max(0)
-            predicted.append({"image": path.stem, "labels": [[int(guess)]], "scores": [round(float(score), 4)]})
+            guess, score = top_five(model, plain, path, device, run)[0]
+            predicted.append({"image": path.stem, "labels": [[guess]], "scores": [score]})
             if n % 200 == 0 or n == len(paths):
                 print(f"{n:,}/{len(paths):,}장", flush=True)
         bm.log_predictions(predicted)
         bm.finish(images=len(predicted), labels=len(predicted))
     else:
-        from PIL import Image
-
         predictions = []
         for path in sorted(p for p in run.source.iterdir() if p.suffix.lower() in IMAGE_SUFFIXES):
-            with Image.open(path) as opened:
-                batch = plain(opened.convert("RGB")).unsqueeze(0).to(device)
-            with torch.no_grad():
-                probabilities = model(batch).softmax(1)[0].cpu()
-            best = probabilities.topk(min(5, len(run.classes)))
-            top = [[int(i), round(float(p), 4)] for i, p in zip(best.indices.tolist(), best.values.tolist(), strict=True)]
+            top = top_five(model, plain, path, device, run)
             predictions.append({"image": path.name, "top": top})
             print(f"{path.name}: {run.classes[top[0][0]]} ({top[0][1]:.2f})")
         bm.finish(predictions=predictions)
