@@ -201,7 +201,7 @@ def test_classification_project_from_import_to_model_with_files(hub, tmp_path):
     names = lambda task: [t["name"] for t in hub.get("/api/templates", params={"task": task}).json()]  # noqa: E731
     offered = {task: names(task) for task in ("classify", "detect")}
     # classify was merged into torchvision (hidden); torchvision and yolo train every task, torchvision leads here
-    assert offered == {"classify": ["torchvision", "yolo", "tiny-classifier"], "detect": ["yolo", "torchvision"]}
+    assert offered == {"classify": ["torchvision", "yolo", "tiny-classifier"], "detect": ["yolo", "rfdetr", "torchvision"]}
     refused = hub.post("/api/runs", json={"release_id": release["id"], "template": "dummy"})
     assert refused.status_code == 400 and "Det용이고 이 데이터셋은 Cls입니다" in refused.json()["detail"]
 

@@ -678,7 +678,7 @@ function RunView({ runId }: { runId: string }) {
   // Basic settings and anything the user changed; detailed settings left at their default are folded.
   const shownSettings = run.settings.filter((s) => !s.advanced || s.changed);
   const defaultSettings = run.settings.filter((s) => s.advanced && !s.changed);
-  const info = run.info as { ultralytics?: string; torch?: string; device?: string; gpus?: string[]; packages?: string[] };
+  const info = run.info as { ultralytics?: string; rfdetr?: string; torch?: string; device?: string; gpus?: string[]; packages?: string[] };
 
   return (
     <>
@@ -885,11 +885,11 @@ function RunView({ runId }: { runId: string }) {
                   ? `GPU ${run.config.gpus}개 요청`
                   : "CPU"}
             </dd>
-            {info.ultralytics && (
+            {(info.ultralytics || info.rfdetr) && (
               <>
                 <dt>라이브러리</dt>
                 <dd className="mono small">
-                  ultralytics {info.ultralytics} · torch {info.torch}
+                  {info.ultralytics ? `ultralytics ${info.ultralytics}` : `rfdetr ${info.rfdetr}`} · torch {info.torch}
                 </dd>
               </>
             )}

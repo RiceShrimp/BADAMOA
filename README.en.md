@@ -307,12 +307,13 @@ Flagged images can be fixed on the spot or turned into a **labeling set** handed
 
 | Task | Built in | Evaluate · export · test |
 |---|---|---|
-| Detection | Ultralytics YOLO11 · YOLO26<br>torchvision Faster R-CNN · RetinaNet · FCOS · SSDlite | mAP, ONNX · TorchScript, images with boxes |
-| Segmentation | Ultralytics YOLO11-seg · YOLO26-seg<br>torchvision Mask R-CNN (v1 · v2) | mask mAP, ONNX, images with masks |
+| Detection | Ultralytics YOLO11 · YOLO26<br>RF-DETR Nano · Small · Medium · Large<br>torchvision Faster R-CNN · RetinaNet · FCOS · SSDlite | mAP, ONNX · TorchScript, images with boxes |
+| Segmentation | Ultralytics YOLO11-seg · YOLO26-seg<br>RF-DETR-Seg Nano to 2XLarge<br>torchvision Mask R-CNN (v1 · v2) | mask mAP, ONNX, images with masks |
 | Classification | Ultralytics YOLO11-cls · YOLO26-cls<br>torchvision ResNet · EfficientNet · MobileNetV3 · ConvNeXt · RegNet · ViT · Swin | Top-1 · Top-5, confusion matrix, ONNX |
-| Keypoints | Ultralytics YOLO11-pose · YOLO26-pose<br>torchvision Keypoint R-CNN | pose mAP (OKS), ONNX, images with points |
+| Keypoints | Ultralytics YOLO11-pose · YOLO26-pose<br>RF-DETR Keypoint (preview)<br>torchvision Keypoint R-CNN | pose mAP (OKS), ONNX, images with points |
 
-- There is one model kind per library: "Ultralytics YOLO" and "torchvision" each train all four tasks, and the model list follows the task of the dataset you pick.
+- There is one model kind per library: "Ultralytics YOLO" and "torchvision" each train all four tasks, "RF-DETR" trains detection, segmentation and keypoints, and the model list follows the task of the dataset you pick. RF-DETR exports to ONNX only.
+- Licences: Ultralytics YOLO is AGPL-3.0, torchvision BSD-3-Clause, RF-DETR Apache-2.0. None of them ships with BADAMOA: a server installs the library when it first uses that model kind.
 
 - The first time a node trains, it installs PyTorch and the training libraries in a separate virtual environment on that node (a few minutes). The build is chosen to fit the GPU driver; set `BADAMOA_TORCH_BACKEND` on the node (e.g. `cpu`, `cu128`) to pick one yourself.
 

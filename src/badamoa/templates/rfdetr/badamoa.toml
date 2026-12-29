@@ -1,0 +1,199 @@
+name = "rfdetr"
+title = "RF-DETR"
+version = "1"
+description = "Roboflow RF-DETR: 객체 검출(Nano · Small · Medium · Large) · 인스턴스 분할 · 키포인트. 데이터셋의 태스크에 맞춰 학습합니다."
+# One library, one environment: the task of each run is its dataset's (the code reads it from its config).
+# Each task reads its own format: detect yolo · segment yolo-seg · pose yolo-pose.
+tasks = ["detect", "segment", "pose"]
+# The rfdetr package and the models listed below. The XL and 2XL detection models come in another package
+# (rfdetr[plus], Roboflow's Platform Model License: self-hosting them for a product needs a contract), so they are
+# neither installed nor offered.
+license = "Apache-2.0"
+variant = "model"
+resume = true
+autolabel = true
+
+[environment]
+# Not part of BADAMOA: a server installs it when the first run needs it. Kept to 1.13: the library is still changing.
+requirements = ["rfdetr[train,onnx]>=1.13.2,<1.14", "opencv-python-headless", "onnxscript"]
+python = "3.12"
+torch = true
+
+[entrypoints]
+train = "python train.py --config {config}"
+eval = "python ops.py --config {config}"
+export = "python ops.py --config {config}"
+predict = "python ops.py --config {config}"
+
+[check]  # small images, one epoch, small batches: a few minutes on a CPU for each task
+params = { epochs = 1, imgsz = 192, batch = 2, accumulate = 1, workers = 0, multi_scale = false }
+timeout_min = 30
+
+[params.model]
+type = "string"
+label = "모델"
+default = "rfdetr-nano"
+choices = ["rfdetr-nano", "rfdetr-small", "rfdetr-medium", "rfdetr-large"]
+help = "nano가 가장 작고 빠르며 large가 가장 정확합니다. 모두 COCO로 사전학습한 모델입니다."
+
+[params.model.by_task.segment]
+default = "rfdetr-seg-nano"
+choices = [
+    "rfdetr-seg-nano", "rfdetr-seg-small", "rfdetr-seg-medium", "rfdetr-seg-large", "rfdetr-seg-xlarge",
+    "rfdetr-seg-2xlarge",
+]
+
+[params.model.by_task.pose]
+default = "rfdetr-keypoint-preview"
+choices = ["rfdetr-keypoint-preview"]
+help = "사전학습 가중치는 사람 17점(COCO)이고, 점 수가 다르면 그 부분만 새로 배웁니다. RF-DETR의 키포인트 모델은 아직 미리보기 버전입니다."
+
+[params.epochs]
+type = "integer"
+label = "epoch"
+default = 50
+minimum = 1
+maximum = 100000
+
+# ---- 세부 설정: 학습 ----
+[params.imgsz]
+type = "integer"
+label = "이미지 크기"
+default = 0
+minimum = 0
+maximum = 2048
+advanced = true
+group = "학습"
+help = "0이면 모델의 원래 크기입니다: nano 384 · small 512 · medium 576 · large 704. 다른 값은 32의 배수로 맞춥니다."
+
+[params.imgsz.by_task.segment]
+help = "0이면 모델의 원래 크기입니다: nano 312 · small 384 · medium 432 · large 504 · xlarge 624 · 2xlarge 768. 다른 값은 24(nano는 12)의 배수로 맞춥니다."
+
+[params.imgsz.by_task.pose]
+help = "0이면 모델의 원래 크기(576)입니다. 다른 값은 24의 배수로 맞춥니다."
+
+[params.batch]
+type = "integer"
+label = "배치"
+default = 4
+minimum = 1
+maximum = 1024
+advanced = true
+group = "학습"
+help = "GPU 메모리가 모자라면 줄이고, 대신 기울기 모으기를 늘립니다."
+
+[params.accumulate]
+type = "integer"
+label = "기울기 모으기"
+default = 4
+minimum = 1
+maximum = 256
+advanced = true
+group = "학습"
+help = "이만큼의 배치를 모아 한 번 배웁니다. 배치 × 이 값이 16쯤이면 좋습니다."
+
+[params.workers]
+type = "integer"
+label = "데이터 로더 수"
+default = 4
+minimum = 0
+maximum = 64
+advanced = true
+group = "학습"
+
+[params.patience]
+type = "integer"
+label = "조기 종료 (epoch)"
+default = 0
+minimum = 0
+advanced = true
+group = "학습"
+help = "이만큼의 epoch 동안 나아지지 않으면 멈춥니다. 0이면 끝까지 학습합니다."
+
+[params.seed]
+type = "integer"
+label = "시드"
+default = 0
+minimum = 0
+advanced = true
+group = "학습"
+
+[params.pretrained]
+type = "boolean"
+label = "사전학습 가중치에서 시작"
+default = true
+advanced = true
+group = "학습"
+help = "끄면 처음부터 배웁니다. 데이터가 아주 많을 때만 끄세요."
+
+[params.ema]
+type = "boolean"
+label = "가중치 평균(EMA)"
+default = true
+advanced = true
+group = "학습"
+help = "학습하는 동안의 가중치를 평균한 모델로 검증하고 저장합니다. 보통 더 정확합니다."
+
+# ---- 세부 설정: 최적화 ----
+[params.lr]
+type = "number"
+label = "학습률"
+default = 0.0001
+minimum = 0
+advanced = true
+group = "최적화"
+
+[params.lr_encoder]
+type = "number"
+label = "학습률 (백본)"
+default = 0.00015
+minimum = 0
+advanced = true
+group = "최적화"
+help = "이미지를 읽는 DINOv2 부분의 학습률입니다."
+
+[params.weight_decay]
+type = "number"
+label = "weight decay"
+default = 0.0001
+minimum = 0
+advanced = true
+group = "최적화"
+
+[params.warmup_epochs]
+type = "number"
+label = "워밍업 (epoch)"
+default = 0.0
+minimum = 0
+advanced = true
+group = "최적화"
+
+[params.cos_lr]
+type = "boolean"
+label = "코사인 학습률 스케줄"
+default = false
+advanced = true
+group = "최적화"
+
+# ---- 세부 설정: 증강 ----
+[params.multi_scale]
+type = "boolean"
+label = "여러 크기로 학습"
+default = true
+advanced = true
+group = "증강"
+help = "배치마다 이미지 크기를 바꿔 가며 배웁니다."
+
+[params.flip]
+type = "boolean"
+label = "좌우 뒤집기"
+default = true
+advanced = true
+group = "증강"
+help = "절반의 이미지를 뒤집습니다. 숫자·글자처럼 방향이 뜻을 갖는 데이터는 끕니다."
+by_task.pose = { help = "점은 data.yaml에 좌우 짝(flip_idx)이 있을 때만 뒤집습니다. 숫자·글자처럼 방향이 뜻을 갖는 데이터는 끕니다." }
+
+[params.extra]
+type = "object"
+advanced = true
+help = "RF-DETR 학습 인자(TrainConfig)를 그대로 넘깁니다 (API·에이전트용)."

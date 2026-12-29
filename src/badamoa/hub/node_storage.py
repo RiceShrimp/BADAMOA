@@ -123,7 +123,7 @@ def _templates(db: Session) -> list[tuple[Template, dict[str, Any] | None]]:
 
 
 # what a built-in kind's library is called on the screen (another goes by the library's own name: torchvision)
-LIBRARY_TITLES = {"ultralytics": "Ultralytics YOLO"}
+LIBRARY_TITLES = {"ultralytics": "Ultralytics YOLO", "rfdetr": "RF-DETR"}
 
 
 def _newest(versions: list[str]) -> str:

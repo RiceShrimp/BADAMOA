@@ -324,7 +324,7 @@ def template_view(
 
 # ---- the library a model kind is built on, and the version of it servers have -----------------------
 
-LIBRARIES = ("ultralytics", "torchvision", "timm", "transformers", "mmdet", "detectron2")  # named before the rest
+LIBRARIES = ("ultralytics", "rfdetr", "torchvision", "timm", "transformers", "mmdet", "detectron2")  # named before the rest
 _newest: dict[str, tuple[float, str]] = {}  # PyPI's newest release per requirement, and when it was asked
 _asking: set[str] = set()
 

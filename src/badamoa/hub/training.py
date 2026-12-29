@@ -843,7 +843,8 @@ def finish(
     latest = db.scalar(
         select(func.max(ModelVersion.version)).where(ModelVersion.project_id == run.project_id, ModelVersion.name == name)
     )
-    imgsz = run.config.get("imgsz")
+    # 0: the model's own size (RF-DETR), which the code reports once it knows it
+    imgsz = run.config.get("imgsz") or (run.info or {}).get("imgsz")
     model = ModelVersion(
         project_id=run.project_id,
         name=name,

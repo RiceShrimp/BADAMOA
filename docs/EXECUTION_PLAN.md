@@ -205,7 +205,8 @@ W&B나 MLflow에 **함께** 기록하고 싶으면 코드에서 그것을 그대
 | `yolo` | Ultralytics YOLO11 · YOLO26 | 검출 | 0.5.0. 하이퍼파라미터 24개를 세부 설정으로 (0.7.0) |
 | `torchvision` | Faster R-CNN · RetinaNet · FCOS (ResNet-50 백본), Faster R-CNN · SSDlite (MobileNetV3) | 검출 | 0.7.0. SDK로 작성한 참고 예시이기도 하다 |
 | `classify` | ResNet · EfficientNet · MobileNetV3 · ConvNeXt · RegNet · ViT · Swin (torchvision) | 분류 | 0.8.0. 혼동 행렬 그림을 실행에 기록 |
-| 그 밖의 검출 | RT-DETR, D-FINE, RF-DETR | 검출 | 계획 (Phase 4) |
+| `rfdetr` | RF-DETR Nano · Small · Medium · Large, RF-DETR-Seg, RF-DETR Keypoint(미리보기) | 검출 · 분할 · 키포인트 | 0.123.0. 상용 조건이 다른 XL · 2XL 검출(PML)은 넣지 않음 |
+| 그 밖의 검출 | RT-DETR, D-FINE | 검출 | 계획 (Phase 4) |
 | `yolo-seg` | Ultralytics YOLO11-seg · YOLO26-seg | 분할 | 0.11.0. Mask R-CNN 등은 계획 |
 
 **분류(ResNet 등)**는 0.8.0에 들어갔다. 모델보다 데이터 쪽 일이 많았다: 카탈로그가 박스 라벨만 알았기 때문이다.

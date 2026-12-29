@@ -304,12 +304,13 @@ Hub는 웹 화면, API, MCP 서버, 카탈로그와 모델 레지스트리를 �
 
 | 작업 | 기본 제공 | 평가 · 내보내기 · 테스트 |
 |---|---|---|
-| 검출 | Ultralytics YOLO11 · YOLO26<br>torchvision Faster R-CNN · RetinaNet · FCOS · SSDlite | mAP, ONNX · TorchScript, 박스를 그린 이미지 |
-| 분할 | Ultralytics YOLO11-seg · YOLO26-seg<br>torchvision Mask R-CNN (v1 · v2) | mask mAP, ONNX, 마스크를 그린 이미지 |
+| 검출 | Ultralytics YOLO11 · YOLO26<br>RF-DETR Nano · Small · Medium · Large<br>torchvision Faster R-CNN · RetinaNet · FCOS · SSDlite | mAP, ONNX · TorchScript, 박스를 그린 이미지 |
+| 분할 | Ultralytics YOLO11-seg · YOLO26-seg<br>RF-DETR-Seg Nano ~ 2XLarge<br>torchvision Mask R-CNN (v1 · v2) | mask mAP, ONNX, 마스크를 그린 이미지 |
 | 분류 | Ultralytics YOLO11-cls · YOLO26-cls<br>torchvision ResNet · EfficientNet · MobileNetV3 · ConvNeXt · RegNet · ViT · Swin | Top-1 · Top-5, 혼동 행렬, ONNX |
-| 키포인트 | Ultralytics YOLO11-pose · YOLO26-pose<br>torchvision Keypoint R-CNN | pose mAP(OKS), ONNX, 점을 그린 이미지 |
+| 키포인트 | Ultralytics YOLO11-pose · YOLO26-pose<br>RF-DETR Keypoint(미리보기)<br>torchvision Keypoint R-CNN | pose mAP(OKS), ONNX, 점을 그린 이미지 |
 
-- 모델 종류는 라이브러리마다 하나입니다: "Ultralytics YOLO"와 "torchvision"이 네 작업을 모두 하고, 고른 데이터셋의 작업에 맞는 모델 목록이 나옵니다.
+- 모델 종류는 라이브러리마다 하나입니다: "Ultralytics YOLO"와 "torchvision"이 네 작업을 모두, "RF-DETR"이 검출 · 분할 · 키포인트를 하고, 고른 데이터셋의 작업에 맞는 모델 목록이 나옵니다. RF-DETR의 내보내기는 ONNX만 됩니다.
+- 라이선스: Ultralytics YOLO는 AGPL-3.0, torchvision은 BSD-3-Clause, RF-DETR은 Apache-2.0입니다. 어느 것도 BADAMOA에 들어 있지 않고, 그 모델 종류를 처음 쓰는 서버가 설치합니다.
 
 - 노드가 처음 학습할 때 PyTorch와 학습 라이브러리를 노드 안의 별도 가상환경에 설치합니다(몇 분 걸림). GPU 드라이버에 맞는 빌드를 자동으로 고르고, 노드 환경 변수 `BADAMOA_TORCH_BACKEND`(예: `cpu`, `cu128`)로 지정할 수도 있습니다.
 

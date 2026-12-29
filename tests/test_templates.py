@@ -85,7 +85,8 @@ def test_manifest_problems_are_reported_in_words(change, hint):
 
 def test_shipped_templates_are_valid_and_the_command_uses_the_environment_python(tmp_path):
     names = set(shipped.builtin())
-    assert names == {"yolo", "yolo-seg", "torchvision", "classify", "dummy"}  # folders starting with _ are not templates
+    # folders starting with _ are not templates
+    assert names == {"yolo", "yolo-seg", "torchvision", "rfdetr", "classify", "dummy"}
     for folder in shipped.builtin().values():
         manifest = fmt.load_manifest(folder)
         assert (folder / "train.py").is_file() and "train" in manifest.entrypoints
@@ -289,6 +290,20 @@ def test_yolo_samples_read_labels_and_count_found_boxes(tmp_path, monkeypatch):
     assert yolo.sample_images([val], 0) == [] and yolo.sample_images(None, 4) == []
 
 
+def _load(name: str, path: Path):
+    """A module of a template's code (it imports ``badamoa_sdk``, which the node puts on its path)."""
+    import importlib.util
+
+    sys.path.insert(0, str(shipped.SDK))
+    try:
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    finally:
+        sys.path.remove(str(shipped.SDK))
+
+
 def test_yolo_hyperparameters_are_detailed_settings():
     manifest = fmt.load_manifest(shipped.builtin()["yolo"])
     basic = [name for name, spec in manifest.params.items() if not spec.advanced]
@@ -318,6 +333,56 @@ def test_yolo_hyperparameters_are_detailed_settings():
         "AdamW",
     )
     assert "freeze" in cls.params and "freeze" not in detect.params and "clip" not in cls.params
+
+
+def test_rfdetr_is_installed_on_first_use_and_offers_only_its_apache_models():
+    manifest = fmt.load_manifest(shipped.builtin()["rfdetr"])
+    assert manifest.trains() == ["detect", "segment", "pose"] and manifest.license == "Apache-2.0"
+    assert manifest.autolabel and manifest.resume and set(manifest.entrypoints) == {"train", "eval", "export", "predict"}
+    # like Ultralytics, the library is no dependency of BADAMOA: a server installs it into the environment it makes
+    assert manifest.environment.requirements[0].startswith("rfdetr[") and "plus" not in manifest.environment.requirements[0]
+    pyproject = (Path(shipped.__file__).parents[3] / "pyproject.toml").read_text(encoding="utf-8")
+    assert "rfdetr" not in pyproject and "ultralytics" not in pyproject
+    offered = {task: manifest.for_task(task) for task in manifest.trains()}
+    assert offered["segment"].data_format == "yolo-seg" and offered["pose"].data_format == "yolo-pose"
+    # XL and 2XL detection need a contract to host (rfdetr[plus]): the segmentation models of those sizes do not
+    assert offered["detect"].params["model"].choices == ["rfdetr-nano", "rfdetr-small", "rfdetr-medium", "rfdetr-large"]
+    assert "rfdetr-seg-2xlarge" in offered["segment"].params["model"].choices
+    with pytest.raises(fmt.TemplateError, match="모델"):
+        fmt.resolve_params(offered["detect"], {"model": "rfdetr-xlarge"})
+    code = _load("rfdetr_common_for_test", shipped.builtin()["rfdetr"] / "common.py")
+    for task, spec in offered.items():  # every model of the form has its class, and no other
+        assert list(code.MODELS[task]) == spec.params["model"].choices
+
+
+def test_rfdetr_reads_labels_and_names_its_metrics(tmp_path):
+    from types import SimpleNamespace
+
+    code = _load("rfdetr_common_for_test", shipped.builtin()["rfdetr"] / "common.py")
+    label = tmp_path / "a.txt"
+    label.write_text("0 0.5 0.5 0.2 0.4\n1 0.2 0.2 0.4 0.2 0.4 0.4 0.2 0.4\nbroken\n", encoding="utf-8")
+    assert code.truth_of(label, "detect")[0] == [0, 0.5, 0.5, 0.2, 0.4]
+    assert code.truth_of(label, "segment")[1] == pytest.approx([1, 0.3, 0.3, 0.2, 0.2])
+    assert code.truth_of(tmp_path / "none.txt", "detect") == []  # a background image
+
+    truth = [[0, 0.5, 0.5, 0.2, 0.2], [1, 0.2, 0.2, 0.1, 0.1]]
+    same = {"class": 0, "score": 0.9, "box": [0.51, 0.5, 0.2, 0.2]}
+    other = {"class": 1, "score": 0.8, "box": [0.8, 0.8, 0.1, 0.1]}
+    assert code.match([same, {**same, "score": 0.5}, other], truth) == (1, 1, 2)  # a second box on one object is extra
+    assert code.match([{**same, "class": 1}], truth) == (0, 2, 1)
+
+    logged = {"val/mAP_50_95": 0.5, "val/ema_mAP_50_95": 0.4, "val/segm_mAP_50": 0.3, "val/keypoint_map_50_95": 0.2}
+    logged |= {"train/loss": 4.0, "train/lr": 1e-4, "val/AP/car": 0.9, "val/recall": float("nan")}
+    wanted = {"map50_95": 0.5, "mask_map50": 0.3, "pose_map50_95": 0.2, "train_loss": 4.0, "lr": 1e-4}
+    assert code.named(logged) == wanted
+
+    model = SimpleNamespace(model_config=SimpleNamespace(resolution=384, patch_size=16, num_windows=2))
+    assert [code.input_size(model, n) for n in (0, 640, 650, 10)] == [384, 640, 640, 64]
+    assert code.task_of({"task": "segment"}) == "segment"
+    assert code.task_of({"train_params": {"model": "rfdetr-keypoint-preview"}}) == "pose"
+    assert code.device_of(SimpleNamespace(device="0,1")) == "cuda:0"  # one GPU for now
+    (tmp_path / "data.yaml").write_text("kpt_shape: [17, 3]\nnames: {0: person, 1: dog}\n", encoding="utf-8")
+    assert code.points_of(SimpleNamespace(data_dir=tmp_path, classes=["person", "dog"])) == [17, 17]  # class 0 has them too
 
 
 # ---- registering and running in-house code ---------------------------------------------
@@ -380,7 +445,7 @@ def test_init_push_and_train_an_in_house_template(hub, release, tmp_path):
     assert pushed.exit_code == 0 and "my-detector 0.1.0" in pushed.output, pushed.output
     assert _push(hub, folder).exit_code == 0  # the same content again is fine
     listed = {t["name"]: t for t in hub.get("/api/templates").json()}
-    assert set(listed) == {"yolo", "torchvision", "my-detector"}  # yolo-seg · classify: merged, hidden
+    assert set(listed) == {"yolo", "torchvision", "rfdetr", "my-detector"}  # yolo-seg · classify: merged, hidden
     assert listed["yolo"]["builtin"] is True
     mine = listed["my-detector"]
     assert (mine["title"], mine["versions"], mine["entrypoints"]) == ("My Detector", 1, ["train"])
@@ -432,10 +497,10 @@ def test_init_push_and_train_an_in_house_template(hub, release, tmp_path):
     member = {"Authorization": f"Bearer {login['token']}"}
     assert httpx.post(f"{hub.url}/api/templates", content=fmt.bundle(folder), headers=member).status_code == 403
     # everyone picks among the offered ones: a pushed version waits for an admin's trial and 허용 first
-    assert len(httpx.get(f"{hub.url}/api/templates", headers=member).json()) == 2  # yolo · torchvision
+    assert len(httpx.get(f"{hub.url}/api/templates", headers=member).json()) == 3  # yolo · torchvision · rfdetr
     assert hub.delete(f"/api/templates/{listed['yolo']['id']}").status_code == 400
     assert hub.delete(f"/api/templates/{latest['id']}").status_code == 200
-    assert [t["name"] for t in hub.get("/api/templates").json()] == ["yolo", "torchvision"]
+    assert [t["name"] for t in hub.get("/api/templates").json()] == ["yolo", "torchvision", "rfdetr"]
     assert hub.get(f"/api/runs/{run['id']}").json()["template"]["title"] == "My Detector"  # the record stays
 
     # ---- in the trash with every version: back on the list, then gone for good

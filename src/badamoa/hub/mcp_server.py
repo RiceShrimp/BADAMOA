@@ -709,7 +709,8 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
     def list_model_templates(ctx: Context, task: str = "") -> list[dict[str, Any]]:
         """학습에 쓸 수 있는 모델 템플릿과 각 템플릿의 설정 항목(params)을 반환합니다.
 
-        기본 제공: yolo · torchvision(검출), classify(분류: ResNet 등). 사내에서 등록한 것도 함께 나옵니다.
+        기본 제공: yolo · torchvision(검출 · 분할 · 분류 · 키포인트), rfdetr(검출 · 분할 · 키포인트).
+        사내에서 등록한 것도 함께 나옵니다.
         task로 detect 또는 classify만 볼 수 있습니다. 프로젝트의 task와 같은 템플릿만 그 프로젝트에서 쓸 수 있습니다.
         """
         user = user_of(ctx)

@@ -567,7 +567,7 @@ function ExportDialog({ model, onClose, onStarted }: DialogProps) {
           형식
           <select value={format} onChange={(e) => setFormat(e.target.value)}>
             <option value="onnx">ONNX — 대부분의 추론 엔진에서 사용</option>
-            <option value="torchscript">TorchScript — PyTorch(C++ 포함)에서 사용</option>
+            {model.template.name !== "rfdetr" && <option value="torchscript">TorchScript — PyTorch(C++ 포함)에서 사용</option>}
           </select>
         </label>
         <PlacePicker places={places} error={placesError} value={node} onChange={setNode} />

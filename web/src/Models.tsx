@@ -465,7 +465,7 @@ function ModelView({ modelId, isAdmin }: { modelId: string; isAdmin: boolean }) 
     window.location.hash = `#/models/project/${model.project_id}`;
   };
   const classRows = [...model.class_metrics].sort((a, b) => classScore(b) - classScore(a));
-  const info = model.info as { ultralytics?: string; torch?: string };
+  const info = model.info as { ultralytics?: string; rfdetr?: string; torch?: string };
   const metricKeys = keyMetrics(model.task);
 
   return (
@@ -583,11 +583,11 @@ function ModelView({ modelId, isAdmin }: { modelId: string; isAdmin: boolean }) 
           )}
           <dt>sha256</dt>
           <dd className="mono small">{model.sha256}</dd>
-          {info.ultralytics && (
+          {(info.ultralytics || info.rfdetr) && (
             <>
               <dt>환경</dt>
               <dd className="mono small">
-                ultralytics {info.ultralytics} · torch {info.torch}
+                {info.ultralytics ? `ultralytics ${info.ultralytics}` : `rfdetr ${info.rfdetr}`} · torch {info.torch}
               </dd>
             </>
           )}
