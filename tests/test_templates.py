@@ -385,6 +385,37 @@ def test_rfdetr_reads_labels_and_names_its_metrics(tmp_path):
     assert code.points_of(SimpleNamespace(data_dir=tmp_path, classes=["person", "dog"])) == [17, 17]  # class 0 has them too
 
 
+def test_rfdetr_trains_where_no_gpu_code_can_be_built(monkeypatch, capsys):
+    import importlib
+    import subprocess
+
+    solver = "torch_linear_assignment._triton"
+    code = _load("rfdetr_common_for_test", shipped.builtin()["rfdetr"] / "common.py")
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delitem(sys.modules, solver, raising=False)
+    tried: list[list[str]] = []
+
+    def built(status: int):
+        code.ready_to_match.cache_clear()
+        monkeypatch.setattr(code.subprocess, "run", lambda c, **_: tried.append(c) or subprocess.CompletedProcess(c, status))
+
+    built(1)
+    code.ready_to_match("cpu")  # nothing to build
+    assert not tried
+    built(0)
+    code.ready_to_match("cuda:0")
+    assert len(tried) == 1 and solver not in sys.modules and not capsys.readouterr().out
+    built(1)
+    try:
+        code.ready_to_match("cuda:0")
+        code.ready_to_match("cuda:0")  # asked once per run
+        with pytest.raises(ModuleNotFoundError) as refused:  # what the library takes for "Triton is not installed"
+            importlib.import_module(solver)
+        assert refused.value.name == solver and len(tried) == 2 and "python3-dev" in capsys.readouterr().out
+    finally:
+        sys.modules.pop(solver, None)
+
+
 # ---- registering and running in-house code ---------------------------------------------
 
 

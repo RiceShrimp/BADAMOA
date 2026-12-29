@@ -4,9 +4,12 @@ labels of an image. RF-DETR reads the YOLO layout BADAMOA writes (data.yaml, ``i
 from __future__ import annotations
 
 import contextlib
+import functools
 import io
 import math
 import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -77,6 +80,28 @@ def device_of(run) -> str:
     return "cuda:0"
 
 
+@functools.cache
+def ready_to_match(device: str) -> None:
+    """Which predictions belong to which labels is worked out on the GPU by code that Triton builds on this server when
+    it is first used: that takes a C compiler and Python's headers (``python3-dev``), and without them training stops in
+    its first step. The library has a way without Triton, with the same result, but only takes it where Triton is not
+    installed: so try Triton first, and where it cannot build, say that it is not there."""
+    if device == "cpu" or sys.platform != "linux":
+        return
+    tried = [sys.executable, "-c", "from triton.runtime.driver import driver; driver.active"]
+    try:
+        if subprocess.run(tried, capture_output=True, timeout=300).returncode == 0:
+            return
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    sys.modules["torch_linear_assignment._triton"] = None  # type: ignore[assignment]  # importing it now fails
+    print(
+        "이 서버에는 GPU용 코드를 만들 도구(C 컴파일러, 파이썬 개발용 파일)가 없어 예측과 라벨의 짝을 CPU로 맞춥니다. "
+        "결과는 같고 조금 느릴 수 있습니다. Ubuntu에서는 gcc와 python3-dev를 설치하면 GPU로 합니다.",
+        flush=True,
+    )
+
+
 def points_of(run) -> list[int]:
     """How many keypoints each class has: every class the dataset's number (``kpt_shape`` in data.yaml)."""
     import yaml
@@ -137,6 +162,7 @@ def measure(run, model, task: str, split: str, batch: int, workers: int) -> tupl
     import yaml
 
     device, data = device_of(run), run.data_dir / "data.yaml"
+    ready_to_match(device)
     before = data.read_text(encoding="utf-8")
     if split != "val":  # RF-DETR evaluates "val" and "test": any other split is evaluated as "test"
         data.write_text(yaml.safe_dump({**yaml.safe_load(before), "test": f"images/{split}"}, allow_unicode=True), "utf-8")

@@ -15,7 +15,7 @@ import warnings
 from pathlib import Path
 
 import badamoa_sdk as bm
-from common import PRIMARY, device_of, input_size, measure, named, new_model, open_model, start, task_of
+from common import PRIMARY, device_of, input_size, measure, named, new_model, open_model, ready_to_match, start, task_of
 
 
 def reporter(last: Path, primary: str):
@@ -95,6 +95,7 @@ def main() -> int:
         print(f"체크포인트에서 이어 갑니다: {resume}. 가장 좋은 모델은 지금부터의 epoch에서 고릅니다.", flush=True)
     if task == "pose":  # its first epochs do not count for the best model: 10 by default, too many for a short run
         hp = {**hp, "extra": {"skip_best_epochs": min(10, epochs // 5), **(hp.get("extra") or {})}}
+    ready_to_match(device)
     fit(
         model,
         reporter(written / "last.ckpt", PRIMARY[task]),
