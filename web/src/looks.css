@@ -128,6 +128,7 @@
   --radius: 22px;
   --gpu-fill: 42%;
   --pane: rgb(255 255 255 / 0.6);
+  --pane-dense: rgb(250 254 254 / 0.88);
   --pane-on: rgb(255 255 255 / 0.62);
   --chip: rgb(255 255 255 / 0.78);
   --rim: linear-gradient(135deg, #fff, rgb(255 255 255 / 0.35) 30%, rgb(255 255 255 / 0.2) 60%, rgb(255 255 255 / 0.95));
@@ -147,6 +148,7 @@
   --radius: 22px;
   --gpu-fill: 27%;
   --pane: rgb(5 20 27 / 0.62);
+  --pane-dense: rgb(10 25 32 / 0.88);
   --pane-on: rgb(255 255 255 / 0.17);
   --chip: rgb(4 20 27 / 0.66);
   --rim: linear-gradient(135deg, rgb(255 255 255 / 0.6), rgb(255 255 255 / 0.1) 30%, rgb(255 255 255 / 0.06) 60%, rgb(255 255 255 / 0.5));
@@ -197,16 +199,16 @@
 }
 
 /* links lie on tinted ground here, not only on white */
-:root[data-look]:not([data-look="clear"]) .content .link {
+:root[data-look]:not([data-look="clear"]) .content :is(.link, .page-crumbs a) {
   color: color-mix(in srgb, var(--accent) 80%, var(--text));
 }
-:root[data-look="liquid"] .home-block > .card-head .link {
+:root[data-look="liquid"] .content[data-restyled] :is(.link, .page-crumbs a):not(:is(.card, .data-card, .modal, .viewer) *) {
   color: color-mix(in srgb, var(--accent) 45%, var(--text));
 }
 
-/* ---- home ---- */
-/* six numbers on one sheet; the lines between them are each cell's left shadow, cut off at the edge */
-:root[data-look] .stats.six {
+/* ---- numbers and tags ---- */
+/* the numbers on one sheet; the lines between them are each cell's left shadow, cut off at the edge */
+:root[data-look] .content[data-restyled] .stats {
   gap: 14px 0;
   padding: 16px 0;
   overflow: hidden;
@@ -215,18 +217,60 @@
   background: var(--surface);
   box-shadow: var(--shadow);
 }
-:root[data-look] .stats.six .stat {
+:root[data-look] .content[data-restyled] .stats .stat {
   padding: 0 18px;
   border: 0;
   border-radius: 0;
   background: none;
   box-shadow: -1px 0 0 var(--border);
 }
-:root[data-look] .stats.six .stat-value {
+:root[data-look] .content[data-restyled] .stats .stat-value {
   margin-top: 2px;
   font-size: 26px;
   font-weight: 600;
   letter-spacing: -0.03em;
+}
+
+/* what a dataset is and which version: a tint instead of a box */
+:root[data-look] .content[data-restyled] .tag {
+  border-color: transparent;
+}
+:root[data-look] .content[data-restyled] .task-tag {
+  font-family: inherit;
+  font-weight: 550;
+}
+
+/* ---- datasets and training ---- */
+:root[data-look] .folder-chips em {
+  opacity: 1;
+}
+:root[data-look] .sort-mark {
+  opacity: 0.8;
+}
+:root[data-look] .thumb {
+  border-radius: 14px;
+}
+:root[data-look] .thumb-image {
+  border-radius: 9px;
+}
+:root[data-look] :is(.split-bar, .going-bar, .share-bar, .cell-bar, .progress-bar, .hbar-track, .hbar-track i, .cell-bar i) {
+  border-radius: 99px;
+}
+:root[data-look] .tabs {
+  gap: 4px;
+}
+:root[data-look] .tabs a.active {
+  color: var(--accent);
+  font-weight: 600;
+}
+:root:is([data-look="glass"], [data-look="liquid"]) .tabs a.active {
+  color: var(--text);
+}
+:root[data-look="liquid"] .tabs a {
+  color: var(--text);
+}
+:root[data-look] .lineage-step {
+  border-radius: 14px;
 }
 
 /* ---- nodes ---- */
@@ -343,7 +387,7 @@
   border-bottom-color: transparent;
 }
 :root:is([data-look="glass"], [data-look="liquid"]) :is(button, .btn):not(.link, .icon-btn, .look-menu button, .board-add) {
-  border-radius: 99px;
+  border-radius: 18px; /* a pill for a line of text; pictures and tiles are buttons too, and stay cards */
 }
 :root[data-look="glass"] .topbar {
   background: color-mix(in srgb, var(--bg) 60%, transparent);
@@ -413,11 +457,19 @@
   background: var(--pane-on);
   color: var(--text);
 }
-:root[data-look="liquid"] .content:is([data-page="home"], [data-page="nodes"]) :is(.card:not(.disk-alerts), .stats.six, .data-card, .board-count) {
+:root[data-look="liquid"] .content[data-restyled] :is(.card:not(.disk-alerts), .stats, .data-card, .board-count):not(:is(.modal, .viewer) *) {
   border: 1px solid transparent;
   background: linear-gradient(var(--pane), var(--pane)) padding-box, var(--sea-soft) center / cover fixed padding-box, var(--rim) border-box;
 }
-:root[data-look="liquid"] .content:is([data-page="home"], [data-page="nodes"]) .board-count {
+/* rows of numbers, curves and logs are read closely: the sea only just shows */
+:root[data-look="liquid"] .content[data-restyled] :is(.table-wrap, .epoch-chart, .chart, .eval-board, .fold, .chart-cards > .card, .draft-changes) {
+  --pane: var(--pane-dense);
+}
+:root[data-look="liquid"] .content[data-restyled] .folder-chips button.active {
+  background: var(--primary-bg);
+  color: var(--primary-text);
+}
+:root[data-look="liquid"] .content[data-restyled] .board-count {
   border-radius: 99px;
 }
 :root[data-look="liquid"] :is(.head-actions > button, .head-actions > .btn, .refresh-now > button):not(.primary, .primary-link) {
@@ -427,11 +479,10 @@
   backdrop-filter: var(--lens, blur(6px));
 }
 /* text that lies on the water itself: the screens not done yet keep a calmer ground */
-:root[data-look="liquid"] .shell:has(.content:not([data-page="home"], [data-page="nodes"])) {
+:root[data-look="liquid"] .shell:has(.content:not([data-restyled])) {
   background: linear-gradient(color-mix(in srgb, var(--bg) 82%, transparent) 0 0), var(--sea-soft) center / cover fixed;
 }
-:root[data-look="liquid"] .content[data-page="nodes"] :is(.page-head p, .board-legend),
-:root[data-look="liquid"] .content[data-page="home"] .page-head p {
+:root[data-look="liquid"] .content[data-restyled] :is(.page-head p, .board-legend) {
   color: var(--text);
 }
 :root[data-look="liquid"] .role-chip {
@@ -456,7 +507,7 @@
   --gpu-fill: 20%;
 }
 /* the rows are see-through too, but one being dragged is not */
-:root[data-look="liquid"] .content[data-page="nodes"] .sort-item:not(.dragging) > .board-row {
+:root[data-look="liquid"] .content[data-restyled] .sort-item:not(.dragging) > .board-row {
   background: none;
 }
 :root[data-look="liquid"] .gpu-tile :is(.gpu-who, .gpu-who.quiet) {
@@ -486,6 +537,7 @@
 @media (prefers-reduced-transparency: reduce) {
   :root[data-look="liquid"][data-theme] {
     --pane: var(--surface);
+    --pane-dense: var(--surface);
     --chip: var(--surface);
   }
   :root[data-look="glass"][data-theme] .sidebar {
