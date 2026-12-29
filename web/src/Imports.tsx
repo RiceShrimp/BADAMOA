@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import type { HiddenListed } from "./catalogTypes";
+import type { HiddenListed, InfoListed } from "./catalogTypes";
 import { HiddenProblems, hiddenWords } from "./HiddenList";
+import { InfoProblems } from "./ImageInfo";
 import { Icon, timeAgo } from "./ui";
 
 /** A dataset import, as the Hub tracks it: it keeps going whatever screen is open. */
@@ -32,6 +33,8 @@ export interface ImportInfo {
   } | null;
   /** Ended: the places to hide it put in, and what of the folder's list it did not. */
   hidden?: HiddenListed | null;
+  /** Ended: what the folder's list of cameras, sites … gave, and what of it did not fit. */
+  info?: InfoListed | null;
   step_started_at: string | null;
   /** Of the images read and sent so far. */
   bytes: number;
@@ -234,6 +237,7 @@ export function ImportProgress({ info, compact = false }: { info: ImportInfo; co
         {info.status === "paused" && <PausedActions info={info} />}
       </div>
       {info.status === "done" && <HiddenProblems said={info.hidden} />}
+      {info.status === "done" && <InfoProblems said={info.info} />}
       {info.status === "done" && (info.video?.skipped?.length ?? 0) > 0 && (
         <details className="video-bad small">
           <summary>뺀 영상과 이유</summary>

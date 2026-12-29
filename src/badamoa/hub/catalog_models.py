@@ -106,6 +106,8 @@ class Item(Base):
     camera: Mapped[str] = mapped_column(String(1024), default="")
     # when in that video, in milliseconds (none: not taken from a video)
     frame_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # when the image was taken, by the clock where it was (a list says so: ``image_info``)
+    taken_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     location_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     rel_path: Mapped[str] = mapped_column(String(1024), default="")
     # the file's modification time when registered (ns; 0 not known): with the path and size, a later import of a
@@ -133,6 +135,8 @@ class LabelRevision(Base):
     label_space_id: Mapped[str] = mapped_column(String(32))
     # import:<batch> | human:<name> (fixed on screen) | classes:<version> | autolabel:<model>
     source: Mapped[str] = mapped_column(String(255), default="")
+    # where imported labels came from before that, in the words of whoever made the list (``image_info``)
+    origin: Mapped[str] = mapped_column(String(255), default="")
     # labelled | background (looked at, nothing to find) | unlabelled (nobody has looked yet)
     state: Mapped[str] = mapped_column(String(12))
     box_count: Mapped[int] = mapped_column(Integer, default=0)
@@ -195,6 +199,9 @@ class Release(Base):
     # The statistics tab's image sizes and box spread, kept once computed (``overview.release_charts``):
     # {"key": what they were computed for, "sizes": …, "boxes": …}
     charts: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    # How a version put together by a rule was: which versions, how many of each, the seed and what came of it
+    # (``mixes``); {} for any other
+    recipe: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     # 검수 when a work in progress became this version: problems before and after, what was fixed or let be
     review: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     batch_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
@@ -220,6 +227,20 @@ class ReleaseItem(Base):
     revision_id: Mapped[int] = mapped_column(Integer)
     state: Mapped[str] = mapped_column(String(12))
     box_count: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class MixFix(Base):
+    """An image whose labels were changed in a version picked by a rule (``mixes``) rather than in the dataset it was
+    picked from: its labels there (``revision_id``) and those the dataset had (``was_id``). Kept with every later version
+    of the dataset until the labels are in that dataset's own version, so applying the rule again loses none."""
+
+    __tablename__ = "mix_fixes"
+    __table_args__ = (Index("ix_mix_fixes_item", "item_id"),)
+
+    release_id: Mapped[str] = mapped_column(ForeignKey("releases.id", ondelete="CASCADE"), primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id", ondelete="CASCADE"), primary_key=True)
+    revision_id: Mapped[int] = mapped_column(Integer)
+    was_id: Mapped[int] = mapped_column(Integer)
 
 
 class EmbeddingPart(Base):
@@ -270,7 +291,8 @@ class ItemPrediction(Base):
     missed: Mapped[int] = mapped_column(Integer, default=0)
     extra: Mapped[int] = mapped_column(Integer, default=0)
     reclass: Mapped[int] = mapped_column(Integer, default=0)  # labels whose class the model is sure is another
-    wrong: Mapped[int] = mapped_column(Integer, default=0)  # missed + extra + reclass
+    shifted: Mapped[int] = mapped_column(Integer, default=0)  # labels whose box is off the model's of the same object
+    wrong: Mapped[int] = mapped_column(Integer, default=0)  # missed + extra + reclass + shifted
     # The same before any threshold (``checks.judge``): the surest prediction no label has, the surest of another
     # class than its label, the biggest label nothing touches (a share of the image); 0 when none. Counting at any
     # threshold is then one query (검수's 확신도 · 최소 크기)
@@ -280,8 +302,22 @@ class ItemPrediction(Base):
     # the least the nearest prediction overlapped any label paired with none (IoU; 1 when every label is paired):
     # 물체가 없을 수 있는 라벨 at any IoU threshold is one query
     missed_near: Mapped[float] = mapped_column(Float, default=1.0)
+    # the least a label's box overlapped the model's of the same object (1 when none is off), and apart from those,
+    # the least where one box lies in the other: 박스가 어긋난 라벨 at any threshold is one query
+    box_near: Mapped[float] = mapped_column(Float, default=1.0)
+    box_inside: Mapped[float] = mapped_column(Float, default=1.0)
     labels: Mapped[list[list[float]]] = mapped_column(JSON, default=list)
     scores: Mapped[list[float]] = mapped_column(JSON, default=list)
+
+
+class CheckCurve(Base):
+    """How often an evaluation's predictions were right, by score (``checks.recommend``): counts per hundredth of the
+    score and the labels there were to find, so 검수 can say which threshold suits the model."""
+
+    __tablename__ = "check_curves"
+
+    op_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
 
 
 class LabelSet(Base):

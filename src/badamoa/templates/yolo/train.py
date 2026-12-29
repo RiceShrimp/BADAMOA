@@ -74,7 +74,9 @@ def model_for(name: str, task: str) -> str:
 
 
 def emit(event: str, **data) -> None:
-    print("@@badamoa " + json.dumps({"event": event, **data}), flush=True)
+    # in one piece: print() puts out a line and its end one after the other, and another thread's may come between
+    sys.stdout.write("@@badamoa " + json.dumps({"event": event, **data}) + "\n")
+    sys.stdout.flush()
 
 
 def clean(metrics: dict) -> dict[str, float]:
@@ -258,8 +260,8 @@ class Samples:
             torch.cuda.empty_cache()
 
 
-def continue_here(checkpoint: Path, out: Path) -> Path:
-    """A copy of the checkpoint that writes into this run's folder.
+def continue_here(checkpoint: Path, out: Path) -> tuple[Path, int]:
+    """A copy of the checkpoint that writes into this run's folder, and the first epoch the best model may be of.
 
     An Ultralytics checkpoint remembers the folder it was written in and a resumed run goes on
     writing there: a folder of another job, possibly on another server. The copy points at ``out``.
@@ -268,7 +270,7 @@ def continue_here(checkpoint: Path, out: Path) -> Path:
 
     state = torch.load(checkpoint, map_location="cpu", weights_only=False)
     settings = state.get("train_args") or {}
-    before = Path(str(settings.get("save_dir") or ""))
+    before, since = Path(str(settings.get("save_dir") or "")), 1
     target = out / "train"
     settings.update(project=str(out), name="train", save_dir=str(target))
     state["train_args"] = settings
@@ -284,9 +286,10 @@ def continue_here(checkpoint: Path, out: Path) -> Path:
     if not (target / "weights" / "best.pt").is_file():
         # The best weights so far are gone with that folder: the best of the epochs trained from here on counts.
         state["best_fitness"] = None
+        since = int(state.get("epoch", -1)) + 2
     moved = out.parent / "resume.pt"
     torch.save(state, moved)
-    return moved
+    return moved, since
 
 
 def main(argv: list[str]) -> int:
@@ -323,7 +326,11 @@ def main(argv: list[str]) -> int:
     if resuming:
         print(f"체크포인트에서 이어 갑니다: {last}")
         # The interrupted run's checkpoint carries its epoch, optimizer state and settings.
-        weights = str(continue_here(last, Path(cfg["out"])))
+        moved, since = continue_here(last, Path(cfg["out"]))
+        weights = str(moved)
+        emit("info", best_since=since)
+        if since > 1:
+            print(f"끊기기 전의 가장 좋은 모델은 이 서버에 없어, 가장 좋은 모델은 epoch {since}부터 고릅니다.", flush=True)
     model = YOLO(weights)
     samples = Samples(int(params.get("samples", 16)), Path(cfg["out"]), params.get("imgsz", 640), device, task)
 

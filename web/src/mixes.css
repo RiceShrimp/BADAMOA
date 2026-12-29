@@ -1,0 +1,104 @@
+/* 학습 재료 · 이름 거르기 · 이미지 정보 넣기 */
+.name-filter .class-filter-panel {
+  width: 320px;
+}
+.name-filter .class-filter-panel > input {
+  width: 100%;
+  min-width: 0;
+}
+.name-filter .class-filter-list .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mix-card {
+  padding: 0;
+}
+.mix-table td {
+  vertical-align: top;
+}
+.mix-table th,
+.mix-table td {
+  padding: 8px 10px;
+}
+.mix-table input[type="number"] {
+  display: block;
+  width: 104px;
+  min-width: 104px;
+  margin: 0;
+  height: 34px;
+}
+.mix-table input[type="checkbox"] {
+  margin: 9px 0 0;
+}
+.mix-table td:nth-child(2) > .small {
+  min-width: 70px;
+}
+.mix-table select {
+  max-width: 150px;
+}
+.mix-table tr.off strong {
+  font-weight: 500;
+}
+.mix-table .mix-got {
+  min-width: 220px;
+}
+.mix-table .mix-every td {
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+/* the list of names drops down over the table: it must not be cut off at the table's edge */
+.mix-card .table-wrap:has(.class-filter-panel) {
+  overflow: visible;
+}
+.mix-details {
+  display: grid;
+  gap: 10px;
+}
+.mix-takes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+}
+.mix-into {
+  margin-top: 14px;
+}
+.mix-note {
+  margin-top: 8px;
+}
+.recipe-card summary .badge {
+  margin-left: 8px;
+}
+.recipe-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.put-info-steps {
+  display: grid;
+  gap: 4px;
+  padding-left: 18px;
+}
+.mix-fixes {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+.mix-fixes .inline-select select {
+  width: auto;
+  max-width: none;
+}
+.mix-fixes .inline-select span {
+  min-width: 70px;
+}
+.mix-fixes ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.mix-notice {
+  font-weight: 400;
+}

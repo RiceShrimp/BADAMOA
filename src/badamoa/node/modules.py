@@ -20,7 +20,6 @@ import signal
 import subprocess
 import sys
 import threading
-import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from itertools import islice
@@ -33,7 +32,7 @@ import psutil
 from badamoa.core import modules as module_format
 
 from . import cache as image_cache
-from . import envs, places, trainer
+from . import envs, output, places, trainer
 
 EVENT_PREFIX = "@@module "
 REPORT_EVERY_S = 1.0
@@ -315,27 +314,13 @@ def _follow(proc: subprocess.Popen, reporter: _Reporter | None, wanted: str) -> 
     def read() -> None:
         nonlocal problem
         assert proc.stdout is not None
-        shown = 0.0
-        for raw in proc.stdout:
-            line = trainer.ANSI.sub("", raw).rstrip()
-            if not line.startswith(EVENT_PREFIX):
-                if not line.strip():
-                    continue
-                if trainer.PROGRESS.search(line) and "100%" not in line:  # a bar redrawn many times a second
-                    if time.monotonic() - shown < trainer.PROGRESS_EVERY_S:
-                        continue
-                    shown = time.monotonic()
-                last.append(line)
-                del last[:-LAST_LINES]
-                print(line, flush=True)
-                continue
-            try:
-                event = json.loads(line[len(EVENT_PREFIX) :])
-            except ValueError:
-                print(f"읽을 수 없는 이벤트를 건너뜁니다: {line[:200]}", flush=True)
-                continue
-            if not isinstance(event, dict):
-                continue
+
+        def show(line: str) -> None:
+            last.append(line)
+            del last[:-LAST_LINES]
+            print(line, flush=True)
+
+        for event in output.Output(EVENT_PREFIX, show).events(proc.stdout):
             kind = event.pop("event", "")
             if kind == wanted:
                 said.clear()

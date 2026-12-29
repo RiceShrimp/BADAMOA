@@ -35,6 +35,7 @@ from . import (
     infer,
     labeling,
     lineage,
+    mixes,
     node_data,
     pipelines,
     qa,
@@ -448,6 +449,48 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
                 via="mcp",
             )
 
+    @mcp.tool(title="학습 재료 고르기", annotations=WRITE)
+    @guarded
+    def mix_datasets(
+        ctx: Context,
+        project_id: str = "",
+        recipe: dict[str, Any] | None = None,
+        dataset: str = "",
+        again: str = "",
+        version: str = "",
+        note: str = "",
+        edits: str = "sources",
+        overlaps: str = "here",
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """여러 데이터셋에서 정한 만큼 골라 학습할 새 릴리스 하나를 만듭니다. 규칙은 릴리스에 남습니다(get_release의 recipe).
+
+        다시 만들 때(재료의 라벨을 고쳐 새 버전이 생긴 뒤): again에 규칙으로 만든 릴리스 id를 넣으면 같은 규칙을 재료의
+        지금 최신 버전에 적용합니다. version을 비우면 다음 번호입니다. project_id · recipe · dataset은 쓰지 않습니다.
+        처음 만들 때: recipe = {"seed": 0, "sources": [{"dataset": 데이터셋 id, "release": ""(최신) 또는 릴리스 id,
+        "limits": {"train": {"images": 최대 장수, "per_camera": 카메라마다 최대}, "val": {...}}, "background": train의 배경
+        비율 최대(0~1), "filter": {"camera": [...], "site": [...], "label_source": [...], "class_id", "state", "q"},
+        "takes": {"train": "train", "val": "val"}}]}. 한도를 비우면 제한 없음이고, 카메라마다 고르게 고릅니다. takes를
+        비우면 train · val은 그대로, test는 넣지 않습니다. 다른 재료의 val · test에 있는 이미지는 train에 넣지 않습니다.
+        dataset은 담을 데이터셋의 이름입니다(재료와 달라야 함). dry_run=true면 만들지 않고 데이터셋마다 몇 장을 고르는지,
+        앞 버전과 무엇이 다른지, 알아 둘 것(notes)만 반환합니다. 먼저 dry_run으로 보여 주고 만드세요.
+        고른 데이터셋의 버전에서 사람이 라벨을 고쳤으면 결과의 edits에 몇 장인지와 어떻게 되는지(words)가 있습니다.
+        꼭 사용자에게 알리세요. edits: "sources"(기본: 새 버전에 쓰고, 원래 데이터셋의 작업 중에도 넣음) |
+        "keep"(새 버전에만) | "drop"(쓰지 않음). overlaps(원래 데이터셋에서도 그 뒤에 바뀐 이미지):
+        "here"(기본: 새 버전에만 고친 라벨, 원래 것은 그대로) | "sources"(원래 데이터셋의 라벨) |
+        "put"(고친 라벨을 둘 다에). 기본이 아닌 것은 사용자가 정했을 때만 쓰세요.
+        """
+        user = user_of(ctx)
+        with hub.db.session() as db:
+            if again:
+                return mixes.again(
+                    db, user, again, version=version, note=note, edits=edits, overlaps=overlaps, dry_run=dry_run, via="mcp"
+                )
+            return mixes.make(
+                db, user, project_id, recipe or {}, dataset=dataset, version=version, note=note, edits=edits,
+                overlaps=overlaps, dry_run=dry_run, via="mcp",
+            )  # fmt: skip
+
     @mcp.tool(title="데이터셋 가져오기", annotations=WRITE)
     @guarded
     def import_dataset(
@@ -463,6 +506,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         unlabelled: str = "auto",
         classes: list[str] | None = None,
         video: dict[str, Any] | None = None,
+        skip_info: bool = False,
     ) -> dict[str, Any]:
         """노드에 있는 YOLO/COCO 형식 폴더를 복사 없이 새 릴리스로 등록합니다. 영상 폴더는 이미지를 뽑아 등록합니다.
 
@@ -478,6 +522,8 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         파일이 하나도 없으면 아직 안 함, 아니면 배경). classes: 클래스 이름이 없는 폴더(라벨할 이미지)에 쓸 클래스 목록.
         폴더 맨 위에 hidden.json이 있으면 가릴 곳으로 넣습니다: {"images": {"images/train/a.jpg": [{"class": "car" 또는 null,
         "box": [cx, cy, w, h](0~1)}]}}. 넣은 수와 넣지 못한 것은 작업의 result.hidden에 있습니다.
+        image_info.csv가 있으면 이미지마다의 카메라 · 사이트 · 찍은 때 · 라벨 출처도 넣습니다(result.info).
+        그 파일이 잘못되어 가져오기가 멈추는데 폴더를 고칠 수 없으면 skip_info=true로 빼고 가져옵니다.
         작업을 반환하므로 wait_for_job으로 완료를 기다린 뒤 result.release_id를 get_release로 확인하세요.
         """
         user = user_of(ctx)
@@ -496,6 +542,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
                 unlabelled=unlabelled,
                 classes=classes,
                 video=video,
+                skip_info=skip_info,
                 via="mcp",
             )
             return services.job_view(db, hub.settings, job)
@@ -519,6 +566,11 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         offset: int = 0,
         limit: int = 50,
         hidden: str = "",
+        conf: float | None = None,
+        reclass_conf: float | None = None,
+        missed_iou: float | None = None,
+        box_iou: float | None = None,
+        box_inside: bool = True,
     ) -> dict[str, Any]:
         """릴리스의 이미지와 라벨(박스는 [클래스, cx, cy, w, h] — 이미지 크기에 대한 비율)을 페이지로 반환합니다.
 
@@ -527,7 +579,10 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         어긋난 것(놓친 라벨 + 라벨에 없는 예측)이 많은 순서로, 이미지마다 check {found, missed, extra}. 이미지 하나의 전체
         라벨과 고칠 수 있는지는 get_release_item으로 봅니다. check(또는 suspect + mistake)로 볼 때 "문제 없음"으로 둔
         이미지는 빠지고, let_be=true면 그것만 나옵니다. hidden: yes면 가릴 곳(학습에서 회색으로 칠할 자리)이 있는 이미지만,
-        no면 없는 이미지만. 이미지의 hidden이 그 자리입니다.
+        no면 없는 이미지만. 이미지의 hidden이 그 자리입니다. mistake로 볼 때의 기준: conf(extra) · reclass_conf(reclass) ·
+        missed_iou(missed) · box_iou(shifted), 안 주면 기본값. shifted의 qa에는 라벨 번호(boxes)마다 같은 물체의 예측
+        박스(predicted)와 겹친 정도(ious), 한쪽이 다른 쪽 안에 있는지(inside: 1 예측이 라벨 안, 2 라벨이 예측 안)가
+        있습니다. inside는 가려진 물체를 그리는 기준이 다른 것일 수 있고, box_inside=false면 빼고 봅니다.
         """
         user_of(ctx)
         with hub.db.session() as db:
@@ -535,26 +590,44 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
                 db, hub.settings, release_id, split=split, state=state, class_id=class_id, q=q, edited=edited,
                 suspect=suspect, label_set=label_set, part=part, check=check, mistake=mistake, let_be=let_be,
                 offset=offset, limit=limit, hidden=hidden,
+                counting=checks.rule(conf, None, reclass_conf, missed_iou, box_iou, box_inside),
             )
 
     @mcp.tool(title="검수: 미라벨 · 오라벨 찾기", annotations=READ_ONLY)
     @guarded
-    def get_label_checks(release_id: str, ctx: Context) -> dict[str, Any]:
+    def get_label_checks(
+        release_id: str,
+        ctx: Context,
+        conf: float | None = None,
+        reclass_conf: float | None = None,
+        missed_iou: float | None = None,
+        box_iou: float | None = None,
+        box_inside: bool = True,
+    ) -> dict[str, Any]:
         """릴리스의 라벨 검사 결과: 규칙 검사(unlabelled 라벨 안 한 이미지, duplicate 같은 물체에 박스 둘, class_overlap 한
         물체에 클래스 둘, rare_class 드문 클래스, tiny 아주 작은 박스, huge 이미지를 거의 덮는 박스)마다 이미지 수, 그리고
-        평가한 모델마다 extra(라벨이 없는 물체) · missed(물체가 없을 수 있는 라벨) 이미지 수. 이미지는 list_release_items의
-        check=<검사 id>, 또는 suspect=<평가 id> + mistake=extra|missed로 봅니다. "문제 없음"으로 둔 이미지는 세지 않고
-        따로 let_be(규칙) · extra_let_be · missed_let_be(모델)로 셉니다."""
+        평가한 모델마다 extra(라벨이 없는 물체) · missed(물체가 없을 수 있는 라벨) · reclass(클래스가 다를 수 있는 라벨) ·
+        shifted(박스가 어긋난 라벨: 라벨과 예측이 같은 물체인데 위치나 크기가 다름) 이미지 수. 이미지는 list_release_items의
+        check=<검사 id>, 또는 suspect=<평가 id> + mistake=extra|missed|reclass|shifted로 봅니다. "문제 없음"으로 둔 이미지는
+        세지 않고 따로 let_be(규칙) · extra_let_be 등(모델)으로 셉니다. 기준은 conf(extra) · reclass_conf · missed_iou ·
+        box_iou(shifted)로 바꿉니다. 점수의 뜻은 모델마다 다릅니다: 평가마다 precision.best가 이 모델에 맞는 확신도 추천값
+        {conf, precision(그 값 이상인 예측이 라벨과 맞은 비율), recall(찾은 라벨의 비율)}이니 conf · reclass_conf에 쓰세요.
+        라벨이 덜 달린 데이터에서는 precision이 실제보다 낮게 나옵니다(sparse=true면 그럴 가능성이 큼)."""
         user_of(ctx)
         with hub.db.session() as db:
-            return qa.summary(db, catalog.get_release(db, release_id))
+            counting = checks.rule(conf, None, reclass_conf, missed_iou, box_iou, box_inside)
+            found = qa.summary(db, catalog.get_release(db, release_id), counting)
+            for evaluation in found["evaluations"]:
+                evaluation["precision"].pop("points")  # the whole curve: for the screen's slider
+            return found
 
     @mcp.tool(title="검수: 문제 없음으로 두기", annotations=WRITE)
     @guarded
     def let_be_label_check(
         release_id: str, item_id: int, check: str, ctx: Context, note: str = "", undo: bool = False
     ) -> dict[str, Any]:
-        """검사에 걸린 이미지의 라벨이 맞다고(문제 없음) 남깁니다. check: 규칙 검사 id 또는 extra | missed(모델).
+        """검사에 걸린 이미지의 라벨이 맞다고(문제 없음) 남깁니다. check: 규칙 검사 id 또는
+        extra | missed | reclass | shifted(모델).
         그 이미지의 라벨이 그대로인 동안 다음 버전에서도 세지 않고, 라벨이 바뀌면 다시 셉니다. undo=true면 되돌립니다."""
         user = user_of(ctx)
         with hub.db.session() as db:

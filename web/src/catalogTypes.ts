@@ -18,6 +18,7 @@ export interface TreeRelease {
   label_space: string;
   created_at: string;
   deleted_at: string | null;
+  mixed?: boolean; // 학습 재료: picked from other datasets by a rule
   edited?: number; // the work in progress: how many images it changed
   review?: { recorded: boolean; open: number | null } | null; // 검수: a record kept on confirming, flagged images left
 }
@@ -63,6 +64,83 @@ export interface HiddenListed {
   not_read?: string; // the node's version, too old to read a list
 }
 
+/** What became of a folder's list of cameras, sites … (image_info.csv) when it was imported, or of one put onto a version. */
+export interface InfoListed {
+  images?: number; // that got something of it
+  rows?: number;
+  words?: string[]; // what did not fit, a line each
+  not_read?: string; // the node's version, too old to read a list
+}
+
+/** What a mix (학습 재료) took of one dataset. */
+export interface MixSource {
+  dataset: string;
+  name: string;
+  release: string;
+  version: string;
+  newest: boolean; // the rule takes the newest version (else this one for good)
+  from: Record<string, number>; // images there were to pick from, by the split they go to
+  taken: Record<string, number>;
+  background?: number; // of those for training, with nothing to find in them
+  cameras: number;
+  no_camera?: number; // of no camera known: not held to the limit of a camera
+  left: Record<string, number>;
+}
+
+/** The rule of one dataset, as the Hub takes it. */
+export interface MixRule {
+  dataset: string;
+  release?: string; // "" the newest version
+  filter?: Record<string, string | string[]>;
+  takes?: Record<string, string>; // its split → the split it goes to
+  limits?: Record<string, { images?: number; per_camera?: number }>;
+  background?: number;
+}
+
+export interface MixAgainst {
+  release: string;
+  version: string;
+  added: number;
+  removed: number;
+  relabelled: number;
+}
+
+/** Labels fixed in the versions of a mix itself, and what becomes of them (``words``, as asked for). */
+export interface MixEdits {
+  release: string; // the version they are in
+  version: string;
+  images: number;
+  put: number; // can go into the dataset the image is from …
+  going: number; // … and do, as asked for
+  waiting: number; // in its work in progress already
+  overlap: number; // its labels were changed there too
+  blocked: number;
+  kept: number;
+  cannot: number; // of a class the datasets have not
+  words: string[];
+}
+
+export interface MixOutcome {
+  items: number;
+  background?: { images: number; of: number }; // of those for training
+  edits?: MixEdits;
+  boxes: number;
+  splits: Record<string, number>;
+  sources: MixSource[];
+  notes?: string[];
+  against?: MixAgainst;
+  release_id?: string;
+}
+
+/** On a version made by a rule: the rule, and what came of it. */
+export interface MixRecipe {
+  seed: number;
+  sources: (MixSource & { rule: MixRule; gone: boolean; newer: { id: string; version: string; created_at: string } | null })[];
+  against?: MixAgainst | null;
+  from?: { release: string; version: string; gone: boolean } | null; // not the rule's own: made from that one, by hand
+  fixed?: number; // images whose labels were fixed here, not (yet) in the dataset they are from
+}
+
 export interface ReleaseStats {
   items?: number;
   bytes?: number;
@@ -85,6 +163,8 @@ export interface ReleaseStats {
   };
   hidden?: { items: number; places: number }; // images with places to hide (none: left out)
   hidden_list?: HiddenListed; // of an import: what the folder's hidden.json gave
+  info_list?: InfoListed; // of an import: what the folder's image_info.csv gave
+  label_sources?: Record<string, number>; // where imported labels came from, as their list says: images of each
   partial?: number; // images labelled for some of the classes only: trainings leave them out
 }
 
@@ -114,6 +194,7 @@ export interface ReleaseInfo {
   task: string; // the dataset's
   label_space: { id: string; name: string; classes: LabelClass[] };
   base: { id: string; version: string } | null;
+  recipe?: MixRecipe | null; // 학습 재료: made by a rule from several datasets
   stats: ReleaseStats;
   siblings: { id: string; version: string }[];
   draft: DraftInfo | null; // the dataset's work in progress, whichever version is open
@@ -134,13 +215,26 @@ export interface GridItem {
   pred?: { labels: number[][]; scores: number[] }; // what the run picked over the grid predicted for it
   fixed?: boolean; // changed in the work in progress
   change?: ChangeCounts & { hidden?: number }; // how: labels added, removed, moved, reclassed against the base version
-  check?: { found: number; missed: number; extra: number; reclass?: number }; // sorted by an evaluation: its mistakes on this image
+  check?: { found: number; missed: number; extra: number; reclass?: number; shifted?: number }; // sorted by an evaluation: its mistakes on this image
   set?: { state: SetState; note: string; part: number }; // in a labeling set: how far it got
-  // flagged by a label check (검수): which labels, why; for 라벨이 없는 물체 the model's boxes and how sure
-  qa?: { check: string; boxes: number[]; note: string; predicted?: number[][]; scores?: number[] };
+  // flagged by a label check (검수): which labels, why
+  qa?: { check: string } & Flagged;
   // several checks picked (검수): the same by each that found something here, by "rule:<check>" / "model:<mistake>"
-  qa_by?: Record<string, { boxes: number[]; note: string; predicted?: number[][]; scores?: number[] }>;
+  qa_by?: Record<string, Flagged>;
   let_be?: { note: string; by: string | null; at: string }; // judged right for the check in play ("문제 없음")
+}
+
+/** What a check found on an image: labels (indices) and why; for 라벨이 없는 물체 the model's boxes (``predicted``) and how
+ * sure; for 박스가 어긋난 라벨 both, in one order: each label with the prediction of the same object, how far they overlap
+ * and which lies in the other (0 neither, 1 the prediction in the label, 2 the label in the prediction). */
+export interface Flagged {
+  boxes: number[];
+  note: string;
+  predicted?: number[][];
+  scores?: number[];
+  ious?: number[];
+  inside?: number[];
+  covers?: boolean[]; // the prediction takes in another labelled object too: no box to put in the label's place
 }
 
 export type SetState = "todo" | "labelled" | "approved" | "rejected";
@@ -260,10 +354,12 @@ export interface PredictionRun {
   images?: number; // how many images it predicted (the version's list)
   labels?: number[][]; // what it predicted for one image (an image's list)
   scores?: number[];
+  same?: [number, number][]; // (prediction, label): its object is labelled, however little the boxes overlap
   found?: number;
   missed?: number;
   extra?: number;
   reclass?: number; // labels whose class the model is sure is another
+  shifted?: number; // labels whose box is off the model's of the same object
 }
 
 /** A run as the screens name it: od-yolo11n v3 · 평가(val) · 11/19, or … · 오토라벨 · 1차 묶음 · 11/19. */
@@ -288,6 +384,7 @@ export interface Revision {
   state: string;
   box_count: number;
   source: string;
+  origin?: string; // imported: where the labels came from before that, as the folder's list says
   created_at: string;
   label_space: { id: string; name: string; classes: number };
   labelled_classes: string[];
@@ -307,6 +404,7 @@ export interface ItemDetail {
   camera: string;
   frame_ms?: number | null; // taken from a video (camera: which): when in it, in milliseconds
   frame_at?: string; // the same as "1:23"; "" for an image of no video
+  taken_at?: string; // when it was taken, a wall clock's time; "" not known
   rel_path: string;
   split: string;
   revision_id: number;
@@ -325,6 +423,7 @@ export interface ItemDetail {
 export interface ItemEdit {
   allowed: boolean;
   reason: string;
+  home?: { id: string; name: string } | null; // of a version picked by a rule: the dataset the image is from
   latest: { id: string; version: string } | null;
   draft_id: string | null;
   classes?: LabelClass[]; // to label with: the work in progress may have more than this version

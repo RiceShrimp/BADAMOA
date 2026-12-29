@@ -116,6 +116,8 @@ BUILTIN_JOB_TYPES: dict[str, JobTypeSpec] = {
                     "resume": {"type": "string", "default": ""},
                     # read every file, even those the project holds unchanged (same path, size and modification time)
                     "full_read": {"type": "boolean", "default": False},
+                    # leave the folder's list of cameras, sites … alone (one that cannot be read stops the import)
+                    "skip_info": {"type": "boolean", "default": False},
                     # a folder of videos: every, skip_same, max_frames, start, end (``badamoa.video.DEFAULTS``)
                     "video": {"type": "object"},
                 },

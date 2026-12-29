@@ -255,6 +255,7 @@ else:                                    # predict: 테스트
 | `bm.epoch(epoch, epochs, 지표)` | epoch 단위로 지표와 진행을 한 번에 |
 | `bm.progress(현재, 전체)` | 진행률 |
 | `bm.save_checkpoint(경로, epoch=)` | 이어서 하기용 체크포인트 (`resume = true`일 때) |
+| `bm.info(best_since=epoch)` | (선택) 이어서 하는 학습에서, 가장 좋은 모델을 고르는 첫 epoch. 끊기기 전의 가장 좋은 모델까지 함께 견주면 1. 실행 화면에 나옵니다 |
 | `bm.log_model(가중치, classes=)` | 모델로 등록할 가중치 (클래스별 지표를 함께 넘길 수 있음) |
 | `bm.log_artifact(경로, name=)` | 파일 → 실행 화면의 "산출물" |
 | `bm.log_image(경로, key=, step=, caption=)` | 단계별 그림 → 단계를 넘기며 봄 |
@@ -265,7 +266,7 @@ else:                                    # predict: 테스트
 | `bm.finish(지표, **결과)` | 끝 (모든 진입점에서 필수) |
 | `bm.lightning_callback()` · `bm.hf_callback()` | Lightning · HF Trainer용 콜백 |
 
-동작 방식: SDK는 표준 출력에 `@@badamoa {JSON}` 한 줄을 씁니다. 네트워크도 토큰도 쓰지 않으므로 가상환경 · Docker · 서버의 기존 환경 어디서나 같은 코드가 돌고, MOA 밖에서 그냥 실행하면 선언한 기본값으로 돕니다.
+동작 방식: SDK는 표준 출력에 `@@badamoa {JSON}` 한 줄을 씁니다. 네트워크도 토큰도 쓰지 않으므로 가상환경 · Docker · 서버의 기존 환경 어디서나 같은 코드가 돌고, MOA 밖에서 그냥 실행하면 선언한 기본값으로 돕니다. 진행 막대가 줄을 끝내지 않은 자리에 이어 써도 읽고, 내용이 깨져 읽지 못한 기록은 작업 로그에 알립니다.
 
 ## 8. 확인하기
 

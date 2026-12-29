@@ -18,6 +18,7 @@ import hashlib
 import json
 import threading
 import time
+import uuid
 from collections import Counter
 from typing import Any
 
@@ -60,6 +61,8 @@ CHECKS: dict[str, dict[str, str]] = {
 }
 RARE = 2
 CHUNK = 2000
+STEP = 5000  # rows written before others get their turn
+WRITING = "writing:"  # in place of a run's fingerprint while its results are being written
 RULES = "4"  # bumped when what the checks find or how they word it changes: results are worked out again
 
 # The box checks a threshold decides. ``QaResult`` keeps what they find at ``DEFAULTS`` (boards, labeling sets,
@@ -258,7 +261,7 @@ def run(db: Session, release: Release) -> QaRun:
     """Run the rule checks on the release's labels (again only when they changed); how far they got is told by
     ``progress`` meanwhile. The same version being checked already (the Hub's background loop, another request)
     is waited for, and its result read, rather than checked twice at once."""
-    release_id = release.id
+    release_id, waited = release.id, False
     while True:
         with _RUNNING_LOCK:
             other = _RUNNING.get(release_id)
@@ -267,7 +270,10 @@ def run(db: Session, release: Release) -> QaRun:
                 _RUNNING[release_id] = mine
                 break
         other["over"].wait()
+        waited = True
     try:
+        if waited and not db.in_nested_transaction():
+            db.commit()  # what this session reads from here on includes what the other one kept
         return _run(db, release, mine)
     finally:
         with _RUNNING_LOCK:
@@ -278,7 +284,7 @@ def run(db: Session, release: Release) -> QaRun:
 
 def _run(db: Session, release: Release, mine: dict[str, Any]) -> QaRun:
     fingerprint = _fingerprint(db, release)
-    done = db.get(QaRun, release.id)
+    done = db.get(QaRun, release.id, populate_existing=True)
     if done is not None and done.fingerprint == fingerprint:
         return done
     task = catalog.release_task(db, release)
@@ -348,34 +354,83 @@ def _run(db: Session, release: Release, mine: dict[str, Any]) -> QaRun:
         last = rows[-1][0]
         mine["done"] += len(rows)
     mine["step"] = "write"
-    # one writer at a time: what another run of this version kept meanwhile (a request ending after its own
-    # check, another Hub process) is read again here, and kept as it is when it was made from the same labels
-    write_lock(db)
-    done = db.execute(
-        select(QaRun).where(QaRun.release_id == release.id).execution_options(populate_existing=True)
-    ).scalar_one_or_none()
+    waited = [{"release_id": release.id, "check": "unlabelled", "item_id": i, "boxes": [], "note": ""} for i in waiting]
+    kept = {check: counts[check] for check in CHECKS}
+    return _write(db, release.id, fingerprint, kept, {QaScore: scored, QaResult: waited + flagged})
+
+
+def _write(
+    db: Session, release_id: str, fingerprint: str, counts: dict[str, int], rows: dict[Any, list[dict[str, Any]]]
+) -> QaRun:
+    """Keep what a run found, a step at a time: on several hundred thousand images with something to say of each,
+    one transaction kept every other write of the Hub waiting until it failed ("database is locked"). Until the last
+    step the run is marked as being written (``WRITING``): nobody takes it for done, and one a Hub that stopped left
+    half-written is made again.
+
+    One writer at a time: what another run of this version kept meanwhile (a request ending after its own check,
+    another Hub process) is read again here, and kept as it is when it was made from the same labels. Inside a
+    savepoint (a pipeline's confirm) it is all one step."""
+    mine, in_steps = f"{WRITING}{uuid.uuid4().hex}", not db.in_nested_transaction()
+
+    def look() -> QaRun | None:
+        write_lock(db)
+        found = select(QaRun).where(QaRun.release_id == release_id).execution_options(populate_existing=True)
+        return db.execute(found).scalar_one_or_none()
+
+    done = look()
     if done is not None and done.fingerprint == fingerprint:
         return done
-    db.execute(delete(QaResult).where(QaResult.release_id == release.id))
-    db.execute(delete(QaScore).where(QaScore.release_id == release.id))
-    for start in range(0, len(scored), CHUNK):
-        db.execute(insert(QaScore), scored[start : start + CHUNK])
-    for start in range(0, len(waiting), CHUNK):
-        part = waiting[start : start + CHUNK]
-        db.execute(
-            insert(QaResult),
-            [{"release_id": release.id, "check": "unlabelled", "item_id": i, "boxes": [], "note": ""} for i in part],
-        )
-    for start in range(0, len(flagged), CHUNK):
-        db.execute(insert(QaResult), flagged[start : start + CHUNK])
     if done is None:
-        done = QaRun(release_id=release.id)
+        done = QaRun(release_id=release_id)
         db.add(done)
-    done.fingerprint = fingerprint
-    done.counts = {check: counts[check] for check in CHECKS}
-    done.computed_at = utcnow()
+    done.fingerprint, done.counts = mine, {}
     db.flush()
+
+    def step() -> bool:
+        """The database is given up for a moment. False: another run took this version over."""
+        if in_steps:
+            db.commit()
+            time.sleep(0.02)  # whoever waits for it gets it
+            now = look()
+            return now is not None and now.fingerprint == mine
+        return True
+
+    for table, found in rows.items():
+        db.execute(delete(table).where(table.release_id == release_id, table.check.not_in(list(CHECKS))))  # older rules'
+        for check in CHECKS:
+            while True:
+                held = select(table.item_id).where(table.release_id == release_id, table.check == check)
+                last = db.scalar(held.order_by(table.item_id).offset(STEP - 1).limit(1))
+                old = delete(table).where(table.release_id == release_id, table.check == check)
+                gone = db.execute(old if last is None else old.where(table.item_id <= last)).rowcount
+                if gone and not step():
+                    return _taken_over(db, release_id)
+                if last is None:
+                    break
+        for start in range(0, len(found), STEP):
+            db.execute(insert(table), found[start : start + STEP])
+            if not step():
+                return _taken_over(db, release_id)
+    done = look()
+    done.fingerprint, done.counts, done.computed_at = fingerprint, counts, utcnow()
+    db.flush()
+    if in_steps:
+        db.commit()  # before the others waiting for it are told (``run``): they checked it all again otherwise
     return done
+
+
+def _taken_over(db: Session, release_id: str) -> QaRun:
+    """Another run writes this version's checks now: its result, once it is there."""
+    db.rollback()
+    release = db.get(Release, release_id)
+    for _ in range(600):
+        done = db.scalar(select(QaRun).where(QaRun.release_id == release_id).execution_options(populate_existing=True))
+        db.rollback()  # (the next look sees what was written since)
+        if done is not None and not done.fingerprint.startswith(WRITING):
+            return done
+        time.sleep(0.5)
+    name = release.version if release else "이"
+    raise ServiceError(503, f"{name} 버전의 검수가 아직 끝나지 않았습니다. 잠시 뒤에 다시 여세요.")
 
 
 def _in_release(release_id: str) -> Any:
@@ -427,6 +482,42 @@ def _scored_counts(db: Session, release_id: str, at: dict[str, float]) -> dict[s
     return out
 
 
+def _model_counts(db: Session, release_id: str, op_id: str, counting: dict[str, float]) -> dict[str, Any]:
+    """The model checks of an evaluation: per kind, the images still flagged, those let be, and the count at each
+    level. Read over every image once for all of them, and once more over the few images let be, taken off."""
+    wanted: list[tuple[str, Any]] = []  # (kind, condition), a kind's own threshold first and its levels after
+    for kind in checks.MISTAKES:
+        wanted.append((kind, checks.over(kind, counting)))
+        wanted += [(kind, checks.over(kind, checks.at_level(kind, counting, v))) for v in checks.levels(kind)]
+    inside = len(wanted)
+    wanted.append(("shifted", checks.only_inside(counting)))  # its boxes all one in the other: often no mistake
+    base = (
+        select(*[func.coalesce(func.sum(case((cond, 1), else_=0)), 0) for _, cond in wanted])
+        .select_from(ItemPrediction)
+        .join(ReleaseItem, ReleaseItem.item_id == ItemPrediction.item_id)
+        .where(ItemPrediction.op_id == op_id, ReleaseItem.release_id == release_id)
+    )
+    every = [int(n) for n in db.execute(base).one()]
+    kept = [0] * len(wanted)
+    for kind in checks.MISTAKES:
+        same = and_(
+            QaDismissal.item_id == ReleaseItem.item_id,
+            QaDismissal.revision_id == ReleaseItem.revision_id,
+            QaDismissal.check == kind,
+        )
+        judged = db.execute(base.join(QaDismissal, same)).one()
+        kept = [int(n) if of == kind else was for n, was, (of, _) in zip(judged, kept, wanted, strict=True)]
+    left = [n - gone for n, gone in zip(every, kept, strict=True)]
+    found: dict[str, Any] = {"levels": {}, "shifted_inside": left[inside]}
+    at = 0
+    for kind in checks.MISTAKES:
+        steps = checks.levels(kind)
+        found[kind], found[f"{kind}_let_be"] = left[at], kept[at]
+        found["levels"][kind] = [[v, n] for v, n in zip(steps, left[at + 1 : at + 1 + len(steps)], strict=True)]
+        at += 1 + len(steps)
+    return found
+
+
 def summary(
     db: Session, release: Release, counting: dict[str, float] | None = None, at: dict[str, float] | None = None
 ) -> dict[str, Any]:
@@ -440,26 +531,8 @@ def summary(
     scored = _scored_counts(db, release.id, at)  # the box checks at the thresholds asked for
     evaluations = []
     for check in checks.release_checks(db, release):
-        mine = (ItemPrediction.op_id == check["id"], ReleaseItem.release_id == release.id)
-        base = (
-            select(func.count()).select_from(ItemPrediction).join(ReleaseItem, ReleaseItem.item_id == ItemPrediction.item_id)
-        )
-        found: dict[str, Any] = {"levels": {}}
-        for kind in checks.MISTAKES:  # extra: objects no label has; reclass: another class; missed: labels untouched
-            judged = checks.let_be(kind, ItemPrediction.item_id, ReleaseItem.revision_id)
-            flagged = base.where(*mine, checks.over(kind, counting))
-            found[kind] = db.scalar(flagged.where(~judged)) or 0
-            found[f"{kind}_let_be"] = db.scalar(flagged.where(judged)) or 0
-            steps = checks.levels(kind)
-            each = [checks.at_level(kind, counting, v) for v in steps]
-            row = db.execute(
-                select(*[func.sum(case((checks.over(kind, level), 1), else_=0)) for level in each])
-                .select_from(ItemPrediction)
-                .join(ReleaseItem, ReleaseItem.item_id == ItemPrediction.item_id)
-                .where(*mine, ~judged)
-            ).one()
-            found["levels"][kind] = [[v, int(n or 0)] for v, n in zip(steps, row, strict=True)]
-        evaluations.append({**check, **found})
+        found = _model_counts(db, release.id, check["id"], counting)
+        evaluations.append({**check, **found, "precision": checks.precision(db, check["id"])})
     return {
         "release_id": release.id,
         "computed_at": iso(done.computed_at),
@@ -635,10 +708,11 @@ def fill_runs(db: Session, limit: int = 1) -> int:
     again when it is opened."""
     from .catalog_models import Release as Version
 
+    half = QaRun.fingerprint.startswith(WRITING)  # left so by a Hub that stopped
     waiting = db.scalars(
         select(Version)
         .where(Version.status == "ready", Version.deleted_at.is_(None))
-        .where(~select(QaRun.release_id).where(QaRun.release_id == Version.id).exists())
+        .where(~select(QaRun.release_id).where(QaRun.release_id == Version.id, ~half).exists())
         .order_by(Version.created_at.desc())
         .limit(limit)
     ).all()

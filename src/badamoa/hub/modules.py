@@ -33,7 +33,7 @@ from badamoa.core import modules as module_format
 from badamoa.core import tasks as task_names
 from badamoa.core.storage import Storage
 
-from . import asks, catalog, drafts, registry, resources, services, training, transfers
+from . import asks, catalog, drafts, mixes, registry, resources, services, training, transfers
 from .catalog_models import Dataset, Item, LabelRevision, LabelSpace, Project, Release, ReleaseItem
 from .config import HubSettings
 from .db import Database, iso, utcnow, write_lock
@@ -1464,6 +1464,7 @@ def _into_version(database: Database, user_id: str, run_id: str, args: dict[str,
         with database.session() as db:
             write_lock(db)
             release = db.get(Release, release_id)
+            mixes.join_in(db, release)
             release.stats, release.digest, release.status, release.created_at = stats, digest, "ready", utcnow()
             services.audit(
                 db, user_id, "ui", "release.create", release.id, name=dataset.name, version=version, items=counts["images"]

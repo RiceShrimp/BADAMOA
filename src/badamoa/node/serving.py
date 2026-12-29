@@ -34,7 +34,7 @@ import psutil
 from badamoa.core.pictures import MAX_PIXELS, eight_bits
 
 from . import cache as image_cache
-from . import containers, places, trainer
+from . import containers, output, places, trainer
 from .modelops import _fetch
 
 WAIT_S = 20.0  # one question to the Hub stays open this long
@@ -117,20 +117,14 @@ class Kept:
 
     def _read(self) -> None:
         assert self.proc.stdout is not None
-        for raw in self.proc.stdout:
-            line = trainer.ANSI.sub("", raw).rstrip()
-            at = line.find(trainer.EVENT_PREFIX)  # a library may have left its own line unfinished before it
-            if at >= 0:
-                try:
-                    event = json.loads(line[at + len(trainer.EVENT_PREFIX) :])
-                except ValueError:
-                    continue
-                if event.get("event") in ("ready", "answer"):
-                    self._answers.put(event)
-                line = line[:at].rstrip()
-            if line and not trainer.PROGRESS.search(line):
-                self._said.append(line)
-                print(line, flush=True)
+
+        def show(line: str) -> None:
+            self._said.append(line)
+            print(line, flush=True)
+
+        for event in output.Output(show=show, bars=False).events(self.proc.stdout):
+            if event.get("event") in ("ready", "answer"):
+                self._answers.put(event)
         self._answers.put(None)  # it ended
 
     def _next(self, wait: float, watch: Callable[[], None]) -> dict[str, Any]:
@@ -196,6 +190,7 @@ def end_tree(proc: subprocess.Popen) -> None:
         except psutil.Error:
             pass
     proc.wait(timeout=10)
+    psutil.wait_procs(family, timeout=5)  # what they had open is free only now (Windows cannot remove an open file)
 
 
 class OneByOne:
@@ -250,17 +245,12 @@ class OneByOne:
 
         def read() -> None:
             assert proc.stdout is not None
-            for raw in proc.stdout:
-                line = trainer.ANSI.sub("", raw).rstrip()
-                if not line.startswith(trainer.EVENT_PREFIX):
-                    if line.strip():
-                        said.append(line)
-                        print(line, flush=True)
-                    continue
-                try:
-                    event = json.loads(line[len(trainer.EVENT_PREFIX) :])
-                except ValueError:
-                    continue
+
+            def show(line: str) -> None:
+                said.append(line)
+                print(line, flush=True)
+
+            for event in output.Output(show=show).events(proc.stdout):
                 if event.get("event") == "result":
                     found["result"] = event
                 elif event.get("event") == "artifact" and event.get("media") == "predictions":

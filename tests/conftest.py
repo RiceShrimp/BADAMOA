@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import socket
 import threading
 import time
@@ -79,3 +80,24 @@ def live_hub(settings) -> Iterator[str]:
     server.should_exit = True
     # A node's long-poll keeps the server open for up to 20 s; the thread is a daemon on its own port, so move on.
     thread.join(timeout=1)
+
+
+def pytest_runtest_logreport(report: pytest.TestReport) -> None:
+    """On GitHub, name each failed test on the run's page: the log itself is only for those signed in there."""
+    if report.failed:
+        path, line, _ = report.location
+        _tell_github(f"{report.nodeid} ({report.when})", report.longrepr, path, (line or 0) + 1)
+
+
+def pytest_collectreport(report: pytest.CollectReport) -> None:
+    """The same for a test file that cannot even be read."""
+    if report.failed:
+        _tell_github(f"{report.nodeid} (not read)", report.longrepr, report.nodeid, 1)
+
+
+def _tell_github(what: str, why: object, path: str, line: int) -> None:
+    if not os.environ.get("GITHUB_ACTIONS"):
+        return
+    said = str(getattr(getattr(why, "reprcrash", None), "message", None) or why)[-700:]
+    said = said.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+    print(f"\n::error file={path},line={line}::{what}: {said}", flush=True)

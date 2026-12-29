@@ -15,6 +15,9 @@ import { MoveDatasetDialog } from "./DatasetMove";
 import { EmbedHistory, NewEmbedding } from "./Explore";
 import { FolderBrowser, LAYOUT_NAME } from "./FolderBrowser";
 import { HiddenRecord, HiddenSurvey } from "./HiddenList";
+import { InfoRecord, InfoSurvey, PutInfoDialog } from "./ImageInfo";
+import { MixNotice, MixPage, RecipeCard } from "./Mixes";
+import { NameFilter, type NameOption } from "./NameFilter";
 import { ImportProgress, announceImport, useImports } from "./Imports";
 import { ListDownload } from "./ListDownload";
 import { ChangeSummary, DraftActions, DraftLine, DraftNotice } from "./DraftBar";
@@ -68,6 +71,10 @@ export function Datasets({ sub, arg, isAdmin }: { sub?: string; arg?: string; is
   let body;
   if (!sub) body = <ProjectBoard onNewProject={newProject} />;
   else if (sub === "project" && arg) body = <ProjectPage projectId={arg} onImport={() => setImporting(arg)} isAdmin={isAdmin} />;
+  else if (sub === "mix" && arg) {
+    const [project, query = ""] = arg.split("?");
+    body = <MixPage key={arg} projectId={project} query={query} projects={projects ?? []} />;
+  }
   else {
     const [tab, query = ""] = (arg ?? "images").split("?");
     body = <ReleaseView key={sub} releaseId={sub} tab={tab || "images"} query={query} isAdmin={isAdmin} projects={projects ?? []} />;
@@ -181,8 +188,10 @@ function ReleaseView({
       /* not remembered */
     }
   };
-  const [site, setSite] = useState("");
-  const [camera, setCamera] = useState("");
+  const [site, setSite] = useState<string[]>([]);
+  const [camera, setCamera] = useState<string[]>([]);
+  const [labelSource, setLabelSource] = useState<string[]>([]); // where imported labels came from
+  const [puttingInfo, setPuttingInfo] = useState(false); // 이미지 정보 넣기
   const [q, setQ] = useState("");
   const [fixedOnly, setFixedOnly] = useState(false); // only the images the work in progress changed
   const [changeKind, setChangeKind] = useState<ChangeFilter>(""); // and only those changed this way
@@ -209,13 +218,14 @@ function ReleaseView({
     if (state) params.set("state", state);
     if (hiding) params.set("hidden", hiding);
     if (classIds.length) params.set("class_id", classIds.join(","));
-    if (site) params.set("site", site);
-    if (camera) params.set("camera", camera);
+    for (const name of site) params.append("site", name);
+    for (const name of camera) params.append("camera", name);
+    for (const name of labelSource) params.append("label_source", name);
     if (q.trim()) params.set("q", q.trim());
     if (fixedOnly) params.set("edited", "true");
     if (fixedOnly && changeKind) params.set("changed", changeKind);
     return params.toString();
-  }, [split, state, classIds, site, camera, q, fixedOnly, changeKind, hiding]);
+  }, [split, state, classIds, site, camera, labelSource, q, fixedOnly, changeKind, hiding]);
   // The images a model's evaluation finds likely wrong are 검수's (its model cards), not this list's order.
   useEffect(() => setPage(0), [filterQuery]);
   // The same filters as the Hub takes them for a new release.
@@ -225,11 +235,12 @@ function ReleaseView({
     if (state) out.state = state;
     if (hiding) out.hidden = hiding;
     if (classIds.length) out.class_id = classIds.join(",");
-    if (site) out.site = site;
-    if (camera) out.camera = camera;
+    if (site.length) out.site = site;
+    if (camera.length) out.camera = camera;
+    if (labelSource.length) out.label_source = labelSource;
     if (q.trim()) out.q = q.trim();
     return out;
-  }, [split, state, classIds, site, camera, q, hiding]);
+  }, [split, state, classIds, site, camera, labelSource, q, hiding]);
 
   const { data: items, refresh: refreshItems } = usePolling(
     () =>
@@ -430,8 +441,21 @@ function ReleaseView({
 
       {release.status === "building" && <BuildingBar releaseId={release.id} />}
       {release.status === "ready" && <ReleaseCopies releaseId={release.id} />}
+      <RecipeCard release={release} />
+      {isDraft && <MixNotice release={release} />}
       <VideoRecord stats={stats} picked={camera} onPick={setCamera} />
       {release.status === "ready" && <HiddenRecord stats={stats} />}
+      {release.status === "ready" && <InfoRecord stats={stats} />}
+      {puttingInfo && (
+        <PutInfoDialog
+          release={release}
+          onClose={() => setPuttingInfo(false)}
+          onDone={() => {
+            void refresh();
+            void refreshItems();
+          }}
+        />
+      )}
       {release.note && (
         <details className="card fold">
           <summary>메모</summary>
@@ -488,16 +512,25 @@ function ReleaseView({
           </select>
         )}
         {(stats.sites?.length ?? 0) > 0 && (
-          <select value={site} onChange={(e) => setSite(e.target.value)} aria-label="사이트">
-            <option value="">모든 사이트</option>
-            {stats.sites?.map((s) => <option key={s}>{s}</option>)}
-          </select>
+          <NameFilter label="사이트" all="모든 사이트" picked={site} onChange={setSite} options={stats.sites?.map((name) => ({ name }))} />
         )}
         {(stats.cameras?.length ?? 0) > 0 && (
-          <select value={camera} onChange={(e) => setCamera(e.target.value)} aria-label={stats.frames ? "영상" : "카메라"}>
-            <option value="">{stats.frames ? "모든 영상" : "모든 카메라"}</option>
-            {stats.cameras?.map((c) => <option key={c}>{c}</option>)}
-          </select>
+          <NameFilter
+            label={stats.frames ? "영상" : "카메라"}
+            all={stats.frames ? "모든 영상" : "모든 카메라"}
+            picked={camera}
+            onChange={setCamera}
+            load={() => api<NameOption[]>(`/releases/${releaseId}/cameras`)}
+          />
+        )}
+        {stats.label_sources && (
+          <NameFilter
+            label="라벨 출처"
+            all="모든 라벨 출처"
+            picked={labelSource}
+            onChange={setLabelSource}
+            options={Object.entries(stats.label_sources).map(([name, images]) => ({ name, images }))}
+          />
         )}
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="파일 이름에 포함…" aria-label="파일 이름" />
         {fixing && fixing.edited > 0 && (
@@ -530,6 +563,11 @@ function ReleaseView({
           name={`${release.dataset.name}-${title}${filterQuery ? "-거른것" : ""}`}
           disabled={!items?.total}
         />
+        {release.status !== "building" && (
+          <button className="ghost-btn" onClick={() => setPuttingInfo(true)} title="이미지마다의 카메라 · 사이트 · 찍은 때 · 라벨 출처를 CSV 파일로 넣습니다">
+            <Icon name="upload" size={13} /> 이미지 정보 넣기
+          </button>
+        )}
         <span className="spacer" />
         {/* how the images are shown: one group, so it moves to a line of its own as a whole when the row is full */}
         <div className="view-controls">
@@ -650,15 +688,16 @@ function ReleaseView({
                 </span>
               )}
               {item.fixed && item.change && <ChangeBadge change={item.change} draft={isDraft} />}
-              {item.check && item.check.missed + item.check.extra + (item.check.reclass ?? 0) > 0 && (
+              {item.check && item.check.missed + item.check.extra + (item.check.reclass ?? 0) + (item.check.shifted ?? 0) > 0 && (
                 <span
                   className="check-mark"
-                  title={`물체가 없을 수 있는 라벨 ${item.check.missed} · 라벨이 없는 물체 ${item.check.extra} · 클래스 다름 ${item.check.reclass ?? 0} (평가한 버전의 라벨 기준)`}
+                  title={`물체가 없을 수 있는 라벨 ${item.check.missed} · 라벨이 없는 물체 ${item.check.extra} · 클래스 다름 ${item.check.reclass ?? 0} · 박스 어긋남 ${item.check.shifted ?? 0} (평가한 버전의 라벨 기준)`}
                 >
                   {[
                     item.check.missed > 0 && `놓침 ${item.check.missed}`,
                     item.check.extra > 0 && `더 ${item.check.extra}`,
                     (item.check.reclass ?? 0) > 0 && `클래스 ${item.check.reclass}`,
+                    (item.check.shifted ?? 0) > 0 && `박스 ${item.check.shifted}`,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -1093,6 +1132,7 @@ function ImportDialog({ projectId, onClose }: { projectId: string; onClose: () =
   };
   const [browsing, setBrowsing] = useState(false);
   const [layout, setLayout] = useState(""); // what the picked folder looks like
+  const [skipInfo, setSkipInfo] = useState(false); // leave its image_info.csv alone
   const node = nodes.find((n) => n.id === form.node_id);
   const survey = useSurvey(form.node_id, form.path, node?.status === "online" && !job);
   // videos and no images: videos, told by nobody; both: images unless videos are picked
@@ -1115,7 +1155,7 @@ function ImportDialog({ projectId, onClose }: { projectId: string; onClose: () =
         .map((c) => c.trim())
         .filter(Boolean);
       const how = asVideo ? { format: "video", unlabelled: "auto", video } : {};
-      setJob(await api<Job>(`/projects/${projectId}/imports`, { body: { ...form, ...how, classes, task, full_read: !asVideo && fullRead } }));
+      setJob(await api<Job>(`/projects/${projectId}/imports`, { body: { ...form, ...how, classes, task, full_read: !asVideo && fullRead, skip_info: !asVideo && skipInfo && Boolean(survey?.info) } }));
       announceImport();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -1181,6 +1221,7 @@ function ImportDialog({ projectId, onClose }: { projectId: string; onClose: () =
             </div>
             {layout && <span className="muted small field-hint">{LAYOUT_NAME[layout] ?? layout} 형식으로 보입니다. 형식은 자동 감지로 두면 됩니다.</span>}
             {!asVideo && form.path && <HiddenSurvey found={survey?.hidden} version={node?.agent_version ?? ""} />}
+            {!asVideo && form.path && <InfoSurvey found={survey?.info} skip={skipInfo} onSkip={setSkipInfo} />}
             {mixed && survey && (
               <div className="notice compact pick-kind" role="radiogroup" aria-label="가져올 것">
                 <span>이 폴더에는 이미지와 영상이 함께 있습니다. 무엇을 가져올까요?</span>

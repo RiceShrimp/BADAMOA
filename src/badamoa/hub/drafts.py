@@ -14,7 +14,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import and_, delete, func, insert, literal, select
+from sqlalchemy import and_, bindparam, delete, func, insert, literal, select, update
 from sqlalchemy.orm import Session, aliased
 
 from . import catalog, label_diff, labeling, services
@@ -162,6 +162,8 @@ def edit_place(db: Session, release: Release) -> tuple[Release | None, str]:
 
 
 def _new_draft(db: Session, user: User, base: Release) -> Release:
+    from . import mixes  # noqa: PLC0415  (it loads the catalog)
+
     draft = Release(
         dataset_id=base.dataset_id,
         version=DRAFT,
@@ -169,6 +171,7 @@ def _new_draft(db: Session, user: User, base: Release) -> Release:
         base_release_id=base.id,
         status="draft",
         stats={**(base.stats or {})},
+        recipe=mixes.carried(base),  # made from one picked by a rule: which
         created_by=user.id,
     )
     db.add(draft)
@@ -271,6 +274,7 @@ def _note_what_was_looked_for(db: Session, draft: Release, space: LabelSpace, it
                 rev=last[member.item_id] + 1,
                 label_space_id=space.id,
                 source=old.source,
+                origin=old.origin or "",
                 state=state,
                 hidden=old.hidden or [],
                 hidden_count=old.hidden_count or 0,
@@ -485,6 +489,35 @@ def save_many(db: Session, draft: Release, fixes: list[Fix]) -> dict[int, int]:
     return {item_id: revision.id for item_id, revision in pinned.items()}
 
 
+def take_in(
+    db: Session, user: User, dataset_id: str, labels: dict[int, tuple[int, str, int]], via: str = "ui"
+) -> Release:
+    """Put label revisions there are already (image → revision, state, how many labels) into a dataset's work in
+    progress, made when there is none: those fixed in a version picked from it (``mixes``)."""
+    latest = latest_ready(db, dataset_id)
+    draft, why = edit_place(db, latest)
+    if why:
+        raise ServiceError(409, why)
+    draft = draft or _new_draft(db, user, latest)
+    db.flush()  # (what is not written yet would be forgotten below)
+    table = ReleaseItem.__table__
+    change = (
+        update(table)
+        .where(table.c.release_id == draft.id, table.c.item_id == bindparam("at"))
+        .values(revision_id=bindparam("revision"), state=bindparam("its_state"), box_count=bindparam("boxes"))
+    )
+    rows = [{"at": i, "revision": r, "its_state": state, "boxes": n} for i, (r, state, n) in labels.items()]
+    for start in range(0, len(rows), 5000):
+        db.connection().execute(change, rows[start : start + 5000])
+    db.expire_all()
+    if added_classes(db, draft):
+        _note_what_was_looked_for(db, draft, _base_space(db, draft))
+    draft.stats = {**(draft.stats or {}), "stale": True}
+    services.audit(db, user.id, via, "label.take_in", draft.id, images=len(labels))
+    db.flush()
+    return draft
+
+
 def save_labels(
     db: Session,
     user: User,
@@ -606,8 +639,9 @@ def confirm(db: Session, user: User, draft_id: str, version: str, note: str = ""
     if db.scalar(taken) is not None:
         dataset = db.get(Dataset, draft.dataset_id)
         raise ServiceError(409, f"{dataset.name} {version} 버전이 이미 있습니다. 다른 이름을 쓰세요.")
-    from . import review  # noqa: PLC0415  (review reads drafts)
+    from . import mixes, review  # noqa: PLC0415  (review reads drafts)
 
+    mixes.note_fixes(db, db.get(Release, draft.base_release_id) if draft.base_release_id else None, draft)
     draft.review = review.record(db, draft)  # 검수 kept with the version: problems before and after, who
     draft.version = version
     said = [f"클래스를 더함: {', '.join(added)}"] if added else []
@@ -655,7 +689,9 @@ def rebase(db: Session, user: User, draft_id: str, via: str = "ui") -> dict[str,
             overlapping.append(item_id)
         member.revision_id, member.state, member.box_count = revision_id, state, box_count
         kept += 1
-    draft.base_release_id = latest.id
+    from . import mixes  # noqa: PLC0415
+
+    draft.base_release_id, draft.recipe = latest.id, mixes.carried(latest)
     if added_classes(db, draft):
         db.flush()
         _note_what_was_looked_for(db, draft, theirs)
@@ -673,6 +709,8 @@ def fresh_stats(db: Session, release: Release) -> None:
 
 def item_edit_view(db: Session, release: Release, item_id: int) -> dict[str, Any]:
     """For the item view: may this image be fixed here, and which labels a fix starts from."""
+    from . import mixes  # noqa: PLC0415
+
     draft, why = edit_place(db, release)
     latest = latest_ready(db, release.dataset_id)
     here = db.get(ReleaseItem, (release.id, item_id))
@@ -683,6 +721,7 @@ def item_edit_view(db: Session, release: Release, item_id: int) -> dict[str, Any
     return {
         "allowed": not why,
         "reason": why,
+        "home": mixes.home_of(db, release, item_id),  # of a version picked by a rule: the dataset the image is from
         "latest": {"id": latest.id, "version": latest.version} if latest else None,
         "draft_id": draft.id if draft is not None else None,
         "classes": space.classes if space else [],  # to label with: the work in progress may have more than this version

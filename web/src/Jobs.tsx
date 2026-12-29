@@ -174,7 +174,8 @@ function JobDetail({ jobId, onClose }: { jobId: string; onClose: () => void }) {
               <span className="mono small">{job.id.slice(0, 12)}</span>
             </div>
           </div>
-          {job.error && <div className="error">{job.error}</div>}
+          {job.error && <div className={job.lost === "away" ? "notice" : "error"}>{job.error}</div>}
+          {job.note && <div className="notice">{job.note}</div>}
           {job.status === "queued" && job.wait_reason && <div className="notice">{job.wait_reason}</div>}
           <pre className="log" ref={logRef}>
             {lines.length === 0 ? (

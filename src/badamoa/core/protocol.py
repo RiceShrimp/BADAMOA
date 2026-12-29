@@ -49,10 +49,15 @@ class HeartbeatRequest(BaseModel):
     info: dict[str, Any] | None = None
     # What BADAMOA keeps on the node, by kind (``node.storage``): sent after each measurement, not every beat
     storage: dict[str, Any] | None = None
+    # Trainings of ``hand_in`` whose leftovers were sent, or had none
+    handed_in: list[str] = Field(default_factory=list)
 
 
 class HeartbeatResponse(BaseModel):
     cancel_job_ids: list[str] = Field(default_factory=list)
+    # Trainings that stopped with the node's program: what they left in their work folders (the last checkpoint, the
+    # files written so far) is to be sent, until the node says it did
+    hand_in: list[str] = Field(default_factory=list)
     hub_version: str
     # Work folders older than this many days that no job is using go (0: keep them).
     workdir_days: int = 0
@@ -109,6 +114,8 @@ class ImportBegin(BaseModel):
     videos: int = 0
     # what the folder's list of places to hide holds and what of it did not fit (``hidden_list.give``; None: no list)
     hidden: dict[str, Any] | None = None
+    # the same of the folder's list of cameras, sites … (``core.image_info``; None: no list)
+    info: dict[str, Any] | None = None
 
 
 class ImportItem(BaseModel):
@@ -127,6 +134,8 @@ class ImportItem(BaseModel):
     hidden: list[list[Any]] | None = None  # places to hide: [class name or None, cx, cy, w, h] each
     camera: str = ""  # a picture taken from a video: the video's path in the folder of videos
     frame_ms: int | None = None  # and when in it, in milliseconds
+    # what the folder's list says of the image (``core.image_info``): camera, site, taken_at, label_source, frame_ms
+    info: dict[str, Any] | None = None
     mtime_ns: int = 0  # the file's modification time (0: not known), to know it unchanged on a later import
 
 

@@ -623,7 +623,7 @@ function RunView({ runId }: { runId: string }) {
     60000,
     [projectOf],
   );
-  useEffect(() => setLive(!run || ACTIVE.includes(run.status)), [run]);
+  useEffect(() => setLive(!run || ACTIVE.includes(run.status) || run.lost === "left"), [run]);
 
   if (error && !run) return <div className="error">{error}</div>;
   if (!run) return <div className="muted">불러오는 중…</div>;
@@ -680,6 +680,7 @@ function RunView({ runId }: { runId: string }) {
   // Basic settings and anything the user changed; detailed settings left at their default are folded.
   const shownSettings = run.settings.filter((s) => !s.advanced || s.changed);
   const defaultSettings = run.settings.filter((s) => s.advanced && !s.changed);
+  const bestSince = Number(run.info?.best_since ?? 0); // of a run that goes on from another: the first epoch its best model may be of
   const info = run.info as { ultralytics?: string; rfdetr?: string; torch?: string; device?: string; gpus?: string[]; packages?: string[] };
 
   return (
@@ -691,7 +692,7 @@ function RunView({ runId }: { runId: string }) {
         <div>
           <RunName
             name={run.name}
-            badge={<Badge kind={run.status}>{STATUS_LABEL[run.status]}</Badge>}
+            badge={<Badge kind={run.lost === "away" ? "queued" : run.status}>{run.lost === "away" ? "연결 끊김" : STATUS_LABEL[run.status]}</Badge>}
             onSave={async (name) => {
               await api(`/runs/${run.id}`, { method: "PATCH", body: { name } });
               await refresh();
@@ -766,7 +767,29 @@ function RunView({ runId }: { runId: string }) {
       )}
       {run.status === "queued" && run.sync && <SyncProgress sync={run.sync} />}
       {run.status === "queued" && !run.sync && run.wait_reason && <div className="notice">{run.wait_reason}</div>}
-      {run.error && <div className="error">{run.error} 아래 로그에서 원인을 확인하세요.</div>}
+      {run.error &&
+        (run.lost === "away" ? (
+          <div className="notice">{run.error}</div>
+        ) : (
+          <div className="error">
+            {run.error}
+            {run.interrupted ? "" : " 아래 로그에서 원인을 확인하세요."}
+            {run.next_step && <div className="next-step">{run.next_step}</div>}
+          </div>
+        ))}
+      {!run.error && run.next_step && <div className="notice">{run.next_step}</div>}
+      {run.resumed_from && bestSince > 1 && (
+        <div className="notice compact">
+          가장 좋은 모델은 이어 간 epoch {bestSince}부터 고릅니다. 끊기기 전의 가장 좋은 모델은 그때의 서버에만 있어 함께 견주지 못합니다.
+        </div>
+      )}
+      {run.story && (
+        <div className="notice compact">
+          {run.story.split("\n").map((line) => (
+            <div key={line}>{line}</div>
+          ))}
+        </div>
+      )}
 
       <div className="stats five metrics">
         {metricKeys.map((k) => (
@@ -908,6 +931,7 @@ function RunView({ runId }: { runId: string }) {
                 <dt>이어 받은 실행</dt>
                 <dd>
                   <a href={`#/training/${run.resumed_from.id}`}>{run.resumed_from.name}</a>이 멈춘 곳부터
+                  {bestSince === 1 && <span className="muted"> · 가장 좋은 모델은 끊기기 전의 epoch까지 함께 고름</span>}
                 </dd>
               </>
             )}

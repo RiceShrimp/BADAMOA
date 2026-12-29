@@ -103,6 +103,7 @@ def fit(
         start, best, best_metrics = state["epoch"] + 1, state["best"], state["best_metrics"]
         if state.get("best_model"):
             torch.save(state["best_model"], best_path)
+        bm.info(best_since=1)  # the checkpoint carries the best of the epochs before
         print(f"체크포인트에서 이어 갑니다: epoch {start}부터")
     for epoch in range(start, hp.epochs + 1):
         started = time.monotonic()

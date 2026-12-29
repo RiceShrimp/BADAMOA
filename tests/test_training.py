@@ -499,8 +499,8 @@ def test_evaluate_export_and_test_a_model(hub, release, tmp_path):
     suspects = hub.get(f"/api/releases/{release['id']}/items", params={"suspect": evaluation["id"]}).json()
     assert suspects["total"] == 2  # only the images it measured
     assert [i["check"] for i in suspects["items"]] == [
-        {"found": 0, "missed": 2, "extra": 0, "reclass": 0},
-        {"found": 0, "missed": 1, "extra": 0, "reclass": 0},
+        {"found": 0, "missed": 2, "extra": 0, "reclass": 0, "shifted": 0},
+        {"found": 0, "missed": 1, "extra": 0, "reclass": 0, "shifted": 0},
     ]
     worst_id = suspects["items"][0]["id"]
     seen = hub.get(f"/api/releases/{release['id']}/items/{worst_id}/predictions", params={"op": evaluation["id"]}).json()

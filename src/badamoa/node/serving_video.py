@@ -159,6 +159,7 @@ def _go(
         session.watch()
         between()
 
+    taken = 0  # frames the reader handed over
     while True:
         between()
         said = reader.next(meanwhile)
@@ -170,6 +171,7 @@ def _go(
             _send_part(session, task, said)
         elif kind == "batch":
             frames = said["frames"]
+            taken += len(frames)
             if not stopped:
                 images = [Path(path) for _, _, path in frames]
                 found, seconds = engine.answer(images, float(task.get("conf") or 0.05), session.watch)
@@ -183,6 +185,8 @@ def _go(
             if time.monotonic() - told >= TELL_S:
                 tell()
         elif kind == "end":
+            if not said["stopped"] and taken != said["frames"]:  # better said than shown with a gap
+                raise ValueError(f"영상의 화면 {said['frames']:,}장 가운데 {taken:,}장만 받았습니다. 다시 돌려 보세요.")
             info = {**info, "duration": said["duration"], "total": said["frames"], "whole": not said["stopped"]}
             tell(final=True)
             session.call("answer", {"id": task["id"], "result": {}, "ms": round(spent / max(1, looked) * 1000, 1)})

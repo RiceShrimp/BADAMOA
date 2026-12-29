@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
-from sqlalchemy import and_, delete, false, func, insert, select
+from sqlalchemy import delete, false, func, insert, select
 from sqlalchemy.orm import Session
 
 from . import catalog, checks, drafts, qa, services
@@ -25,7 +25,6 @@ from .catalog_models import (
     LabelSet,
     LabelSetItem,
     LabelSetPart,
-    QaResult,
     Release,
     ReleaseItem,
 )
@@ -43,6 +42,50 @@ def get_set(db: Session, set_id: str) -> LabelSet:
     if found is None:
         raise ServiceError(404, "라벨링 묶음을 찾을 수 없습니다.")
     return found
+
+
+def _chosen(db: Session, release: Release, wanted: dict[str, Any]) -> Any:
+    """SQL: the images a set takes, in its order: chosen as the screen that asks lists them (``catalog.list_items``)
+    — 검수's at the thresholds set there, without what someone judged right."""
+
+    def number(key: str) -> float | None:
+        try:
+            return None if wanted.get(key) in (None, "") else float(wanted[key])
+        except (TypeError, ValueError):
+            raise ServiceError(400, f"{key}는 숫자여야 합니다.") from None
+
+    suspect, mistake = str(wanted.get("suspect") or ""), str(wanted.get("mistake") or "")
+    picks = [str(p) for p in wanted.get("picks") or []]
+    query = catalog.list_items(
+        db,
+        None,
+        release.id,
+        split=wanted.get("split"),
+        state=wanted.get("state") or "",
+        class_id=catalog.class_ids(wanted.get("class_id")),
+        site=wanted.get("site") or "",
+        camera=wanted.get("camera") or "",
+        q=str(wanted.get("q") or ""),
+        label_source=wanted.get("label_source") or "",
+        hidden=str(wanted.get("hidden") or ""),
+        edited=bool(wanted.get("edited")),
+        suspect=suspect,
+        mistake=mistake,
+        check=str(wanted.get("check") or ""),
+        picks=picks,
+        classes=catalog.class_ids(wanted.get("classes")),
+        counting=checks.rule(
+            **{key: number(key) for key in ("conf", "min_area", "reclass_conf", "missed_iou", "box_iou")},
+            box_inside=wanted.get("box_inside") not in (False, "false"),
+        ),
+        at=qa.limits(str(wanted.get("rules") or "")),
+        page=False,
+    ).get("query")
+    if query is None:  # only what the work in progress changed, and there is none
+        return select(ReleaseItem.item_id).where(false())
+    if suspect and not picks and mistake not in checks.MISTAKES:  # an evaluation's images it got wrong, the most first
+        query = query.where(ItemPrediction.wrong > 0)
+    return query.with_only_columns(ReleaseItem.item_id)
 
 
 def create_set(
@@ -73,45 +116,7 @@ def create_set(
         raise ServiceError(400, "이름을 적으세요.")
     if part_size < 1:
         raise ServiceError(400, "일감 하나의 이미지 수는 1장 이상입니다.")
-    wanted = match or {}
-    query = catalog._item_filter(
-        release.id,
-        wanted.get("split"),
-        wanted.get("state") or "",
-        catalog.class_ids(wanted.get("class_id")),  # one class or several: the images holding any
-        wanted.get("site") or "",
-        wanted.get("camera") or "",
-        str(wanted.get("q") or "").strip(),
-        str(wanted.get("hidden") or ""),
-    ).with_only_columns(ReleaseItem.item_id)
-    order = [ReleaseItem.item_id]
-    if wanted.get("edited"):  # only the images the work in progress changed
-        draft = drafts.fixing(db, release)
-        query = query.where(ReleaseItem.item_id.in_(drafts.edited_items(draft))) if draft else query.where(false())
-    if wanted.get("suspect") and not wanted.get("picks"):  # an evaluation's images it got wrong, the most first
-        op = checks.check_of(db, release, str(wanted["suspect"]))
-        query = query.join(
-            ItemPrediction, and_(ItemPrediction.op_id == op.id, ItemPrediction.item_id == ReleaseItem.item_id)
-        ).where(ItemPrediction.wrong > 0)
-        order = [ItemPrediction.wrong.desc(), ItemPrediction.missed.desc(), ReleaseItem.item_id]
-        if wanted.get("mistake") in checks.MISTAKES:
-            column = getattr(ItemPrediction, wanted["mistake"])
-            query = query.where(column > 0)
-            order = [column.desc(), ReleaseItem.item_id]
-    chosen = catalog.parse_picks([str(p) for p in wanted.get("picks") or []])
-    if chosen:  # several of 검수's checks at once: the images any of them found
-        found_by, hits = catalog.picks_condition(db, release, chosen, str(wanted.get("suspect") or ""), None, None, set())
-        query = query.where(found_by)
-        order = [hits.desc(), ReleaseItem.item_id]
-    elif wanted.get("check"):  # a label check's images (검수)
-        if wanted["check"] not in qa.CHECKS:
-            raise ServiceError(400, "그런 검사가 없습니다.")
-        qa.run(db, release)
-        flagged = and_(
-            QaResult.release_id == release.id, QaResult.check == wanted["check"], QaResult.item_id == ReleaseItem.item_id
-        )
-        query = query.join(QaResult, flagged)
-    item_ids = list(db.scalars(query.order_by(*order).limit(MAX_ITEMS + 1)))
+    item_ids = list(db.scalars(_chosen(db, release, match or {}).limit(MAX_ITEMS + 1)))
     if not item_ids:
         raise ServiceError(400, "고른 조건에 맞는 이미지가 없습니다.")
     if len(item_ids) > MAX_ITEMS:

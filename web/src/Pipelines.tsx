@@ -91,6 +91,11 @@ const STEP_KINDS: { group: string; kinds: { kind: StepKind; label: string; what:
     kinds: [
       { kind: "import", label: "가져오기", what: "서버의 폴더를 이 데이터셋의 새 버전으로 (바뀌지 않은 파일은 다시 읽지 않음)" },
       {
+        kind: "mix",
+        label: "재료 다시 고르기",
+        what: "학습 재료로 만든 데이터셋에서, 같은 규칙을 재료의 최신 버전에 적용해 새 버전을 (재료에 바뀐 것이 없으면 그대로)",
+      },
+      {
         kind: "sync",
         label: "서버로 보내기",
         what: "이 버전의 이미지 파일을 고른 서버에 미리 복사 (학습 단계에서 노드를 고르면 그 노드가 알아서 받으므로 보통은 필요 없음)",
@@ -150,6 +155,7 @@ const placeKey = (datasetId: string, kind: StepKind, c: Record<string, unknown>)
 
 const DEFAULT_CONFIG: Record<StepKind, Record<string, unknown>> = {
   import: { path: "" },
+  mix: {},
   check: { max_flagged: 0, group: "any" },
   review: {},
   sync: {},
@@ -215,7 +221,9 @@ function flowProblems(steps: Draft[], dataset?: TreeDataset, places: Record<stri
     if (s.kind === "import" && (!c.node_id || !String(c.path ?? "").trim())) out.push("서버와 폴더를 고르세요.");
     if (s.kind === "sync" && !c.node_id) out.push("보낼 서버를 고르세요.");
     if (s.kind === "sweep" && Object.keys((c.space ?? {}) as object).length === 0) out.push("탐색 설정 열기에서 시험할 설정을 넣으세요.");
-    if (s.kind === "import" || s.kind === "confirm") {
+    if (s.kind === "mix" && dataset && !dataset.releases.some((r) => r.mixed))
+      out.push("이 데이터셋에는 규칙으로 고른 버전이 없습니다. 프로젝트 화면의 '학습 재료 고르기'로 먼저 만드세요.");
+    if (s.kind === "import" || s.kind === "confirm" || s.kind === "mix") {
       const wrong = versionProblem(String(c.version ?? ""), dataset);
       if (wrong) out.push(wrong);
     }
@@ -829,6 +837,8 @@ function describe(s: Draft, steps: Draft[], index: number, data: ComposeData): s
       const parts = c.divide === "one" ? "한 사람에게 모두" : `일감 하나에 ${Number(c.part_size ?? 50)}장`;
       return `${parts}${c.review ? " · 검수하기" : ""} · 사람이 끝낼 때까지 기다림`;
     }
+    case "mix":
+      return `재료의 최신 버전에서 같은 규칙으로 ${version}`;
     case "confirm":
       return `작업 중을 새 버전으로 ${version}`;
     case "train": {
@@ -1053,6 +1063,10 @@ function StepEditor({
                 ? "폴더의 이미지를 전부 다시 읽습니다. 파일 내용이 바뀌었는데 수정 시각이 그대로일 때만 필요합니다."
                 : "이 프로젝트에 예전에 등록한 것과 경로 · 크기 · 수정 시각이 같은 이미지는 다시 읽지 않습니다(라벨은 새로 읽음)."}
             </p>
+            <label className="check inline-check">
+              <input type="checkbox" checked={!!c.skip_info} onChange={(e) => set({ skip_info: e.target.checked || undefined })} />
+              이미지 정보 목록(image_info.csv)은 빼고 가져오기
+            </label>
           </div>
         </>
       );
@@ -1245,6 +1259,17 @@ function StepEditor({
       );
       break;
     }
+    case "mix":
+      fields = (
+        <>
+          <p className="muted small">
+            버전 화면의 "같은 규칙으로 다시"와 같습니다. 이 데이터셋의 버전에서 고친 라벨은 새 버전에 그대로 쓰고 재료의 작업 중에도 넣습니다. 재료로 쓴 데이터셋의 지금 최신 버전에서 같은 규칙으로 골라 새 버전을 만들고, 그다음 단계는 그
+            버전으로 합니다. 재료에 바뀐 것이 없으면 새로 만들지 않습니다.
+          </p>
+          {versionField}
+        </>
+      );
+      break;
     case "confirm":
       fields = (
         <>
@@ -1443,7 +1468,7 @@ function PlaceSelect({
 /** Which step makes the set a labeling step waits on: an 오토라벨 right before it (no 라벨링 · 버전 확정 · 가져오기 between),
  * else it makes its own (as the Hub decides). */
 function setMaker(steps: { kind: StepKind }[], index: number): StepKind | undefined {
-  return [...steps.slice(0, index)].reverse().find((s) => ["autolabel", "label", "confirm", "import"].includes(s.kind))?.kind;
+  return [...steps.slice(0, index)].reverse().find((s) => ["autolabel", "label", "confirm", "import", "mix"].includes(s.kind))?.kind;
 }
 
 /** A labeling set's settings, as 라벨링 묶음 만들기 and 새 오토라벨 ask for them. */

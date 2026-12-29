@@ -68,7 +68,7 @@ def manifest(
     job = _export_job(db, node, job_id)
     release = catalog.get_release(db, job.params["release_id"])
     training.require_painting(db, release, paints)
-    page = training.release_manifest(db, node, release, after, limit)
+    page = training.release_manifest(db, node, release, after, limit, info=True)
     if catalog.from_videos(release):  # the README says how to split them
         page["videos"] = release.stats["frames"]["videos"]
     return page

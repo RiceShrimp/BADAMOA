@@ -152,6 +152,10 @@ class Job(Base):
     log_count: Mapped[int] = mapped_column(Integer, default=0)
     # GPUs (indices on the node) reserved for this job while it runs.
     gpu_indices: Mapped[list[int]] = mapped_column(JSON, default=list)
+    # Failed only because its server was out of touch, since when; and what happened, to be read later (``reconnect``)
+    lost: Mapped[str] = mapped_column(String(12), default="", index=True)
+    lost_since: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    note: Mapped[str] = mapped_column(Text, default="")
 
 
 class JobLog(Base):

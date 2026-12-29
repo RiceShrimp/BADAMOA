@@ -33,6 +33,7 @@ from . import (
     node_storage,
     originals,
     pipelines,
+    reconnect,
     registry,
     services,
     sweeps,
@@ -61,12 +62,14 @@ def heartbeat(
 ) -> HeartbeatResponse:
     seen = request.client.host if request.client else ""
     cancel_ids = services.heartbeat(db, node, body, seen_from=seen)
+    hand_in = reconnect.left_behind(db, node, set(body.handed_in))
     if body.storage:
         node_storage.save(node, body.storage)
     db.commit()
     days = cleanup.get_policy(db)["workdir_days"]
     return HeartbeatResponse(
         cancel_job_ids=cancel_ids,
+        hand_in=hand_in,
         hub_version=services.HUB_VERSION,
         workdir_days=days,
         cache_dir=node.cache_dir or "",
@@ -138,12 +141,14 @@ class Answer(BaseModel):
 
 
 @router.post("/requests")
-async def questions(body: QuestionsWait, node: Node = Depends(current_node)) -> dict[str, Any]:
+async def questions(
+    body: QuestionsWait, node: Node = Depends(current_node), hub: Hub = Depends(get_hub)
+) -> dict[str, Any]:
     """Long-poll: the questions the Hub has for this node (a folder listing …), as soon as there are any."""
     deadline = time.monotonic() + body.wait_seconds
     while True:
         waiting = asks.take(node.id)
-        if waiting or time.monotonic() >= deadline:
+        if waiting or hub.leaving or time.monotonic() >= deadline:
             return {"requests": waiting}
         await anyio.sleep(0.2)
 
@@ -170,7 +175,8 @@ def _claim_once(hub: Hub, token: str) -> dict[str, Any] | None | bool:
         if node is None:
             return False
         node.last_seen_at = utcnow()
-        if migration.read_only(hub):  # being moved: a job's results would not reach the new Hub
+        # being switched off (it would end again at once), or moved: a job's results would not reach the new Hub
+        if hub.closing or migration.read_only(hub):
             db.commit()
             return None
         job = services.try_claim(db, node, hub.settings)
@@ -193,7 +199,7 @@ async def claim(body: ClaimRequest, request: Request, hub: Hub = Depends(get_hub
             raise HTTPException(status_code=401, detail="노드 인증 실패")
         if result:
             return ClaimResponse(job=ClaimedJob(**result))
-        if time.monotonic() >= deadline or await request.is_disconnected():
+        if hub.leaving or time.monotonic() >= deadline or await request.is_disconnected():
             return ClaimResponse(job=None)
         await anyio.sleep(_CLAIM_POLL_S)
 

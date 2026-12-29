@@ -247,6 +247,8 @@ export interface Job {
   cancel_requested: boolean;
   result: unknown;
   error: string | null;
+  lost?: string; // "away": failed only because its server is out of touch
+  note?: string; // what happened on the way
   log_count: number;
   gpus_requested: number;
   gpu_indices: number[];

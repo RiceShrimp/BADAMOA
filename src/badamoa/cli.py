@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import signal
 import socket
 import sys
 import threading
@@ -135,6 +136,9 @@ def hub_run(
         gpu_busy_memory_pct=gpu_busy_memory_pct,
         gpu_busy_util_pct=gpu_busy_util_pct,
     )
+    if _taken(host, port):  # a Hub that runs already: its node's jobs are not leftovers for this one to end
+        typer.secho(f"포트 {port}을(를) 다른 프로그램이 쓰고 있습니다. Hub가 이미 켜져 있는지 확인하세요.", fg="red")
+        raise typer.Exit(3)
     application = create_app(settings)
     if local_node:
         _start_local_node(application, settings)
@@ -158,7 +162,46 @@ def hub_run(
     threading.Thread(target=ensure_node_wheel, args=(settings,), name="node-wheel", daemon=True).start()
     if open_browser if open_browser is not None else _has_screen():
         threading.Thread(target=_open_when_up, args=(port, url), name="open-browser", daemon=True).start()
-    uvicorn.run(application, host=host, port=port, log_level="debug" if verbose else "warning")
+    server = uvicorn.Server(uvicorn.Config(application, host=host, port=port, log_level="debug" if verbose else "warning"))
+    _node_first(server, application)
+    try:
+        server.run()
+    except KeyboardInterrupt:
+        pass
+    if not server.started:
+        raise typer.Exit(3)  # (uvicorn said why: the port is taken, say)
+
+
+def _taken(host: str, port: int) -> bool:
+    try:
+        socket.create_connection(("127.0.0.1" if host in ("0.0.0.0", "::", "") else host, port), timeout=1).close()
+    except OSError:
+        return False
+    return True
+
+
+def _node_first(server, application) -> None:
+    """Asked to stop, the Hub first lets this PC's node end what it runs: a training's last checkpoint is handed to the
+    Hub while it still answers. Asked again, it stops at once."""
+    stop, asked = server.handle_exit, threading.Event()
+    agent = getattr(application.state, "local_agent", None)
+
+    def leave(sig: int, frame) -> None:
+        if asked.is_set():
+            stop(sig, frame)
+            return
+        asked.set()
+        application.state.hub.closing = True
+
+        def then() -> None:
+            if agent is not None:
+                agent.finish()
+            application.state.hub.leaving = True
+            stop(sig, frame)
+
+        threading.Thread(target=then, name="leaving", daemon=True).start()
+
+    server.handle_exit = leave
 
 
 def _start_local_node(application, settings) -> None:
@@ -180,7 +223,7 @@ def _start_local_node(application, settings) -> None:
                 token = services.rotate_node_token(db, node)
             node_id = node.id
         config = NodeConfig(hub_url=f"http://127.0.0.1:{settings.port}", node_id=node_id, node_token=token)
-    agent = NodeAgent(config, home)
+    agent = NodeAgent(config, home, with_hub=True)
     application.state.local_agent = agent
     threading.Thread(target=agent.run_forever, name="local-node", daemon=True).start()
 
@@ -331,10 +374,16 @@ def node_run(
         typer.echo(f"이 노드({node_dir})의 Node Agent가 이미 실행 중입니다.")
         return
     runner = agent.NodeAgent(config, node_dir, max_jobs=max_jobs)
+
+    def leave(*_) -> None:  # `systemctl stop`, a server shutting down: as Ctrl+C
+        raise KeyboardInterrupt
+
+    before = signal.signal(signal.SIGTERM, leave)
     try:
         runner.run_forever()
     except KeyboardInterrupt:
-        runner.stop()
+        signal.signal(signal.SIGTERM, before)  # asked again: at once
+        runner.finish()
 
 
 @node_app.command("status")
@@ -756,6 +805,9 @@ def dataset_import(
     start: Annotated[str, typer.Option(help="영상: 시작 시각 (초 또는 1:30)")] = "",
     end: Annotated[str, typer.Option(help="영상: 끝 시각 (비우면 끝까지)")] = "",
     full_read: Annotated[bool, typer.Option("--full-read", help="바뀌지 않은 파일도 모두 다시 읽기")] = False,
+    skip_info: Annotated[
+        bool, typer.Option("--skip-info", help="폴더의 image_info.csv(카메라 · 사이트 …)는 빼고 가져오기")
+    ] = False,
     wait: Annotated[bool, typer.Option(help="끝날 때까지 기다리며 로그를 보여 줌")] = True,
     hub: Annotated[str, typer.Option(envvar="BADAMOA_HUB_URL", help="Hub 주소")] = "http://localhost:8470",
     token: Annotated[str, typer.Option(envvar="BADAMOA_TOKEN", help="API 토큰 (웹 UI → 에이전트 연결)")] = "",
@@ -794,7 +846,7 @@ def dataset_import(
     body = {
         "node_id": server["id"], "path": path, "dataset": dataset, "version": version, "format": format, "task": task,
         "classes": [c.strip() for c in classes.split(",") if c.strip()], "unlabelled": unlabelled, "note": note,
-        "full_read": full_read,
+        "full_read": full_read, "skip_info": skip_info,
         "video": {"every": every, "max_frames": max_frames, "skip_same": skip_same, "start": start, "end": end},
     }  # fmt: skip
     job = ask("POST", f"/api/projects/{target['id']}/imports", json=body)

@@ -22,7 +22,7 @@ import httpx
 from badamoa import embedders
 
 from . import cache as image_cache
-from . import envs, places, trainer
+from . import envs, output, places, trainer
 
 PART = 20_000  # vectors to a part file (SigLIP2 base: 30 MB)
 
@@ -122,7 +122,7 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
         )
         assert proc.stdout is not None
         for raw in proc.stdout:
-            line = trainer.ANSI.sub("", raw).rstrip()
+            line = output.ANSI.sub("", raw).rstrip()
             if line.strip():
                 print(line, flush=True)
             send_ready()  # a part is announced by a line: send it now

@@ -363,7 +363,7 @@ export function RunTable({
                     {run.note && <div className="note-line">{run.note}</div>}
                   </td>
                   <td>
-                    <Badge kind={run.status}>{STATUS_LABEL[run.status]}</Badge>
+                    <Badge kind={run.lost === "away" ? "queued" : run.status}>{run.lost === "away" ? "연결 끊김" : STATUS_LABEL[run.status]}</Badge>
                     {run.status === "running" &&
                       (run.stage === "train" && run.epochs > 0 ? (
                         <Progress epoch={run.epoch} epochs={run.epochs} />

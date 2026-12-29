@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Engine, create_engine, event, inspect, text
+from sqlalchemy import DefaultClause, Engine, create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 # (table, column, DDL) for columns added after 0.1.0.
@@ -57,14 +57,23 @@ _ADDED_COLUMNS = [
     ("item_predictions", "reclass_top", "REAL DEFAULT 0"),
     ("item_predictions", "missed_area", "REAL DEFAULT 0"),
     ("item_predictions", "missed_near", "REAL DEFAULT 1"),
+    ("item_predictions", "shifted", "INTEGER DEFAULT 0"),
+    ("item_predictions", "box_near", "REAL DEFAULT 1"),
+    ("item_predictions", "box_inside", "REAL DEFAULT 1"),
     ("items", "mtime_ns", "INTEGER DEFAULT 0"),
     ("model_versions", "source", "JSON DEFAULT '{}'"),
     ("label_revisions", "hidden", "JSON DEFAULT '[]'"),
     ("label_revisions", "hidden_count", "INTEGER DEFAULT 0"),
     ("items", "frame_ms", "INTEGER"),
+    ("items", "taken_at", "DATETIME"),
+    ("label_revisions", "origin", "VARCHAR(255) DEFAULT ''"),
+    ("releases", "recipe", "JSON DEFAULT '{}'"),
     ("storage_locations", "source", "VARCHAR(1024) DEFAULT ''"),
     ("storage_locations", "leftover", "BOOLEAN DEFAULT 0"),
     ("nodes", "data_dir", "VARCHAR(512) DEFAULT ''"),
+    ("jobs", "lost", "VARCHAR(12) DEFAULT ''"),
+    ("jobs", "lost_since", "DATETIME"),
+    ("jobs", "note", "TEXT DEFAULT ''"),
     ("module_runs", "paint_unsure", "BOOLEAN DEFAULT 1"),
     ("module_run_items", "open", "BOOLEAN DEFAULT 0"),
     ("module_run_items", "hides", "BOOLEAN DEFAULT 0"),
@@ -115,6 +124,7 @@ def insert_new(db: Session, model: type, rows: list[dict[str, Any]], unique: lis
 _ADDED_INDEXES = [
     ("ix_items_project_path", "items", "project_id, rel_path"),
     ("ix_items_thumb", "items", "thumb_key"),
+    ("ix_jobs_lost", "jobs", "lost"),
     ("ix_item_predictions_item", "item_predictions", "item_id"),
     ("ix_label_set_items_item", "label_set_items", "item_id"),
     ("ix_qa_results_item", "qa_results", "item_id"),
@@ -145,6 +155,16 @@ def make_engine(url: str) -> Engine:
     return engine
 
 
+def _give_defaults() -> None:
+    """The columns newer versions added carry their default in a new database too, as in one they were added to: an
+    older BADAMOA started on it knows nothing of them, and could keep nothing in their tables without."""
+    for table, column, ddl in _ADDED_COLUMNS:
+        found = Base.metadata.tables[table].columns[column]
+        _, _, default = ddl.partition(" DEFAULT ")
+        if default and found.server_default is None:
+            found.server_default = DefaultClause(text(default))
+
+
 class Database:
     def __init__(self, url: str) -> None:
         self.engine = make_engine(url)
@@ -153,6 +173,7 @@ class Database:
     def create_all(self) -> None:
         from . import catalog_models, infer_models, models, module_models, train_models  # noqa: F401  (register tables)
 
+        _give_defaults()
         Base.metadata.create_all(self.engine)
         self._add_missing_columns()
         self._split_autolabel_role()

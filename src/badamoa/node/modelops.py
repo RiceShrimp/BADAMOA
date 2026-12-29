@@ -9,18 +9,16 @@ recorded back to the Hub.
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import subprocess
-import time
 from pathlib import Path
 from typing import Any
 
 import httpx
 
 from . import cache as image_cache
-from . import exporter, places, trainer
+from . import exporter, output, places, trainer
 
 
 def _fetch(client: httpx.Client, url: str, target: Path, params: dict[str, Any] | None = None) -> Path:
@@ -180,22 +178,7 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
                 raise RuntimeError(f"명령을 실행하지 못했습니다 ({command[0]}): {e}") from e
             assert proc.stdout is not None
             outcome: dict[str, Any] | None = None
-            last_progress = 0.0
-            for raw in proc.stdout:
-                line = trainer.ANSI.sub("", raw).rstrip()
-                if not line.startswith(trainer.EVENT_PREFIX):
-                    if not line.strip():
-                        continue
-                    if trainer.PROGRESS.search(line) and "100%" not in line:
-                        if time.monotonic() - last_progress < trainer.PROGRESS_EVERY_S:
-                            continue
-                        last_progress = time.monotonic()
-                    print(line, flush=True)
-                    continue
-                try:
-                    event = json.loads(line[len(trainer.EVENT_PREFIX) :])
-                except ValueError:
-                    continue
+            for event in output.Output().events(proc.stdout):
                 kind = event.pop("event", "")
                 if kind == "result":
                     outcome = event

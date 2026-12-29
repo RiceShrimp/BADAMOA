@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shlex
 import shutil
 import subprocess
@@ -35,12 +34,8 @@ from badamoa import templates as shipped
 from badamoa.core import templates as template_format
 
 from . import cache as image_cache
-from . import containers, envs, exporter, places, sync
+from . import containers, envs, exporter, output, places, sync
 
-EVENT_PREFIX = "@@badamoa "
-ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")  # colours and cursor moves; the job log is plain text
-PROGRESS = re.compile(r"\d+%\s*[━─╸]|\dit/s|s/it")  # one redraw of a progress bar
-PROGRESS_EVERY_S = 5.0
 # While a run is healthy its checkpoint goes to the Hub this often (protection against a crashed
 # server); when a run is stopped or fails, the Node Agent sends the newest one right away.
 CHECKPOINT_EVERY_S = 300.0
@@ -68,6 +63,163 @@ def send(call, *args: Any, **kwargs: Any) -> httpx.Response:
     raise AssertionError("unreachable")
 
 
+# ---- a Hub out of reach ----------------------------------------------------------------------------
+
+CALL = httpx.Timeout(60, connect=10)  # reports and small files
+UPLOAD = httpx.Timeout(600, connect=10, write=60)  # a connection that went dead is noticed, however big the file
+HOLD_S = 7 * 24 * 3600.0  # a finished training waits this long to hand in its model
+TROUBLE_S = 600.0  # and this long for a Hub that is there but answers with an error of its own
+
+
+class HubAway(Exception):
+    """The Hub cannot be reached, or is settling what became of this run while the node was out of touch
+    (``hub.reconnect``): nothing was taken in, and the same can be sent again later."""
+
+    def __init__(self, why: str, patience: float = HOLD_S) -> None:
+        super().__init__(why)
+        self.patience = patience
+
+
+def once(call: Callable[[], httpx.Response]) -> httpx.Response:
+    """One try. ``HubAway``: later, then."""
+    try:
+        resp = call()
+    except httpx.TransportError as e:
+        raise HubAway(str(e) or type(e).__name__) from e
+    if resp.status_code >= 500:
+        raise HubAway(resp.text[:200], HOLD_S if resp.status_code in (502, 503, 504) else TROUBLE_S)
+    return resp
+
+
+def until_back(call: Callable[[], httpx.Response], stopped: Callable[[], bool] | None = None) -> httpx.Response:
+    """The same request until the Hub takes it (or refuses it): what hours of training made is not lost to a Hub that
+    is being restarted, or a network that is down. ``stopped``: whoever asks is being stopped, and does not wait."""
+    began, wait = 0.0, 1.0
+    while True:
+        try:
+            resp = once(call)
+        except HubAway as e:
+            if stopped is not None and stopped():
+                raise
+            if not began:
+                began = time.monotonic()
+                print(f"Hub에 닿지 않습니다 ({e}). 다시 이어질 때까지 결과를 가지고 기다립니다.", flush=True)
+            elif time.monotonic() - began > e.patience:
+                raise RuntimeError(f"Hub에 닿지 않아 결과를 넘기지 못했습니다: {e}") from e
+            time.sleep(wait)
+            wait = min(wait * 2, 15.0)
+            continue
+        if began:
+            print("Hub와 다시 이어졌습니다.", flush=True)
+        return resp
+
+
+class Sender:
+    """What a training reports while it runs: metrics about once a second however often the code logs, and the files
+    it records. The training never waits for the Hub: what cannot be sent is held, in order, and goes when the Hub is
+    back. Files are copied meanwhile, for the code may write the same one again every epoch."""
+
+    BATCH = 2000  # metrics of one report, after a long time apart
+
+    def __init__(self, client: httpx.Client, base: str, work: Path) -> None:
+        self._client, self._base, self._work = client, base, work
+        self._events: list[tuple[str, dict[str, Any]]] = []
+        self._files: list[tuple[Path, Path, dict[str, Any]]] = []  # (what to send, the file it is, the code's event)
+        self._lock, self._sending = threading.Lock(), threading.Lock()
+        self._copies = 0
+        self.away = False
+
+    def report(self, event: str, data: dict[str, Any]) -> None:
+        with self._lock:
+            self._events.append((event, data))
+
+    def went_away(self, why: object) -> None:
+        if not self.away:
+            self.away = True
+            print(f"Hub에 닿지 않습니다 ({why}). 학습은 계속하고, 지표와 파일은 가지고 있다가 보냅니다.", flush=True)
+
+    def file(self, path: Path, event: dict[str, Any]) -> None:
+        """A file the code recorded (a plot, sample predictions): stored with the run, never fatal."""
+        with self._lock:
+            waiting = bool(self._files)
+        if not self.away and not waiting:
+            try:
+                self._put(path, path, event, once)
+                return
+            except HubAway as e:
+                self.went_away(e)
+        kept = path
+        if path.stat().st_size <= SNAPSHOT_BYTES:
+            self._copies += 1
+            kept = self._work / "held" / f"{self._copies}{path.suffix}"
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, kept)
+        with self._lock:
+            self._files.append((kept, path, event))
+
+    def _put(self, kept: Path, path: Path, event: dict[str, Any], call: Any) -> None:
+        media = {k: event.get(k) for k in ("key", "step", "caption", "media")}
+        if put_run_file(self._client, self._base, kept, str(event.get("name") or path.name), call=call, **media):
+            note_uploaded(self._work, path)
+
+    def _next(self) -> tuple[int, dict[str, Any]]:
+        """The next report and how many events it holds: metrics next to each other go together."""
+        event, data = self._events[0]
+        if event != "epoch":
+            return 1, {"event": event, "data": data}
+        batch = []
+        for kind, entry in self._events[: self.BATCH]:
+            if kind != "epoch":
+                break
+            batch.append(entry)
+        return len(batch), {"event": "epoch", "data": {"batch": batch}}
+
+    def flush(self, call: Any = once) -> None:
+        """Send what waits. ``HubAway`` leaves it for the next time; what the Hub refuses is not sent again."""
+        with self._sending:
+            sent = 0
+            while True:
+                with self._lock:
+                    if not self._events:
+                        break
+                    count, body = self._next()
+                resp = call(lambda body=body: self._client.post(f"{self._base}/report", json=body, timeout=CALL))
+                with self._lock:
+                    del self._events[:count]
+                if resp.status_code != 200:
+                    raise RuntimeError(f"Hub가 거부했습니다 ({resp.status_code}): {resp.text[:300]}")
+                sent += count
+            while True:
+                with self._lock:
+                    if not self._files:
+                        break
+                    kept, path, event = self._files[0]
+                try:
+                    self._put(kept, path, event, call)
+                except OSError as e:
+                    print(f"파일을 기록하지 못했습니다 ({path.name}): {e}", flush=True)
+                with self._lock:
+                    self._files.pop(0)
+                if kept != path:
+                    kept.unlink(missing_ok=True)
+            if self.away and sent:  # (nothing to send says nothing of the Hub)
+                self.away = False
+                print("Hub와 다시 이어져, 그동안의 지표와 파일을 보냈습니다.", flush=True)
+
+    def run(self, ended: threading.Event) -> None:
+        """Until the training ends."""
+        wait = 1.0
+        while not ended.wait(wait):
+            wait = 1.0
+            try:
+                self.flush()
+            except HubAway as e:
+                self.went_away(e)
+                wait = 3.0
+            except (RuntimeError, httpx.HTTPError):
+                pass  # refused: said again, and for good, when the training is over
+
+
 def last_checkpoint(job_dir: Path) -> tuple[Path, int] | None:
     """The newest checkpoint a training job recorded in its working folder, with its epoch."""
     try:
@@ -78,16 +230,19 @@ def last_checkpoint(job_dir: Path) -> tuple[Path, int] | None:
     return (path, int(info.get("epoch") or 0)) if path.is_file() else None
 
 
-def upload_checkpoint(client: httpx.Client, base: str, job_dir: Path) -> bool:
+def _put_file(client: httpx.Client, base: str, path: Path, query: dict[str, Any]) -> httpx.Response:
+    with path.open("rb") as stream:
+        return client.put(f"{base}/artifact", params=query, content=stream, timeout=UPLOAD)
+
+
+def upload_checkpoint(client: httpx.Client, base: str, job_dir: Path, call: Any = once) -> bool:
     """Send a job's newest checkpoint to the Hub. True when the Hub now has it."""
     found = last_checkpoint(job_dir)
     if found is None:
         return False
     path, epoch = found
-    with path.open("rb") as stream:
-        query = {"name": path.name, "kind": "checkpoint", "epoch": epoch}
-        resp = client.put(f"{base}/artifact", params=query, content=stream, timeout=3600)
-    return resp.status_code == 200
+    query = {"name": path.name, "kind": "checkpoint", "epoch": epoch}
+    return call(lambda: _put_file(client, base, path, query)).status_code == 200
 
 
 def note_uploaded(job_dir: Path, path: Path) -> None:
@@ -132,12 +287,12 @@ def keep_outputs(job_dir: Path, put: Callable[[Path, str], bool]) -> tuple[int, 
                     bundle.write(path, name)
             if put(archive, archive.name):
                 kept, size = kept + len(rest), size + archive.stat().st_size
-    except (OSError, httpx.HTTPError) as e:
+    except (OSError, httpx.HTTPError, HubAway) as e:
         print(f"산출물 일부를 Hub에 보관하지 못했습니다: {e}", flush=True)
     return kept, size
 
 
-def put_run_file(client: httpx.Client, base: str, path: Path, name: str, **media: Any) -> bool:
+def put_run_file(client: httpx.Client, base: str, path: Path, name: str, call: Any = once, **media: Any) -> bool:
     """Store a file with the training run of this job. False (and a line in the log) when the Hub refused it.
 
     ``media``: ``key``, ``step``, ``caption`` and ``media`` ("table") of a per-step image or table.
@@ -146,10 +301,10 @@ def put_run_file(client: httpx.Client, base: str, path: Path, name: str, **media
     if path.stat().st_size <= SNAPSHOT_BYTES:
         # Read it first: code that rewrites the file every epoch may be writing it right now,
         # and a body that grows while it is sent breaks the upload.
-        resp = client.put(f"{base}/artifact", params=query, content=path.read_bytes(), timeout=3600)
+        whole = path.read_bytes()
+        resp = call(lambda: client.put(f"{base}/artifact", params=query, content=whole, timeout=CALL))
     else:
-        with path.open("rb") as stream:
-            resp = client.put(f"{base}/artifact", params=query, content=stream, timeout=3600)
+        resp = call(lambda: _put_file(client, base, path, query))
     if resp.status_code != 200:
         print(f"파일을 기록하지 못했습니다 ({name}): {resp.text[:200]}", flush=True)
     return resp.status_code == 200
@@ -344,7 +499,7 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
     with httpx.Client(base_url=hub, headers={"Authorization": f"Bearer {token}"}, timeout=120) as client:
 
         def post(path: str, body: dict[str, Any]) -> dict[str, Any]:
-            resp = send(client.post, base + path, json=body)
+            resp = until_back(lambda: client.post(base + path, json=body, timeout=CALL))
             if resp.status_code != 200:
                 raise RuntimeError(f"Hub가 거부했습니다 ({resp.status_code}): {resp.text[:300]}")
             return resp.json()
@@ -500,42 +655,18 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
             raise RuntimeError(f"학습 명령을 실행하지 못했습니다 ({command[0]}): {e}") from e
         assert proc.stdout is not None
         outcome: dict[str, Any] | None = None
-        last_progress = 0.0
 
-        # Metrics go to the Hub at most about once a second, however often the code logs.
-        pending: list[dict[str, Any]] = []
-        lock = threading.Lock()
+        sender = Sender(client, base, work)
         ended = threading.Event()
 
-        def flush() -> None:
-            with lock:
-                batch = list(pending)
-                pending.clear()
-            if batch:
-                post("/report", {"event": "epoch", "data": {"batch": batch}})
-
-        def flush_every_second() -> None:
-            while not ended.wait(1.0):
-                try:
-                    flush()
-                except (RuntimeError, httpx.HTTPError):
-                    pass  # the next round, or the final flush, reports the problem
-
-        def keep(entry: dict[str, Any]) -> None:
-            with lock:
-                pending.append(entry)
-
         def upload_file(event: dict[str, Any]) -> None:
-            """A file the code recorded (a plot, sample predictions): stored with the run, never fatal."""
             path = where(str(event.get("path", "")))
             if not path.is_file():
                 print(f"기록할 파일을 찾을 수 없습니다: {path}", flush=True)
                 return
-            media = {k: event.get(k) for k in ("key", "step", "caption", "media")}
             try:
-                if put_run_file(client, base, path, str(event.get("name") or path.name), **media):
-                    note_uploaded(work, path)
-            except (OSError, httpx.HTTPError) as e:
+                sender.file(path, event)
+            except OSError as e:
                 print(f"파일을 기록하지 못했습니다 ({path.name}): {e}", flush=True)
 
         sent_checkpoint = time.monotonic()
@@ -562,42 +693,30 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
             partial.replace(stable)
             marker = {"path": str(stable), "epoch": int(event.get("epoch") or 0)}
             (work / "checkpoint.json").write_text(json.dumps(marker), encoding="utf-8")
-            if time.monotonic() - sent_checkpoint >= CHECKPOINT_EVERY_S:
-                sent_checkpoint = time.monotonic()
+            if time.monotonic() - sent_checkpoint >= CHECKPOINT_EVERY_S and not sender.away:
                 try:
                     upload_checkpoint(client, base, work)
-                except httpx.HTTPError:
+                except HubAway as e:  # the newest one goes when the Hub is back
+                    sender.went_away(e)
+                    return
+                except (OSError, httpx.HTTPError):
                     pass  # the next one will do
+                sent_checkpoint = time.monotonic()
 
-        flusher = threading.Thread(target=flush_every_second, daemon=True)
+        flusher = threading.Thread(target=sender.run, args=(ended,), daemon=True)
         flusher.start()
-        for raw in proc.stdout:
-            line = ANSI.sub("", raw).rstrip()
-            if not line.startswith(EVENT_PREFIX):
-                if not line.strip():
-                    continue
-                if PROGRESS.search(line) and "100%" not in line:
-                    # A bar redraws many times a second; the log keeps one state every few seconds.
-                    if time.monotonic() - last_progress < PROGRESS_EVERY_S:
-                        continue
-                    last_progress = time.monotonic()
-                print(line, flush=True)
-                continue
-            try:
-                event = json.loads(line[len(EVENT_PREFIX) :])
-            except ValueError:
-                continue
+        for event in output.Output().events(proc.stdout):
             kind = event.pop("event", "")
             if kind == "result":
                 outcome = event
             elif kind == "info":
-                post("/report", {"event": "info", "data": event})
+                sender.report("info", event)
             elif kind == "epoch":  # one epoch finished: metrics at that epoch, and progress
-                keep(event)
+                sender.report("epoch", event)
             elif kind == "log":  # metrics at any step, without touching progress
-                keep({"step": event.get("step", 0), "metrics": event.get("metrics")})
+                sender.report("epoch", {"step": event.get("step", 0), "metrics": event.get("metrics")})
             elif kind == "progress":
-                keep({"epoch": event.get("current"), "epochs": event.get("total")})
+                sender.report("epoch", {"epoch": event.get("current"), "epochs": event.get("total")})
             elif kind == "artifact":
                 upload_file(event)
             elif kind == "checkpoint":
@@ -605,8 +724,8 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
         ended.set()
         # A batch the thread is still sending must arrive before the final one and the result:
         # arriving after the result it would put the best-so-far back in place of the final metrics.
-        flusher.join(timeout=60)
-        flush()
+        flusher.join()
+        sender.flush(until_back)
         if proc.wait() != 0:
             raise RuntimeError(f"학습 프로세스가 종료 코드 {proc.returncode}로 끝났습니다.")
         if outcome is None:
@@ -618,8 +737,7 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
         weights = where(str(outcome["weights"])) if outcome.get("weights") else None
         if weights is not None and weights.is_file():
             print(f"가중치 업로드: {weights.name} ({weights.stat().st_size / 1024**2:.1f} MB)", flush=True)
-            with weights.open("rb") as stream:
-                resp = client.put(f"{base}/artifact", params={"name": weights.name}, content=stream, timeout=3600)
+            resp = until_back(lambda: _put_file(client, base, weights, {"name": weights.name}))
             if resp.status_code != 200:
                 raise RuntimeError(f"가중치 업로드 실패 ({resp.status_code}): {resp.text[:300]}")
             uploaded = resp.json()
@@ -627,7 +745,7 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
         elif weights is not None:
             raise RuntimeError(f"학습 코드가 알린 가중치 파일이 없습니다: {weights}")
         # 6. everything else the code wrote (plots, tables, the last weights): the Hub keeps the whole record
-        kept, size = keep_outputs(work, lambda path, name: put_run_file(client, base, path, name))
+        kept, size = keep_outputs(work, lambda path, name: put_run_file(client, base, path, name, call=until_back))
         if kept:
             print(f"나머지 산출물 {kept:,}개 ({size / 1024**2:.1f} MB)를 Hub에 보관했습니다.", flush=True)
         final = {"metrics": outcome.get("metrics") or {}, "classes": outcome.get("classes") or [], "weights": uploaded}

@@ -42,6 +42,7 @@ from .catalog_models import (
     LabelSet,
     LabelSetItem,
     LabelSpace,
+    MixFix,
     QaDismissal,
     QaResult,
     QaRun,
@@ -290,6 +291,7 @@ def _copy_images(
             site=item.site,
             camera=item.camera,
             frame_ms=item.frame_ms,
+            taken_at=item.taken_at,
             location_id=item.location_id,
             rel_path=item.rel_path,
             mtime_ns=item.mtime_ns,
@@ -325,6 +327,7 @@ def _copy_images(
                 rev=(after or 0) + n,  # numbered on from the image's own revisions there, if it has any
                 label_space_id=rev.label_space_id,  # the project's own label space is settled afterwards
                 source=rev.source,
+                origin=rev.origin or "",
                 state=rev.state,
                 box_count=rev.box_count,
                 boxes=rev.boxes,
@@ -361,6 +364,7 @@ def _leave_behind(db: Session, copied: list[int], rev_map: dict[int, int]) -> in
     keep: set[int] = set()
     for chunk in _chunks(candidates):
         keep.update(db.scalars(select(ReleaseItem.revision_id).where(ReleaseItem.revision_id.in_(chunk)).distinct()))
+        keep.update(db.scalars(select(MixFix.revision_id).where(MixFix.revision_id.in_(chunk)).distinct()))
         keep.update(db.scalars(select(QaDismissal.revision_id).where(QaDismissal.revision_id.in_(chunk)).distinct()))
     parents: dict[int, int | None] = {}
     for chunk in _chunks(copied):
@@ -492,6 +496,7 @@ def move(db: Session, user: User, dataset_id: str, project_id: str, name: str = 
     if item_map:
         moved_rel = ReleaseItem.__table__
         _remap(db, moved_rel, moved_rel.c.release_id.in_(_releases(dataset)), item_map, rev_map)
+        _remap(db, MixFix.__table__, MixFix.__table__.c.release_id.in_(_releases(dataset)), item_map, rev_map)
         sets = select(LabelSet.id).where(LabelSet.dataset_id == dataset.id)
         _remap(db, LabelSetItem.__table__, LabelSetItem.__table__.c.set_id.in_(sets), item_map)
         for table in (QaResult.__table__, QaScore.__table__):
@@ -532,7 +537,7 @@ def move(db: Session, user: User, dataset_id: str, project_id: str, name: str = 
     for release in releases:
         # A version keeps its fingerprint (``Release.digest``): its images, splits and labels are what they were.
         done = db.get(QaRun, release.id)
-        if done is not None and (item_map or spaces):
+        if done is not None and (item_map or spaces) and not done.fingerprint.startswith(qa.WRITING):
             done.fingerprint = qa._fingerprint(db, release)  # the same checks, now of the copied images
     hub_storage.mark_changed()
     services.audit(

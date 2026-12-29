@@ -33,7 +33,7 @@ import httpx
 from badamoa.core import tasks as task_names
 from badamoa.core.templates import CONTRACT
 
-from . import containers, exporter, places, samples, serving, trainer
+from . import containers, exporter, output, places, samples, serving, trainer
 
 STEP_NAMES = {
     "data": "시험 데이터",
@@ -95,7 +95,7 @@ def _run(
 
     def stop() -> None:
         timed_out.set()
-        proc.kill()
+        serving.end_tree(proc)
         if in_container:
             containers.kill(job_id)
 
@@ -104,24 +104,9 @@ def _run(
     timer.start()
     outcome: dict[str, Any] | None = None
     seen: dict[str, Any] = {"metrics": {}, "checkpoints": 0, "artifacts": []}
-    last_progress = 0.0
     assert proc.stdout is not None
     try:
-        for raw in proc.stdout:
-            line = trainer.ANSI.sub("", raw).rstrip()
-            if not line.startswith(trainer.EVENT_PREFIX):
-                if not line.strip():
-                    continue
-                if trainer.PROGRESS.search(line) and "100%" not in line:
-                    if time.monotonic() - last_progress < trainer.PROGRESS_EVERY_S:
-                        continue
-                    last_progress = time.monotonic()
-                print(line, flush=True)
-                continue
-            try:
-                event = json.loads(line[len(trainer.EVENT_PREFIX) :])
-            except ValueError:
-                continue
+        for event in output.Output().events(proc.stdout):
             kind = event.pop("event", "")
             if kind == "result":
                 outcome = event

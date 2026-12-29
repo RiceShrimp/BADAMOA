@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "./api";
 import { postClasses } from "./AddClasses";
 import {
+  type Flagged,
   type ItemDetail,
   type ItemPage,
   type PredictionRun,
@@ -65,7 +66,9 @@ interface Props {
 }
 
 /** What one check found on the image: labels (indices into this version's labels) or the model's own boxes. */
-type QaGroup = { key: string; check: string; title: string; note: string; boxes: number[]; predicted?: number[][]; scores?: number[] };
+type QaGroup = { key: string; check: string; title: string } & Flagged;
+/** 박스가 어긋난 라벨: a label and the model's box of the same object. */
+type BoxPair = { key: string; i: number; b: number[]; score: number; iou: number; inside: number; covers: boolean; n: number };
 
 export interface LabelingMode {
   setId: string;
@@ -149,6 +152,13 @@ function iou(a: number[], b: number[]): number {
   const h = Math.min(ay + ah / 2, by + bh / 2) - Math.max(ay - ah / 2, by - bh / 2);
   if (w <= 0 || h <= 0) return 0;
   return (w * h) / (aw * ah + bw * bh - w * h);
+}
+/** Where a label is among the labels being fixed: at its old number, or wherever it moved; -1 once it was changed. */
+function labelAt(boxes: number[][], label: number[] | undefined, i: number): number {
+  if (!label) return -1;
+  const text = JSON.stringify(label);
+  if (JSON.stringify(boxes[i]) === text) return i;
+  return boxes.findIndex((b) => JSON.stringify(b) === text);
 }
 const MAX_ZOOM = 16;
 
@@ -538,6 +548,32 @@ export function ItemViewer({
     const begin = together(copy(rev?.boxes ?? []), rev?.hidden ?? []);
     startFrom(item);
     setBoxes(add(begin));
+    setUndo([begin]); // one undo step brings the labels back as they were
+    setNote(null);
+    setEditing(true);
+  };
+
+  /** Take the model's box in place of a label's (박스가 어긋난 라벨): the label keeps its place in the list and its class.
+   * A label changed since is left as it is. */
+  const takeBoxes = (pairs: BoxPair[]) => {
+    const flagged = item?.revisions.find((r) => r.id === item.revision_id)?.boxes;
+    if (!item?.edit.allowed || !flagged) return;
+    const swap = (current: Box[]) => {
+      const next = copy(current);
+      for (const p of pairs) {
+        const at = labelAt(next, flagged[p.i], p.i);
+        if (at >= 0) next[at] = [next[at][0], ...p.b.slice(1)];
+      }
+      return next;
+    };
+    if (editing) {
+      apply(swap(boxes));
+      return;
+    }
+    const rev = item.revisions.find((r) => r.id === item.edit.revision_id);
+    const begin = together(copy(rev?.boxes ?? []), rev?.hidden ?? []);
+    startFrom(item);
+    setBoxes(swap(begin));
     setUndo([begin]); // one undo step brings the labels back as they were
     setNote(null);
     setEditing(true);
@@ -1079,18 +1115,45 @@ export function ItemViewer({
   // What the checks found, numbered across the image in the panel's order (the model's boxes first in a group).
   const numbered = (() => {
     let n = 0;
-    return groups.map((group) => ({
-      group,
-      predicted: (group.predicted ?? []).map((b, j) => ({ key: `${group.key}:p:${j}`, b, score: group.scores?.[j] ?? 0, n: ++n })),
-      labels: group.boxes.map((i) => ({ key: `${group.key}:l:${i}`, i, n: ++n })),
-    }));
+    return groups.map((group) => {
+      if (group.ious) {
+        // a label and the model's box of the same object: one number for both
+        const pairs: BoxPair[] = group.boxes.map((i, j) => ({
+          key: `${group.key}:b:${i}`,
+          i,
+          b: group.predicted?.[j] ?? [],
+          score: group.scores?.[j] ?? 0,
+          iou: group.ious?.[j] ?? 0,
+          inside: group.inside?.[j] ?? 0,
+          covers: group.covers?.[j] ?? false,
+          n: ++n,
+        }));
+        return { group, pairs, predicted: [], labels: [] };
+      }
+      return {
+        group,
+        pairs: [] as BoxPair[],
+        predicted: (group.predicted ?? []).map((b, j) => ({ key: `${group.key}:p:${j}`, b, score: group.scores?.[j] ?? 0, n: ++n })),
+        labels: group.boxes.map((i) => ({ key: `${group.key}:l:${i}`, i, n: ++n })),
+      };
+    });
   })();
-  const anyFound = numbered.some((g) => g.labels.length > 0 || g.predicted.length > 0);
+  const anyPairs = numbered.some((g) => g.pairs.length > 0);
+  const anyFound = anyPairs || numbered.some((g) => g.labels.length > 0 || g.predicted.length > 0);
   /** What the checks found: a thick yellow frame around each with its number and class over it (labels on the
    * version's own labels only); the panel lists the same numbers. */
   const drawChecks = (labels: number[][] | null) =>
     drawFrames(
-      numbered.flatMap(({ predicted, labels: ls }) => [
+      numbered.flatMap(({ predicted, labels: ls, pairs }) => [
+        ...pairs
+          .filter((p) => !framesOff.has(p.key))
+          .flatMap((p) => {
+            const b = labels?.[p.i];
+            return [
+              ...(b && b.length >= 5 ? [{ key: p.key, box: b, tag: `${p.n} 라벨` }] : []),
+              { key: p.key, box: p.b, tag: `${p.n} 모델 ${Math.round(p.score * 100)}%`, model: true },
+            ];
+          }),
         ...predicted
           .filter((p) => p.b.length >= 5 && !framesOff.has(p.key))
           .map((p) => ({ key: p.key, box: p.b, tag: `${p.n} ${className(p.b[0])} ${Math.round(p.score * 100)}%` })),
@@ -1127,14 +1190,15 @@ export function ItemViewer({
     );
   };
   /** Thick yellow frames, each with its tag ([class, cx, cy, w, h] boxes); the one ``lit`` stands out. */
-  const drawFrames = (frames: { key: string; box: number[]; tag: string }[], litKey: string | null) => {
+  const drawFrames = (frames: { key: string; box: number[]; tag: string; model?: boolean }[], litKey: string | null) => {
     // Flagged labels often lie on each other (that is what some checks find): their tags go side by side.
     const placed: { x: number; y: number; width: number }[] = [];
     const tall = font * 1.25;
     return (
     <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="flagged">
-      {frames.map(({ key: i, box: b, tag: text }) => {
+      {frames.map(({ key: i, box: b, tag: text, model }) => {
         const lit = litKey === i;
+        const ink = model ? "#35d6ff" : "#ffd400"; // beside a label, the model's box of the same object: dashed blue
         const box = { x: (b[1] - b[3] / 2) * w, y: (b[2] - b[4] / 2) * h, width: b[3] * w, height: b[4] * h };
         const width = text.length * font * 0.6 + font * 0.7;
         // under the box (the label's own name is on its top edge); inside it at the image's bottom edge
@@ -1152,10 +1216,17 @@ export function ItemViewer({
         placed.push({ x: left, y: top, width });
         // the one pointed at in the list stands out, the others step back
         return (
-          <g key={i} opacity={litKey != null && !lit ? 0.3 : 1}>
+          <g key={model ? `${i}:model` : i} opacity={litKey != null && !lit ? 0.3 : 1}>
             <rect {...box} fill="none" stroke="rgb(0 0 0 / 0.6)" strokeWidth={lit ? 9 : 6} vectorEffect="non-scaling-stroke" />
-            <rect {...box} fill="none" stroke="#ffd400" strokeWidth={lit ? 5 : 3} vectorEffect="non-scaling-stroke" />
-            <rect x={left} y={top} width={width} height={tall} fill="#ffd400" stroke="rgb(0 0 0 / 0.6)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+            <rect
+              {...box}
+              fill="none"
+              stroke={ink}
+              strokeWidth={lit ? 5 : 3}
+              strokeDasharray={model ? "9 5" : undefined}
+              vectorEffect="non-scaling-stroke"
+            />
+            <rect x={left} y={top} width={width} height={tall} fill={ink} stroke="rgb(0 0 0 / 0.6)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
             <text x={left + font * 0.35} y={top + font * 0.95} fontSize={font * 0.85} fill="#111" fontWeight="700">
               {text}
             </text>
@@ -1262,10 +1333,16 @@ export function ItemViewer({
   );
   // A run's predictions the labels (as they are now) do not have yet, at least as sure as asked: worth taking.
   const current = editing ? labels : revision && !foreign(revision) ? revision.boxes : [];
-  const missingOf = (run: PredictionRun) =>
+  // Of one object with a label drawn far off it is not one either, while that label is there as it was (검수's
+  // 박스가 어긋난 라벨): taken, the object would have two labels.
+  const drawnOff = (run: PredictionRun) => {
+    const flagged = item?.revisions.find((r) => r.id === item.revision_id)?.boxes ?? [];
+    return new Set((run.same ?? []).filter(([, j]) => labelAt(current, flagged[j], j) >= 0).map(([i]) => i));
+  };
+  const missingOf = (run: PredictionRun, off = drawnOff(run)) =>
     (run.labels ?? [])
-      .map((label, i) => ({ label, score: run.scores?.[i] ?? 0 }))
-      .filter(({ score }) => score >= minScore)
+      .map((label, i) => ({ label, score: run.scores?.[i] ?? 0, i }))
+      .filter(({ score, i }) => score >= minScore && !off.has(i))
       .filter(({ label }) =>
         task === "classify"
           ? current[0]?.[0] !== label[0]
@@ -1457,12 +1534,12 @@ export function ItemViewer({
           <section className="qa-panel">
             <div className="eyebrow">검수{groups.length > 1 ? ` · 검사 ${groups.length}개` : ""}</div>
             {groups.length === 0 && <strong>{qaTitle}</strong>}
-            {numbered.map(({ group: g, predicted, labels: ls }) => (
+            {numbered.map(({ group: g, predicted, labels: ls, pairs }) => (
               <div key={g.key} className={`qa-group ${groups.length > 1 ? "several" : ""}`}>
                 <div className="qa-group-head">
                   <span>
                     <strong>{g.title}</strong>
-                    {g.note && <span className="muted"> · {g.note}</span>}
+                    {g.note && pairs.length === 0 && <span className="muted"> · {g.note}</span>}
                   </span>
                   {groups.length > 1 && !editing && (
                     <button
@@ -1475,6 +1552,81 @@ export function ItemViewer({
                     </button>
                   )}
                 </div>
+                {pairs.length > 0 && (
+                  <ol
+                    className="qa-labels qa-pairs"
+                    onMouseLeave={() => {
+                      setHoverFrame(null);
+                      setHoverBox(null);
+                    }}
+                  >
+                    {pairs.map((p) => {
+                      const b = item.revisions.find((r) => r.id === item.revision_id)?.boxes[p.i];
+                      if (!b) return null;
+                      const at = editing ? labelAt(boxes, b, p.i) : p.i;
+                      const sized = (x: number[]) => `${Math.round(x[3] * w)}×${Math.round(x[4] * h)}`;
+                      return (
+                        <li
+                          key={p.key}
+                          className={`${framesOff.has(p.key) ? "off" : ""} ${hoverFrame === p.key ? "lit" : ""} ${
+                            at >= 0 && (editing ? selected : focusBox) === at ? "picked" : ""
+                          }`}
+                          onMouseEnter={() => {
+                            setHoverFrame(p.key);
+                            setHoverBox(at >= 0 ? at : null);
+                          }}
+                          onClick={() => {
+                            if (editing) {
+                              if (at >= 0) select(at);
+                            } else setFocusBox(focusBox === p.i ? null : p.i);
+                          }}
+                          title={`라벨 ${sized(b)} · 모델 ${sized(p.b)} (${Math.round(p.score * 100)}%) · 겹침 ${p.iou.toFixed(2)}`}
+                        >
+                          <span className="qa-number">{p.n}</span>
+                          <i className="class-dot" style={{ background: colorOf(b[0]) }} />
+                          <strong>{className(b[0])}</strong>
+                          <span className="muted small">겹침 {p.iou.toFixed(2)}</span>
+                          {item.edit.allowed && (
+                            <button
+                              className="small qa-swap"
+                              disabled={at < 0}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                takeBoxes([p]);
+                              }}
+                              title="이 라벨의 박스를 모델이 그린 박스로 바꿉니다 (클래스는 그대로)"
+                            >
+                              {at < 0 ? "바꿈" : "예측의 박스로"}
+                            </button>
+                          )}
+                          {frameEye(p.key, p.n)}
+                          {p.covers && (
+                            <span className="small qa-inside qa-covers">
+                              모델 박스가 라벨이 있는 옆 물체까지 덮음: 둘을 하나로 본 것일 수 있어 한 번에 바꿀 때는 뺌
+                            </span>
+                          )}
+                          {p.inside > 0 && !p.covers && (
+                            <span className="muted small qa-inside">
+                              {p.inside === 1 ? "모델 박스가 라벨 안에 거의 들어 있음" : "라벨이 모델 박스 안에 거의 들어 있음"}: 가려진 부분까지
+                              그리는지, 보이는 부분만 그리는지의 차이일 수 있음
+                            </span>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ol>
+                )}
+                {item.edit.allowed &&
+                  (() => {
+                    // those not changed yet, without the rows turned off by their eye and boxes around two objects
+                    const flagged = item.revisions.find((r) => r.id === item.revision_id)?.boxes ?? [];
+                    const left = pairs.filter((p) => !p.covers && !framesOff.has(p.key) && (!editing || labelAt(boxes, flagged[p.i], p.i) >= 0));
+                    return left.length > 1 ? (
+                      <button className="link small" onClick={() => takeBoxes(left)} title="눈으로 끈 줄과, 모델 박스가 옆 물체까지 덮은 줄은 바꾸지 않습니다">
+                        {left.length < pairs.length ? `${left.length}개를 한 번에` : `${left.length}개 모두`} 예측의 박스로 바꾸기
+                      </button>
+                    ) : null;
+                  })()}
                 {predicted.length > 0 && (
                   <ol className="qa-labels" onMouseLeave={() => setHoverFrame(null)}>
                     {predicted.map((p) => (
@@ -1556,6 +1708,7 @@ export function ItemViewer({
               <p className="muted small">
                 이미지 위에 같은 번호로 노란 테두리를 쳤습니다{groups.length > 1 ? "(검사마다 이어지는 번호)" : ""}. 줄에 마우스를 올리면 그 자리가
                 보이고, 라벨 줄을 누르면 아래 라벨 목록에서 골라지며, 눈으로 하나씩 끕니다.
+                {anyPairs && " 어긋난 박스는 라벨이 노란 실선, 같은 물체를 모델이 그린 박스가 파란 점선입니다."}
                 {numbered.some((g) => g.predicted.length > 0) && " 모델 박스는 라벨이 빠졌으면 \"라벨로\"로 넣고, 없는 물체면 \"문제 없음\"으로 둡니다."}
                 {framesOff.size > 0 && (
                   <>
@@ -1697,6 +1850,12 @@ export function ItemViewer({
             <p className="muted small">
               {inDraft ? "작업 중에 저장됩니다." : "저장하면 데이터셋의 작업 중에 모입니다. 이 버전은 그대로 남습니다."}
             </p>
+            {item.edit.home && (
+              <p className="notice small mix-notice">
+                학습 재료로 고른 버전입니다{item.edit.home.name ? ` (이 이미지는 ${item.edit.home.name}의 것)` : ""}. 여기서 고친 라벨은 "같은 규칙으로 다시"를 할 때
+                재료에도 넣습니다.
+              </p>
+            )}
             {shapes && (
               <div className="segmented tool-switch" role="group" aria-label="도구">
                 <button className={!drawing ? "active" : ""} onClick={() => toggleDrawing(false)} aria-pressed={!drawing}>
@@ -1935,6 +2094,7 @@ export function ItemViewer({
                 </label>
                 {overlays.map(({ run, style }) => {
                   const missing = missingOf(run);
+                  const off = [...drawnOff(run)].filter((i) => (run.scores?.[i] ?? 0) >= minScore).length;
                   return (
                     <div key={run.op_id} className="pred-run-detail">
                       <div className="small">
@@ -1943,8 +2103,11 @@ export function ItemViewer({
                       {run.kind === "eval" && (
                         <p className="muted small">
                           평가한 버전의 라벨과 맞은 것 {run.found ?? 0} · 물체가 없을 수 있는 라벨 {run.missed ?? 0} · 라벨이 없는 물체{" "}
-                          {run.extra ?? 0} · 클래스 다름 {run.reclass ?? 0}
+                          {run.extra ?? 0} · 클래스 다름 {run.reclass ?? 0} · 박스 어긋남 {run.shifted ?? 0}
                         </p>
+                      )}
+                      {off > 0 && (
+                        <p className="muted small">라벨이 있는 물체를 박스만 많이 다르게(또는 여럿을 하나로) 그린 예측 {off}개는 아래에 넣지 않았습니다.</p>
                       )}
                       {missing.length > 0 ? (
                         <>
@@ -1982,7 +2145,7 @@ export function ItemViewer({
                           )}
                         </>
                       ) : (
-                        <p className="muted small">이 확신도 이상의 예측은 모두 지금 라벨에 있습니다.</p>
+                        <p className="muted small">{off > 0 ? "그 밖의" : "이 확신도 이상의"} 예측은 모두 지금 라벨에 있습니다.</p>
                       )}
                     </div>
                   );
@@ -2065,7 +2228,7 @@ export function ItemViewer({
               anyFound && item && shownRevision.id === item.revision_id
                 ? new Map(
                     numbered
-                      .flatMap((g) => g.labels.map((l) => [l.i, l.n] as [number, number]))
+                      .flatMap((g) => [...g.labels, ...g.pairs].map((l) => [l.i, l.n] as [number, number]))
                       .reverse(), // a label more than one check found keeps its first number
                   )
                 : undefined
@@ -2103,7 +2266,8 @@ export function ItemViewer({
                       {r.id === item.revision_id && <span className="tag accent">이 버전</span>}
                     </div>
                     <div className="muted small">
-                      {sourceLabel(r.source)} · {r.created_at.slice(0, 10)}
+                      {sourceLabel(r.source)}
+                      {r.origin ? ` · 출처 ${r.origin}` : ""} · {r.created_at.slice(0, 10)}
                     </div>
                     {r.id === revisionId && r.labelled_classes.length > 0 && (
                       <div className="muted small">
@@ -2138,6 +2302,12 @@ export function ItemViewer({
                 <dd>{item.site || "–"}</dd>
                 <dt>{item.frame_at ? "영상" : "카메라"}</dt>
                 <dd>{item.frame_at ? `${item.camera} · ${item.frame_at}` : item.camera || "–"}</dd>
+                {item.taken_at && (
+                  <>
+                    <dt>찍은 때</dt>
+                    <dd>{item.taken_at}</dd>
+                  </>
+                )}
                 <dt>split</dt>
                 <dd>{SPLIT_LABEL[item.split] ?? item.split}</dd>
                 <dt>sha256</dt>

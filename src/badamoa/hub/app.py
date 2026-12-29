@@ -51,7 +51,7 @@ from . import (
     upright,
 )
 from .config import HubSettings
-from .db import Database
+from .db import Database, utcnow
 from .deps import Hub
 from .mcp_server import build_mcp
 
@@ -70,9 +70,11 @@ def compact_if_worth(hub: Hub) -> None:
 
 
 async def _sweeper(hub: Hub) -> None:
+    began = utcnow()
+
     def sweep() -> int:
         with hub.db.session() as db:
-            lost = services.sweep_lost_jobs(db, hub.settings)
+            lost = services.sweep_lost_jobs(db, hub.settings, began)
             catalog.drop_unfinished_imports(db, hub.settings)  # imports that ended unfinished, also from before
             frames.settle(db)  # pictures of videos that waited for an import to end
             infer.settle(db, hub.settings)  # models kept on whose job ended

@@ -1403,6 +1403,19 @@ select.active-select {
 .qa-labels li.off > :not(.label-eye) {
   opacity: 0.45;
 }
+.qa-pairs li {
+  flex-wrap: wrap;
+}
+.qa-pairs .qa-swap {
+  margin-left: auto;
+}
+.qa-pairs .qa-covers {
+  color: var(--warn);
+}
+.qa-pairs .qa-inside {
+  flex-basis: 100%;
+  padding-left: 24px;
+}
 .qa-labels .qa-where {
   margin-left: auto;
   white-space: nowrap;
@@ -1832,6 +1845,25 @@ select.active-select {
 }
 .rule-threshold strong {
   white-space: nowrap;
+}
+/* what the evaluation says of the model's confidence: the value that suits it, one click to take it */
+.threshold-best {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.threshold-best button {
+  margin-left: 8px;
+}
+.threshold-inside {
+  align-items: flex-start;
+  margin: 0 0 10px;
+}
+.model-best {
+  margin-left: auto;
 }
 
 /* the pager under an image list (데이터셋 · 검수); the one above is brought back below the sticky top bar */

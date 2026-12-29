@@ -41,3 +41,16 @@ def test_sysinfo_reports_this_machine():
     assert info["hostname"] and info["cpu_count"] >= 1 and info["memory_total_mb"] > 0
     assert info["os"] in {"windows", "linux", "darwin"}
     assert sysinfo.metrics()["disk_total_gb"] > 0
+
+
+def test_an_older_version_can_write_to_a_new_database(tmp_path):
+    """A column added later has its default in a database made anew too: a version that does not know it leaves it out."""
+    import sqlite3
+
+    from badamoa.hub import db
+
+    db.Database(f"sqlite:///{tmp_path / 'hub.db'}").create_all()
+    with sqlite3.connect(tmp_path / "hub.db") as found:
+        for table, column, _ in db._ADDED_COLUMNS:
+            row = next(r for r in found.execute(f"PRAGMA table_info({table})") if r[1] == column)
+            assert not row[3] or row[4] is not None, f"{table}.{column}: NOT NULL without a default"

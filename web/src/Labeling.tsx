@@ -3,6 +3,7 @@ import { type BoardProject, useBoardFilter } from "./Boards";
 import { Collage, type Shot } from "./DataBoard";
 import { ItemViewer, type LabelingMode } from "./ItemViewer";
 import { OrderReset, SortHandle, SortItem, Sortable, useOrder } from "./Order";
+import { MixNotice } from "./Mixes";
 import type { ItemFilter } from "./ReleaseMaker";
 import { colorFor } from "./ReleaseTabs";
 import { StartAutolabel } from "./Autolabel";
@@ -485,6 +486,7 @@ export function NewSetDialog({
           지금 거른 이미지 {filtered.toLocaleString()}장{describe ? ` (${describe})` : ""}을 일감으로 나눠 사람에게 맡깁니다. 라벨은 데이터셋의
           작업 중에 모이고, "버전으로 확정"하면 새 버전이 됩니다.
         </p>
+        <MixNotice release={release} />
         <label>
           이름
           <input value={name} onChange={(e) => setName(e.target.value)} required autoFocus />

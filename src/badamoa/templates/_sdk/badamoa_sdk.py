@@ -202,7 +202,9 @@ _config: dict[str, Any] | None = None
 
 
 def _emit(event: str, **data: Any) -> None:
-    print("@@badamoa " + json.dumps({"event": event, **data}, ensure_ascii=False), flush=True)
+    # in one piece: print() puts out a line and its end one after the other, and another thread's line may come between
+    sys.stdout.write("@@badamoa " + json.dumps({"event": event, **data}, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
 
 
 def _numbers(metrics: dict[str, Any]) -> dict[str, float]:

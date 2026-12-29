@@ -19,7 +19,9 @@ PIXEL = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQV
 
 
 def emit(event: str, **data) -> None:
-    print("@@badamoa " + json.dumps({"event": event, **data}), flush=True)
+    # in one piece: print() puts out a line and its end one after the other, and another thread's may come between
+    sys.stdout.write("@@badamoa " + json.dumps({"event": event, **data}) + "\n")
+    sys.stdout.flush()
 
 
 def main(argv: list[str]) -> int:

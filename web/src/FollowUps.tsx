@@ -9,6 +9,7 @@ import "./pipelines.css";
 
 export type StepKind =
   | "import"
+  | "mix"
   | "check"
   | "review"
   | "sync"

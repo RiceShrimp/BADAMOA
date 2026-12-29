@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from badamoa.core import image_info
 from badamoa.node import paint
 
 SPLITS = ("train", "val", "test")
@@ -234,8 +235,10 @@ def build(
     if counts["train"] == 0 and not options.keep_splits:
         raise ValueError("학습에 쓸 이미지가 없습니다. 버전의 라벨 상태와 파일 위치를 확인하세요.")
 
-    lines = [f"path: {json.dumps(out.resolve().as_posix(), ensure_ascii=False)}", "train: images/train"]
-    lines.append(f"val: images/{'val' if counts['val'] else 'train'}")
+    # (an evaluation has the splits it measures only: what is not there points at one that is)
+    there = [split for split in SPLITS if counts[split]] or ["train"]
+    lines = [f"path: {json.dumps(out.resolve().as_posix(), ensure_ascii=False)}", f"train: images/{there[0]}"]
+    lines.append(f"val: images/{'val' if counts['val'] else there[0]}")
     if counts["test"]:
         lines.append("test: images/test")
     if points:
@@ -335,8 +338,10 @@ def build_imagefolder(
         raise ValueError("학습에 쓸 이미지가 없습니다. 버전의 라벨 상태와 파일 위치를 확인하세요.")
     out.mkdir(parents=True, exist_ok=True)
     (out / "files.json").write_text(json.dumps(registered, ensure_ascii=False), encoding="utf-8")
-    for split in ("train", "val"):  # every class folder exists in both, so class indices line up
-        if counts[split]:
+    # every class folder exists in each, so class indices line up (of an evaluation also where nothing is measured:
+    # some code counts the classes of the train folder)
+    for split in SPLITS if options.keep_splits else ("train", "val"):
+        if counts[split] or options.keep_splits:
             for folder in folders.values():
                 (out / split / folder).mkdir(parents=True, exist_ok=True)
 
@@ -463,6 +468,7 @@ def write_archive(
     target.parent.mkdir(parents=True, exist_ok=True)
     painted = 0
     covered: dict[str, list[dict[str, Any]]] = {}  # path in the zip → places to hide, when they are not painted
+    known: list[tuple[str, dict[str, Any]]] = []  # path in the zip → its camera, site …
 
     def look(item: dict[str, Any]) -> paint.Painted | None:
         if painting is None or not images or item["state"] == "unlabelled":
@@ -531,6 +537,8 @@ def write_archive(
             if images:
                 bundle.write(source, path, compress_type=zipfile.ZIP_STORED)  # images are compressed already
             rows.writerow([split, path, item["sha256"], item["rel_path"]])
+            if item.get("info"):
+                known.append((path, item["info"]))
             if item.get("hidden") and not (images and painting is not None):
                 covered[path] = [{"class": names.get(int(b[0])), "box": b[1:5]} for b in item["hidden"]]
             counts[split] = counts.get(split, 0) + 1
@@ -553,6 +561,9 @@ def write_archive(
             said = {"box": "cx, cy, w, h (이미지 크기에 대한 비율, 보이는 방향)", "images": covered}
             text = json.dumps(said, ensure_ascii=False)
             bundle.writestr("hidden.json", text, compress_type=zipfile.ZIP_DEFLATED)
+        info = image_info.write(known)
+        if info:  # with a BOM: a spreadsheet reads its Korean
+            bundle.writestr(image_info.CSV, "\ufeff" + info, compress_type=zipfile.ZIP_DEFLATED)
         bundle.writestr("files.csv", listing.getvalue(), compress_type=zipfile.ZIP_DEFLATED)
         what = "" if images else " (라벨만 — 이미지는 files.csv의 registered_path)"
         readme = [
@@ -569,6 +580,9 @@ def write_archive(
             readme.append(f"칠할 곳 때문에 뺀 이미지: 절반 넘게 가려야 함 {over}개, 읽지 못함 {bad}개")
         if covered:
             readme.append(f"가릴 곳이 있는 이미지 {len(covered)}개는 칠하지 않았습니다. 그 자리는 hidden.json에 있습니다.")
+        if info:
+            what = "이미지마다의 카메라 · 사이트 · 찍은 때 · 라벨 출처"
+            readme.append(f"{what}는 {image_info.CSV}에 있습니다. 다시 가져오면 함께 들어갑니다.")
         if unsplit:
             readme.append(f"split이 없던 {unsplit}개는 train에 넣었습니다.")
         if header.get("videos") and (unsplit or not counts.get("val")):

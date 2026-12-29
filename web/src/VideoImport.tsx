@@ -22,6 +22,7 @@ export interface FolderSurvey {
   bytes: number;
   images: number;
   partial: boolean; // it took too long to count all: at least this many
+  info?: { images?: number; fields?: string[]; bad?: number; error?: string }; // its image_info.csv: cameras, sites …
   hidden?: { images?: number; places?: number; bad?: number; error?: string }; // its hidden.json: places to hide
 }
 
@@ -327,7 +328,7 @@ export function ClassNames({
 }
 
 /** On a version made from videos: what was taken from each, what was left out and why. Picking one narrows the images. */
-export function VideoRecord({ stats, picked, onPick }: { stats: ReleaseStats; picked: string; onPick: (name: string) => void }) {
+export function VideoRecord({ stats, picked, onPick }: { stats: ReleaseStats; picked: string[]; onPick: (names: string[]) => void }) {
   const made = stats.video;
   if (!made) return null;
   const s = made.settings;
@@ -348,7 +349,7 @@ export function VideoRecord({ stats, picked, onPick }: { stats: ReleaseStats; pi
       <ul>
         {made.videos.map((v) => (
           <li key={v.name}>
-            <button type="button" className={`link small ${picked === v.name ? "active" : ""}`} onClick={() => onPick(picked === v.name ? "" : v.name)}>
+            <button type="button" className={`link small ${picked.includes(v.name) ? "active" : ""}`} onClick={() => onPick(picked.includes(v.name) ? picked.filter((p) => p !== v.name) : [...picked, v.name])}>
               {v.name}
             </button>
             <span className="muted small">

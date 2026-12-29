@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import sys
+import threading
 import time
 
 os.environ.setdefault("OPENCV_FFMPEG_LOGLEVEL", "-8")  # a camera's file that begins mid-picture says thousands of lines
@@ -26,8 +27,16 @@ DIFFERS = 18  # grey levels (of 255) from which a spot counts as changed
 CHANGED = 0.003  # the share of the picture that has to change: a clock ticking in a corner is less, a car is more
 
 
+SAYING = threading.Lock()
+
+
 def say(**what):
-    print(json.dumps(what, ensure_ascii=False), flush=True)
+    """One line for the node. Several threads speak (``watch.py`` writes its copy beside reading): ``print`` puts out a
+    line and its end one after the other, so two at once ran into each other, and a line nobody can read is lost."""
+    line = json.dumps(what, ensure_ascii=False) + "\n"
+    with SAYING:
+        sys.stdout.write(line)
+        sys.stdout.flush()
 
 
 def open_video(path, threads=0, scratch=None):

@@ -52,6 +52,7 @@ from . import (
     drafts,
     embeddings,
     labeling,
+    mixes,
     modelops,
     qa,
     registry,
@@ -71,11 +72,12 @@ log = logging.getLogger("badamoa.hub.pipelines")
 
 # ``check`` (검수 확인, a gate on the rule checks) is no longer offered for new steps (0.104.0); saved ones still run.
 KINDS = (
-    "import", "check", "review", "sync", "embed", "autolabel", "label", "confirm", "train", "sweep", "eval", "promote",
-    "export",
+    "import", "mix", "check", "review", "sync", "embed", "autolabel", "label", "confirm", "train", "sweep", "eval",
+    "promote", "export",
 )  # fmt: skip
 LABEL = {
     "import": "가져오기",
+    "mix": "재료 다시 고르기",
     "check": "검수 확인",
     "review": "검수",
     "sync": "서버로 보내기",
@@ -443,7 +445,7 @@ def _version_pattern(db: Session, dataset: Dataset | None, config: dict[str, Any
 def _version_name(db: Session, dataset_id: str, pattern: str) -> str:
     """The name a step's version gets now (``_version_pattern``)."""
     if not pattern:
-        return _next_version(db, dataset_id)
+        return catalog.next_version(db, dataset_id)
     text = pattern.replace("{date}", f"{datetime.now():%Y%m%d}")
     if "{n}" not in text:
         return text
@@ -471,6 +473,7 @@ def _clean_import(db: Session, dataset: Dataset | None, config: dict[str, Any], 
         "path": path,
         "format": fmt,
         "full_read": bool(config.get("full_read")),
+        **({"skip_info": True} if config.get("skip_info") else {}),
         "unlabelled": unlabelled,
     }
     if fmt == "video" or config.get("video"):
@@ -591,6 +594,16 @@ def _clean_confirm(db: Session, dataset: Dataset | None, config: dict[str, Any],
     return out
 
 
+def _clean_mix(db: Session, dataset: Dataset | None, config: dict[str, Any], **_: Any) -> dict[str, Any]:
+    if dataset is not None and mixes.newest_mixed(db, dataset.id) is None:
+        raise ServiceError(
+            400,
+            f"{dataset.name}에는 규칙으로 고른 버전이 없습니다. "
+            "프로젝트 화면의 '학습 재료 고르기'로 먼저 한 버전을 만드세요.",
+        )
+    return _clean_confirm(db, dataset, config)
+
+
 def _clean_train(db: Session, dataset: Dataset | None, config: dict[str, Any], **_: Any) -> dict[str, Any]:
     if config.get("attached"):  # follows a training run started on its own: repeated as "다시 실행" would
         return {"attached": True, "run_id": str(config.get("run_id") or "")}
@@ -675,6 +688,7 @@ CLEAN = {
     "autolabel": _clean_autolabel,
     "label": _clean_label,
     "confirm": _clean_confirm,
+    "mix": _clean_mix,
     "train": _clean_train,
     "sweep": _clean_sweep,
     "eval": _clean_eval,
@@ -808,7 +822,7 @@ def _check_training(db: Session, user: User, dataset: Dataset, steps: list[dict[
     newest version as it is saved, as the new-run dialog checks."""
     newest = newest_release(db, dataset.id)
     for step in steps:
-        if step["kind"] in ("import", "confirm"):
+        if step["kind"] in ("import", "confirm", "mix"):
             return  # it trains on a version still to come
         if step["kind"] != "train" or newest is None:
             continue
@@ -1234,7 +1248,7 @@ def _gate_after(steps: list[dict[str, Any]], index: int) -> dict[str, Any] | Non
 
 
 def _release_now(run: PipelineRun, steps: list[dict[str, Any]], index: int) -> str:
-    """The current version: the newest one an earlier step made (import, confirm), else the run's."""
+    """The current version: the newest one an earlier step made (import, confirm, mix), else the run's."""
     for step in reversed(steps[:index]):
         made = (step.get("refs") or {}).get("release_out")
         if made:
@@ -1289,16 +1303,6 @@ def _metric_key(model: ModelVersion | None, config: dict[str, Any] | None = None
     return (config or {}).get("metric") or training.PRIMARY_METRIC.get(task, "map50_95")
 
 
-def _next_version(db: Session, dataset_id: str) -> str:
-    """The next version name: one past the highest vN, else after the count."""
-    names = set(db.scalars(select(Release.version).where(Release.dataset_id == dataset_id)))
-    numbers = [int(m.group(1)) for v in names if (m := re.fullmatch(r"[vV](\d+)", v or ""))]
-    n = (max(numbers) if numbers else len(names)) + 1
-    while f"v{n}" in names:
-        n += 1
-    return f"v{n}"
-
-
 def _begin(
     db: Session,
     owner: User,
@@ -1321,6 +1325,7 @@ def _begin(
         job = catalog.start_import(
             db, owner, project_id=dataset.project_id, node_id=c["node_id"], path=c["path"], dataset=dataset.name,
             version=version, fmt=c.get("format", "auto"), full_read=bool(c.get("full_read")), via=via,
+            skip_info=bool(c.get("skip_info")),
             unlabelled=c.get("unlabelled", "auto"), classes=c.get("classes") or None, note=c.get("note", ""),
             video=c.get("video"),
         )  # fmt: skip
@@ -1370,7 +1375,7 @@ def _begin(
         refs = {"model_id": model.id, "set_id": found.id, "op_id": op.id, "op_jobs": [op.job_id]}
     elif kind == "label":
         # the set an 오토라벨 right before made (no 라벨링 · 버전 확정 · 가져오기 between), else one of its own
-        made = _before_step(steps, index, ("autolabel", "label", "confirm", "import"))
+        made = _before_step(steps, index, ("autolabel", "label", "confirm", "import", "mix"))
         set_id = ((made or {}).get("refs") or {}).get("set_id") if made and made["kind"] == "autolabel" else None
         if set_id and db.get(LabelSet, set_id) is not None:
             refs = {"set_id": set_id}
@@ -1382,6 +1387,25 @@ def _begin(
             wanted["name"] = wanted["name"] or f"{dataset.name} 라벨링 {utcnow():%m/%d}"
             found = labeling.create_set(db, owner, release_id=release_id, match=match, via=via, **wanted)
             refs = {"set_id": found.id, "made": True}
+    elif kind == "mix":
+        dataset_id = catalog.get_release(db, release_id).dataset_id
+        base = mixes.newest_mixed(db, dataset_id)
+        if base is None:
+            raise ServiceError(409, "규칙으로 고른 버전이 지워져 다시 고를 수 없습니다.")
+        seen = mixes.again(db, owner, base.id, dry_run=True)
+        same = seen["against"]
+        newest = newest_release(db, dataset_id)
+        if newest.id == base.id and not (same["added"] or same["removed"] or same["relabelled"]):
+            # nothing new to train on: the steps after go on with it. Labels fixed in it go into their datasets
+            fixed = mixes.put_back(db, owner, base.id, via=via)
+            refs = {"release_out": base.id, "same": True, "fixes": fixed["words"]}
+        else:
+            version = _version_name(db, dataset_id, c.get("version", ""))
+            note = c.get("note", "")
+            made = mixes.again(db, owner, base.id, version=version, note=note, via=via)
+            refs = {"release_out": made["release_id"], "version": version, **{k: made[k] for k in ("items", "against")}}
+            refs["fixes"] = (made.get("edits") or {}).get("words") or []
+        refs["fixes"] = [*refs["fixes"], *mixes.unconfirmed(db, db.get(Dataset, dataset_id))]
     elif kind == "confirm":
         release = catalog.get_release(db, release_id)
         draft = drafts.draft_of(db, release.dataset_id)
@@ -1579,6 +1603,13 @@ def _check(db: Session, owner: User, run: PipelineRun, steps: list[dict[str, Any
         if done < total:
             return None  # people are on it
         return "succeeded", f"{found.name} 끝남 · {total:,}장"
+    if kind == "mix":
+        fixes = "".join(f" {line}" for line in refs.get("fixes") or [])
+        if refs.get("same"):
+            return "succeeded", f"재료에 바뀐 것이 없어 새 버전을 만들지 않음.{fixes}"
+        new = refs["against"]
+        changes = f"새 이미지 {new['added']:,} · 빠짐 {new['removed']:,} · 라벨 바뀜 {new['relabelled']:,}"
+        return "succeeded", f"{refs['version']} · 이미지 {refs['items']:,}장 ({new['version']}과 비교: {changes}).{fixes}"
     if kind == "confirm":
         if not refs.get("edited"):
             return "succeeded", "고친 이미지가 없어 새 버전을 만들지 않음"
@@ -1806,7 +1837,7 @@ def _advance(
 
 
 def _made_by(db: Session, pipeline: Pipeline) -> set[str]:
-    """The versions a pipeline's own runs made (import, confirm): they start no run of it."""
+    """The versions a pipeline's own runs made (import, confirm, mix): they start no run of it."""
     made = set()
     for steps in db.scalars(select(PipelineRun.steps).where(PipelineRun.pipeline_id == pipeline.id)):
         made |= {(s.get("refs") or {}).get("release_out") for s in steps or []}
@@ -1978,6 +2009,8 @@ def _summary(db: Session, project: Project | None, dataset: Dataset | None, step
     if kind == "label":
         parts = "한 사람에게 모두" if c.get("divide") == "one" else f"일감 하나에 {c.get('part_size', 50)}장"
         return f"{parts}{' · 검수하기' if c.get('review') else ''} · 사람이 끝낼 때까지 기다림"
+    if kind == "mix":
+        return f"재료의 최신 버전에서 같은 규칙으로 {_version_said(c)}"
     if kind == "confirm":
         return f"작업 중을 새 버전으로 {_version_said(c)}"
     if kind == "train":

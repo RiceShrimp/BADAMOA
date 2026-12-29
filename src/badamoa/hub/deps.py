@@ -18,6 +18,8 @@ from .models import Node, User
 class Hub:
     settings: HubSettings
     db: Database
+    closing: bool = False  # about to be switched off: no more work is given out
+    leaving: bool = False  # being switched off: servers' requests that wait for work are let go
 
 
 def get_hub(request: Request) -> Hub:

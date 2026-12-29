@@ -20,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import catalog
-from .catalog_models import Dataset, Item, LabelSpace, Release, ReleaseItem, RevisionClass, StorageLocation
+from .catalog_models import Dataset, Item, LabelRevision, LabelSpace, Release, ReleaseItem, RevisionClass, StorageLocation
 from .config import HubSettings
 from .models import Node
 from .services import ServiceError
@@ -28,7 +28,7 @@ from .services import ServiceError
 FORMATS = ("csv", "txt")
 COLUMNS = [
     "dataset", "version", "split", "file_name", "path", "server", "state", "boxes", "classes",
-    "width", "height", "item_id", "sha256",
+    "width", "height", "item_id", "sha256", "camera", "site", "taken_at", "label_source",
 ]  # fmt: skip
 SEARCH_COLUMNS = ["rank", "score", *COLUMNS]
 BATCH = 2000  # images read at once
@@ -79,7 +79,16 @@ def _classes_of(db: Session, revision_ids: list[int], names: dict[int, str]) -> 
     return {rid: "; ".join(f"{names.get(cid, cid)} {n}" for cid, n in sorted(pairs)) for rid, pairs in held.items()}
 
 
-def _row(place: _Places, item: Any, member: Any, dataset: str, version: str, classes: str) -> dict[str, Any]:
+def _origins_of(db: Session, revision_ids: list[int]) -> dict[int, str]:
+    out: dict[int, str] = {}
+    for start in range(0, len(revision_ids), CHUNK):
+        part = revision_ids[start : start + CHUNK]
+        said = select(LabelRevision.id, LabelRevision.origin).where(LabelRevision.origin != "")
+        out.update(db.execute(said.where(LabelRevision.id.in_(part))).all())
+    return out
+
+
+def _row(place: _Places, item: Any, member: Any, dataset: str, version: str, classes: str, origin: str = "") -> dict:
     path, server = place.of(item.location_id, item.rel_path or item.file_name)
     return {
         "dataset": dataset,
@@ -95,6 +104,11 @@ def _row(place: _Places, item: Any, member: Any, dataset: str, version: str, cla
         "height": item.height,
         "item_id": item.id,
         "sha256": item.sha256,
+        # what ``image_info`` holds: filled in and sent back, the list puts it onto the version
+        "camera": item.camera,
+        "site": item.site,
+        "taken_at": item.taken_at.isoformat(sep=" ") if item.taken_at else "",
+        "label_source": origin,
     }
 
 
@@ -107,13 +121,16 @@ def release_rows(db: Session, settings: HubSettings, release_id: str, filters: d
     query = catalog.list_items(db, settings, release_id, **filters, page=False)["query"]
     columns = query.with_only_columns(
         Item.id, Item.file_name, Item.rel_path, Item.location_id, Item.width, Item.height, Item.sha256,
+        Item.camera, Item.site, Item.taken_at,
         ReleaseItem.split, ReleaseItem.state, ReleaseItem.box_count, ReleaseItem.revision_id,
         maintain_column_froms=True,
     )  # fmt: skip
     for part in db.execute(columns.execution_options(yield_per=BATCH)).partitions(BATCH):  # not all held at once
         classes = _classes_of(db, [r.revision_id for r in part], names)
+        origins = _origins_of(db, [r.revision_id for r in part])
         for r in part:
-            yield _row(place, r, r, dataset.name if dataset else "", release.version, classes.get(r.revision_id, ""))
+            said = origins.get(r.revision_id, "")
+            yield _row(place, r, r, dataset.name if dataset else "", release.version, classes.get(r.revision_id, ""), said)
 
 
 def search_rows(db: Session, found: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:

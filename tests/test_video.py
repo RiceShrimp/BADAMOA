@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -154,11 +155,29 @@ def test_a_reader_that_dies_takes_only_its_video(films, tmp_path, monkeypatch):
         "if 'video' in given: sys.exit('no such codec')\n"
     )
     fake.chmod(0o755)
+    if os.name == "nt":  # a script is no program there: one line that hands it to this Python
+        started, fake = fake, tmp_path / "python.cmd"
+        fake.write_text(f'@"{sys.executable}" "{started}" %*\n', encoding="mbcs")
     found = video.find(films)
     video.measure(fake, found)
     assert [v.name for v in found if v.problem] == ["broken.mp4"]
     assert all(v.seconds == 3 for v in found if not v.problem) and len(found) == 8
     assert "no such codec" in _take(fake, films / "short.avi", tmp_path / "a")[1]["error"]
+
+
+def test_lines_said_at_once_stay_whole(reads_video):
+    """A line that ran into another one was lost, and eight frames of a video with it."""
+    code = (
+        "import sys, threading\nsys.path.insert(0, sys.argv[1])\nimport extract\n"
+        "def many(who):\n    for n in range(400): extract.say(who=who, n=n, pad='x' * 300)\n"
+        "threads = [threading.Thread(target=many, args=(k,)) for k in range(8)]\n"
+        "[t.start() for t in threads]; [t.join() for t in threads]\n"
+    )
+    env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+    folder = str(Path(video.shared.SCRIPT).parent)
+    said = subprocess.run([str(reads_video), "-c", code, folder], capture_output=True, text=True, check=True, env=env).stdout
+    lines = [json.loads(line) for line in said.splitlines()]
+    assert sorted((x["who"], x["n"]) for x in lines) == [(k, n) for k in range(8) for n in range(400)]
 
 
 def test_h264_and_h265(reads_video, tmp_path):
@@ -404,9 +423,13 @@ def slowly(films, monkeypatch):
         "import os, runpy, sys, time\nif sys.argv[2] == 'frames': time.sleep(1.2)\n"
         f"sys.argv = sys.argv[1:]\nrunpy.run_path({str(shared.SCRIPT)!r}, run_name='__main__')\n"
     )
-    wrapper = films.parent / "slowly"
-    wrapper.write_text(f'#!/bin/sh\nexec "{os.environ[video.PYTHON]}" "{slow}" "$@"\n')
-    wrapper.chmod(0o755)
+    if os.name == "nt":
+        wrapper = films.parent / "slowly.cmd"
+        wrapper.write_text(f'@"{os.environ[video.PYTHON]}" "{slow}" %*\n', encoding="mbcs")
+    else:
+        wrapper = films.parent / "slowly"
+        wrapper.write_text(f'#!/bin/sh\nexec "{os.environ[video.PYTHON]}" "{slow}" "$@"\n')
+        wrapper.chmod(0o755)
     monkeypatch.setenv(video.PYTHON, str(wrapper))
     monkeypatch.setenv("BADAMOA_VIDEO_READERS", "1")
 

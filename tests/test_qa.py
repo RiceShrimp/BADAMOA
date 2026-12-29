@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import pytest
 from sample_data import make_yolo
 from test_catalog import _import, hub  # noqa: F401  (the fixture)
+from test_e2e import INIT, _rpc
+
+from badamoa.hub import pipelines
 
 LABELS = {
     "train_0000": "0 0.5 0.5 0.3 0.3\n0 0.505 0.5 0.3 0.3\n",  # the same object boxed twice
@@ -152,7 +156,12 @@ def test_a_model_check_counts_as_fiftyone_does():
     own (each with its own threshold), and a label paired with none when no prediction overlaps it by the IoU asked
     (0.01 by default: the model put nothing near it; 0.95 takes about every unpaired label, as FiftyOne), however
     small."""
-    from badamoa.hub.checks import DEFAULT_RULE, judge
+    from badamoa.hub import checks
+    from badamoa.hub.checks import DEFAULT_RULE
+
+    def judge(*args, **more):  # what it found by kind (박스가 어긋난 라벨: its own test)
+        found = checks.judge(*args, **more)
+        return {kind: found[kind] for kind in ("found", "extra", "missed", "reclass")}
 
     rule = {"conf": 0.95, "min_area": 0.001}
     person, bike = [0, 0.5, 0.5, 0.2, 0.2], [1, 0.2, 0.2, 0.1, 0.1]
@@ -167,13 +176,13 @@ def test_a_model_check_counts_as_fiftyone_does():
     other = [1, 0.5, 0.5, 0.2, 0.2]
     assert judge([other], [0.98], truth[:1], rule) == {"found": [], "extra": [], "missed": [], "reclass": [0]}
     assert judge([other], [0.7], truth[:1], rule) == {"found": [], "extra": [], "missed": [], "reclass": []}
-    # an imprecise box (IoU 0.39 with the label, too little to pair): the model came near, so the label is not
+    # an imprecise box (IoU 0.32 with the label, too little to pair): the model came near, so the label is not
     # counted at 0.01 (the default) or 0.1, it is at 0.95; one nothing touches is counted however small, unless a
     # size cut is asked for (under 0.1% of the image)
-    assert judge([[0, 0.55, 0.55, 0.2, 0.2]], [0.5], [person], rule)["missed"] == []
-    assert judge([[0, 0.55, 0.55, 0.2, 0.2]], [0.5], [person], {**rule, "missed_iou": 0.1})["missed"] == []
-    assert judge([[0, 0.55, 0.55, 0.2, 0.2]], [0.5], [person], {**rule, "missed_iou": 0.95})["missed"] == [0]
-    assert judge([[0, 0.55, 0.55, 0.2, 0.2]], [0.5], [person], {**rule, "missed_iou": 0.4})["missed"] == [0]
+    assert judge([[0, 0.56, 0.56, 0.2, 0.2]], [0.5], [person], rule)["missed"] == []
+    assert judge([[0, 0.56, 0.56, 0.2, 0.2]], [0.5], [person], {**rule, "missed_iou": 0.1})["missed"] == []
+    assert judge([[0, 0.56, 0.56, 0.2, 0.2]], [0.5], [person], {**rule, "missed_iou": 0.95})["missed"] == [0]
+    assert judge([[0, 0.56, 0.56, 0.2, 0.2]], [0.5], [person], {**rule, "missed_iou": 0.4})["missed"] == [0]
     assert judge([], [], [[0, 0.5, 0.5, 0.02, 0.02]], DEFAULT_RULE)["missed"] == [0]
     assert judge([], [], [[0, 0.5, 0.5, 0.02, 0.02]], rule)["missed"] == []
     assert judge([], [], [[0, 0.5, 0.5, 0.05, 0.05]], rule)["missed"] == [0]
@@ -185,6 +194,92 @@ def test_a_model_check_counts_as_fiftyone_does():
     assert judge([other], [0.8], truth[:1], {**rule, "reclass_conf": 0.7})["reclass"] == [0]
     assert judge([other], [0.8], truth[:1], {**rule, "conf": 0.5, "reclass_conf": 0.95})["reclass"] == []
     assert judge([[1]], [0.6], [[1]], rule)["found"] == [0]
+
+
+def test_a_label_whose_box_is_off_is_one_problem_not_two():
+    """박스가 어긋난 라벨: a label and a prediction of one object that hardly overlap are paired all the same (IoU under
+    0.5 used to split them into an object no label has and a label not found), without taking a neighbour for it."""
+    from badamoa.hub.checks import judge, rule
+
+    size = (1000, 1000)
+    at = lambda *found, score=0.97, conf=0.5, **limits: judge(  # noqa: E731
+        [list(f) for f in found], [score] * len(found), truth, rule(conf=conf, missed_iou=0.95, **limits), None, None, size
+    )
+    # overlapping well: nothing is off; at a stricter threshold the same pair is
+    truth = [[0, 0.5, 0.5, 0.2, 0.2]]
+    assert at([0, 0.51, 0.5, 0.2, 0.2])["shifted"] == []
+    assert at([0, 0.52, 0.5, 0.2, 0.2], box_iou=0.9)["shifted"] == [0]
+    # a third of its width off: IoU 0.48, paired by no one before; now that one problem only
+    off = at([0, 0.57, 0.5, 0.2, 0.2])
+    assert (off["shifted"], off["extra"], off["missed"]) == ([0], [], []) and off["pairs"][0][0] == 0
+    assert off["pairs"][0][2] == 0  # neither lies in the other
+    # another class at that place is not taken for it, nor is a box the model is unsure of judged
+    assert at([1, 0.57, 0.5, 0.2, 0.2])["shifted"] == [] and at([1, 0.57, 0.5, 0.2, 0.2])["extra"] == [0]
+    assert at([0, 0.57, 0.5, 0.2, 0.2], score=0.4)["shifted"] == []
+
+    # two cars side by side: the model found the left one, only the right one is labelled. Two problems, not a box off
+    truth = [[0, 0.5, 0.5, 0.2, 0.2]]
+    beside = at([0, 0.39, 0.5, 0.2, 0.2])  # IoU 0.29
+    assert (beside["shifted"], beside["extra"], beside["missed"]) == ([], [0], [0])
+    # a prediction nearer another label is that one's (here a second box on it), whatever it overlaps besides
+    truth = [[0, 0.5, 0.5, 0.2, 0.2], [0, 0.62, 0.5, 0.2, 0.2]]
+    twice = at([0, 0.62, 0.5, 0.2, 0.2], [0, 0.585, 0.5, 0.2, 0.2])
+    assert (twice["found"], twice["shifted"], twice["extra"]) == ([1], [], [1])
+    # one prediction around both cars says nothing of either's box
+    assert at([0, 0.56, 0.5, 0.36, 0.24])["shifted"] == []
+
+    # one box in the other (the whole object against what can be seen of it): found from further, and said apart
+    truth = [[0, 0.5, 0.5, 0.4, 0.2]]
+    part = at([0, 0.36, 0.5, 0.12, 0.2])  # the visible third of the label
+    assert part["shifted"] == [0] and part["pairs"][0][2] == 1 and part["extra"] == part["missed"] == []
+    assert at([0, 0.36, 0.5, 0.12, 0.2], box_inside=False)["shifted"] == []
+    truth = [[0, 0.36, 0.5, 0.12, 0.2]]
+    assert at([0, 0.5, 0.5, 0.4, 0.2])["pairs"][0][2] == 2  # the other way round
+
+    # small and big objects by one measure: two pixels off each edge is a wobble on any size (plain IoU 0.62 on a
+    # 16-pixel box), a quarter of the width off is a mistake on a big one and seven pixels on a small one too
+    truth = [[0, 0.5, 0.5, 0.016, 0.016]]
+    assert at([0, 0.502, 0.502, 0.016, 0.016])["shifted"] == []
+    assert at([0, 0.507, 0.5, 0.016, 0.016])["shifted"] == [0]
+    truth = [[0, 0.5, 0.5, 0.4, 0.4]]
+    assert at([0, 0.6, 0.5, 0.4, 0.4])["shifted"] == [0]
+
+    # a place to hide: nobody could tell what is there
+    truth = [[0, 0.5, 0.5, 0.2, 0.2]]
+    there = [[-1, 0.5, 0.5, 0.4, 0.4]]
+    assert judge([[0, 0.55, 0.5, 0.2, 0.2]], [0.97], truth, rule(), None, there, size)["shifted"] == []
+
+
+def test_a_threshold_that_suits_the_model():
+    """From how often an evaluation's predictions match the labels: the lowest score from which 98% are right while
+    the model still finds half the labels — whatever 0.95 means to it; against labels with objects left out, where it
+    is about as good as it gets, said so."""
+    from badamoa.hub import checks
+
+    def curve(bins, labels):
+        out = checks._empty_curve()
+        for at, (right, wrong) in bins.items():
+            out["right"][at], out["all"][at] = right, right + wrong
+        return {**out, "labels": labels}
+
+    # hardly ever over 0.95, right 98% of the time from 0.5 up
+    modest = checks.recommend(curve({30: (100, 300), 50: (300, 9), 60: (400, 8), 70: (200, 1), 96: (3, 0)}, 1200))
+    assert modest["best"]["conf"] == 0.5 and modest["best"]["precision"] >= 0.98 and not modest["sparse"]
+    assert modest["best"]["recall"] == round(903 / 1200, 4)
+    assert all(0.25 <= conf <= 0.99 for conf, *_ in modest["points"])
+    # what lies just over a threshold is told apart from all over it: a quarter at 0.3, though most over it are right
+    low = next(p for p in modest["points"] if p[0] == 0.3)
+    assert low[3] == 0.25 and low[1] > 0.7
+    # 98% only where it finds next to nothing: 95% with most of the labels says more
+    wide = checks.recommend(curve({40: (500, 30), 90: (60, 0)}, 700))
+    assert wide["best"]["conf"] < 0.9 and wide["best"]["precision"] < 0.98
+    # three in ten objects have no label: its surest predictions match no better than 70%
+    sparse = checks.recommend(curve({30: (50, 200), 60: (350, 150), 80: (350, 150)}, 900))
+    assert sparse["sparse"] and sparse["best"]["conf"] > 0.3 and 0.69 <= sparse["best"]["precision"] <= 0.71
+    # too few predictions, or none right: nothing to say
+    assert checks.recommend(curve({90: (5, 0)}, 10))["best"] is None
+    assert checks.recommend(curve({90: (1, 99)}, 100))["best"] is None
+    assert checks.recommend(checks._empty_curve())["best"] is None
 
 
 def test_model_checks_stay_on_the_review_screen_after_they_end(hub, settings, tmp_path):  # noqa: F811
@@ -301,7 +396,7 @@ def test_a_model_checks_counts_move_with_the_thresholds(hub, settings, tmp_path)
 
     fiftyone = hub.get(f"/api/releases/{v1}/qa").json()
     # FiftyOne's: no size cut for a label the model did not find (0.95.0)
-    defaults = {"conf": 0.95, "reclass_conf": 0.95, "missed_iou": 0.01, "min_area": 0.0}
+    defaults = {"conf": 0.95, "reclass_conf": 0.95, "missed_iou": 0.01, "min_area": 0.0, "box_iou": 0.7, "box_inside": 1.0}
     assert fiftyone["rule"] == {**defaults, "defaults": defaults}
     first = fiftyone["evaluations"][0]
     assert (first["extra"], first["reclass"], first["missed"]) == (0, 0, 0)
@@ -320,6 +415,143 @@ def test_a_model_checks_counts_move_with_the_thresholds(hub, settings, tmp_path)
     assert found["items"][0]["qa"] == framed
     assert hub.get(f"/api/releases/{v1}/items", params={"suspect": op_id, "mistake": "extra"}).json()["total"] == 0
     assert hub.get(f"/api/releases/{v1}/qa", params={"conf": 0.01}).json()["rule"]["conf"] == 0.25  # kept from 0.25
+
+
+def test_a_box_around_two_objects_is_told_apart():
+    """Two objects side by side that the model saw as one: its box is off each label's, but no better than it."""
+    from badamoa.hub.checks import _labelled_already, _pairing, _takes_in
+
+    left, right, both = [0, 0.4, 0.5, 0.2, 0.2], [0, 0.6, 0.5, 0.2, 0.2], [0, 0.5, 0.5, 0.41, 0.2]
+    assert _takes_in(both[1:5], 0, [left, right]) and _takes_in(both[1:5], 1, [left, [1, *right[1:]]])
+    assert not _takes_in(both[1:5], 0, [left])  # nothing else is labelled there
+    # neither is it an object without a label, which taking it would make of it; one around a single other is
+    size = (1000, 1000)
+    assert [i for i, _ in _labelled_already([both], [0.9], [left, right], set(), size)] == [0]
+    assert _labelled_already([[0, 0.5, 0.5, 0.9, 0.9]], [0.9], [left, [1, *right[1:]]], set(), size) == []
+    # a neighbour that covers part of it is in both boxes alike
+    near = [0, 0.52, 0.5, 0.2, 0.2]
+    assert not _takes_in([0.42, 0.5, 0.24, 0.22], 0, [left, near])
+    # the object no label has is not looked for among those far off a label
+    paired = _pairing([[0, 0.47, 0.5, 0.2, 0.2], [0, 0.8, 0.8, 0.1, 0.1]], [0.9, 0.9], [left], None, None, (1000, 1000))
+    assert paired["joined"] == [(0, 0)] and paired["scored"] == [(0.9, False), (0.9, False)]
+
+
+def test_boxes_that_are_off_are_listed_let_be_and_handed_out(hub, settings, tmp_path):  # noqa: F811
+    """박스가 어긋난 라벨 through the Hub: counted and listed at its threshold with the label and the model's box of the
+    same object, those one in the other told apart, let be like any finding, handed out at the thresholds on screen;
+    beside it the threshold that suits the model."""
+    import json
+
+    from sqlalchemy import select
+
+    from badamoa.hub import checks
+    from badamoa.hub.catalog_models import CheckCurve, Item, ReleaseItem
+    from badamoa.hub.db import Database
+    from badamoa.hub.train_models import ModelJob, ModelVersion
+
+    root = make_yolo(tmp_path / "ds")  # 320×240
+    texts = {
+        "train_0000": "0 0.5 0.5 0.3 0.3\n1 0.15 0.15 0.1 0.1\n",  # the first drawn off the model's
+        "train_0001": "0 0.5 0.5 0.6 0.4\n",  # the whole object; the model draws what can be seen
+        "train_0002": "0 0.5 0.5 0.3 0.3\n",
+        "train_0003": "0 0.5 0.5 0.3 0.3\n",  # and an object without a label
+    }
+    for path in [*(root / "labels" / "train").iterdir(), *(root / "labels" / "val").iterdir()]:
+        path.write_text(texts.get(path.stem, ""), encoding="utf-8")
+    for name, text in texts.items():
+        (root / "labels" / "train" / f"{name}.txt").write_text(text, encoding="utf-8")
+    predictions = {
+        "train_0000.jpg": [[0, 0.62, 0.5, 0.3, 0.3], [1, 0.15, 0.15, 0.1, 0.1]],
+        "train_0001.jpg": [[0, 0.3, 0.5, 0.2, 0.4]],
+        "train_0002.jpg": [[0, 0.5, 0.5, 0.3, 0.3]],
+        "train_0003.jpg": [[0, 0.5, 0.5, 0.3, 0.3], [1, 0.1, 0.1, 0.1, 0.1]],
+    }
+    project = hub.post("/api/projects", json={"name": "어긋남"}).json()
+    v1 = _import(hub, project["id"], root, "v1")
+    database = Database(settings.database_url)
+    with database.session() as db:
+        of_version = select(Item).join(ReleaseItem, ReleaseItem.item_id == Item.id).where(ReleaseItem.release_id == v1)
+        by_name = {i.file_name: (i.id, i.sha256) for i in db.scalars(of_version)}
+        model = ModelVersion(project_id=project["id"], name="m", version=1, blob="0" * 64, trainer="yolo", task="detect")
+        db.add(model)
+        db.flush()
+        op = ModelJob(model_id=model.id, kind="eval", release_id=v1, params={"split": "train"})
+        db.add(op)
+        db.flush()
+        images = [
+            {"image": by_name[name][1], "labels": boxes, "scores": [0.8] * len(boxes)} for name, boxes in predictions.items()
+        ]
+        assert checks.ingest(db, op, json.dumps({"images": images}).encode()) == 4
+        kept = db.get(CheckCurve, op.id).data
+        # a box far off its label's is not right either (two of them here): what a threshold is recommended by
+        assert (sum(kept["all"]), sum(kept["right"]), kept["labels"]) == (6, 3, 5)
+        checks.ingest(db, op, json.dumps({"images": images[:2]}).encode())  # sent again: counted once all the same
+        db.expire_all()
+        assert db.get(CheckCurve, op.id).data == kept
+        op_id = op.id
+    database.engine.dispose()
+    off, part = by_name["train_0000.jpg"][0], by_name["train_0001.jpg"][0]
+
+    def seen(**limits):
+        return hub.get(f"/api/releases/{v1}/qa", params=limits).json()["evaluations"][0]
+
+    first = seen()
+    # one problem each, not an object without a label and a label not found besides
+    assert (first["shifted"], first["shifted_inside"], first["extra"], first["missed"]) == (2, 1, 0, 0)
+    assert dict(map(tuple, first["levels"]["shifted"])) == {0.4: 1, 0.5: 2, 0.6: 2, 0.7: 2, 0.8: 2, 0.9: 2}
+    assert seen(box_inside=False)["shifted"] == 1 and seen(box_iou=0.4)["shifted"] == 1
+    assert first["precision"]["best"] is None and first["precision"]["labels"] == 5  # six predictions say nothing
+    view = {"suspect": op_id, "mistake": "shifted"}
+    listed = hub.get(f"/api/releases/{v1}/items", params=view).json()["items"]
+    assert [i["id"] for i in listed] == [part, off]  # the farthest off first
+    marks = listed[1]["qa"]
+    assert marks["boxes"] == [0] and marks["predicted"] == [[0, 0.62, 0.5, 0.3, 0.3]] and marks["scores"] == [0.8]
+    assert (marks["covers"], marks["inside"]) == ([False], [0])
+    assert 0.4 < marks["ious"][0] < 0.5 and marks["note"].startswith("겹침 0.4")
+    assert listed[0]["qa"]["inside"] == [1] and "모델 박스가 라벨 안" in listed[0]["qa"]["note"]
+    assert listed[1]["check"]["shifted"] == 1
+    # by class, and picked together with another check
+    of = lambda **f: hub.get(f"/api/releases/{v1}/items", params={**view, **f}).json()["total"]  # noqa: E731
+    assert (of(classes="0"), of(classes="1"), of(box_inside=False), of(box_iou=0.4)) == (2, 0, 1, 1)
+    both = {"suspect": op_id, "picks": "model:shifted,model:extra", "conf": 0.7}
+    found = {i["id"]: sorted(i["qa_by"]) for i in hub.get(f"/api/releases/{v1}/items", params=both).json()["items"]}
+    assert found == {off: ["model:shifted"], part: ["model:shifted"], by_name["train_0003.jpg"][0]: ["model:extra"]}
+
+    # the image's own screen does not offer it as an object without a label besides
+    (run,) = hub.get(f"/api/releases/{v1}/items/{off}/prediction-runs").json()
+    assert run["same"] == [[0, 0]]
+
+    # let be: not counted, listed apart
+    done = hub.put(f"/api/releases/{v1}/items/{part}/let-be", json={"check": "shifted", "note": "가려진 물체"})
+    assert done.status_code == 200, done.text
+    after = seen()
+    assert (after["shifted"], after["shifted_let_be"], after["shifted_inside"]) == (1, 1, 0)
+    assert of(let_be=True) == 1
+    # handed out as listed: at the thresholds set on the screen, without what was let be
+    hand = lambda **f: hub.post(  # noqa: E731
+        "/api/label-sets", json={"release_id": v1, "name": "묶음", "filter": {"suspect": op_id, **f}}
+    )
+    assert hand(mistake="shifted").json()["items"] == 1
+    assert hand(mistake="extra").status_code == 400  # none at 0.95 ...
+    assert hand(mistake="extra", conf=0.7).json()["items"] == 1  # ... one at 0.7
+    assert hand(picks=["model:shifted", "model:extra"], conf="0.7").json()["items"] == 2
+
+    # an agent sees and asks for the same
+    token = hub.post("/api/tokens", json={"name": "agent"}).json()["token"]
+    assert _rpc(hub, "initialize", INIT, token).status_code == 200
+
+    def call(name, **arguments):
+        res = _rpc(hub, "tools/call", {"name": name, "arguments": {"release_id": v1, **arguments}}, token).json()["result"]
+        assert not res.get("isError"), res
+        return res["structuredContent"]
+
+    (told,) = call("get_label_checks", box_iou=0.6)["evaluations"]
+    assert (told["shifted"], told["shifted_let_be"], told["precision"]["best"]) == (1, 1, None)
+    assert "points" not in told["precision"]
+    (one,) = call("list_release_items", suspect=op_id, mistake="shifted")["items"]
+    assert one["id"] == off and one["qa"]["ious"] == marks["ious"]
+    call("let_be_label_check", item_id=off, check="shifted")
+    assert seen()["shifted"] == 0
 
 
 def test_the_checks_tell_how_far_they_got(hub, tmp_path, settings, monkeypatch):  # noqa: F811
@@ -494,3 +726,63 @@ def test_the_list_on_screen_downloads_as_csv_or_txt(hub, tmp_path):  # noqa: F81
     # the page the screen shows comes out as before
     page = hub.get(f"/api/releases/{v1}/items", params={"split": "val", "limit": 1}).json()
     assert page["total"] == 2 and len(page["items"]) == 1
+
+
+def test_what_the_checks_found_is_written_a_step_at_a_time(hub, tmp_path, settings, monkeypatch):  # noqa: F811
+    from badamoa.hub import catalog, qa
+    from badamoa.hub.catalog_models import QaResult, QaRun, QaScore
+    from badamoa.hub.db import Database
+
+    project = hub.post("/api/projects", json={"name": "나눠 쓰기"}).json()
+    v1 = _import(hub, project["id"], make_yolo(tmp_path / "ds", train=20, size=(20, 14)), "v1")  # nearly all are tiny boxes
+    with Database(settings.database_url).session() as db:
+
+        def written() -> tuple:
+            found = [(r.check, r.item_id, r.boxes, r.note) for r in db.query(QaResult).filter_by(release_id=v1)]
+            scores = [(r.check, r.item_id, r.score, r.labels) for r in db.query(QaScore).filter_by(release_id=v1)]
+            return sorted(found), sorted(scores), dict(db.get(QaRun, v1).counts)
+
+        release = catalog.get_release(db, v1)
+        qa.run(db, release)
+        db.commit()
+        whole = written()
+        assert len(whole[1]) > 10
+        # ---- small steps give the same, over what is there already
+        monkeypatch.setattr(qa, "STEP", 3)
+        db.get(QaRun, v1).fingerprint = "older labels"
+        db.commit()
+        steps = []
+        monkeypatch.setattr(qa.time, "sleep", steps.append)
+        assert qa.is_fresh(db, release) is False
+        qa.run(db, release)
+        assert written() == whole and len(steps) > len(whole[1]) / 3 and qa.is_fresh(db, release)
+        db.commit()
+
+        # ---- a Hub that stops in the middle leaves nothing that passes for done, and the next one makes it anew
+        db.get(QaRun, v1).fingerprint = "older labels"
+        db.commit()
+
+        def stops(_):
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(qa.time, "sleep", stops)
+        with pytest.raises(KeyboardInterrupt):
+            qa.run(db, release)
+        db.rollback()
+        db.expire_all()
+        assert db.get(QaRun, v1).fingerprint.startswith(qa.WRITING) and not qa.is_fresh(db, release)
+        monkeypatch.setattr(qa.time, "sleep", lambda _: None)
+        assert qa.fill_runs(db) == 1 and written() == whole and qa.fill_runs(db) == 0
+
+        # ---- inside a savepoint all of it is one step, kept or undone with the rest
+        db.get(QaRun, v1).fingerprint = "older labels"
+        db.commit()
+        steps.clear()
+        monkeypatch.setattr(qa.time, "sleep", steps.append)
+        with pipelines._savepoint(db) as point:
+            qa.run(db, release)
+            assert written() == whole and not steps
+            point.rollback()
+        db.rollback()
+        db.expire_all()
+        assert db.get(QaRun, v1).fingerprint == "older labels"

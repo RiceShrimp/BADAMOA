@@ -36,6 +36,7 @@ from typing import Any
 
 import httpx
 
+from badamoa.core import image_info
 from badamoa.core import tasks as task_names
 
 from . import hidden_list
@@ -98,6 +99,7 @@ class Entry:
     # a picture taken from a video (``video``): which one, and when in it (milliseconds)
     camera: str = ""
     frame_ms: int | None = None
+    info: dict[str, Any] = field(default_factory=dict)  # what the folder's list says of it (``image_info``)
     # places to hide the folder's list has for it (``hidden_list``): [class name or None, cx, cy, w, h] each
     hidden: list[list[Any]] | None = None
 
@@ -305,9 +307,10 @@ def scan_yolo(root: Path, as_is: bool = False, report: Report = _quiet) -> Scan:
     folders: list[tuple[Path, str]] = []
     for key in ("train", "val", "test"):
         if config.get(key):
-            candidate = (base / config[key]).resolve()
+            # (a linked folder is not followed: the labels beside it here are this dataset's, not those where it leads)
+            candidate = Path(os.path.normpath(base / config[key]))
             if not candidate.is_dir():
-                candidate = (root / config[key]).resolve()
+                candidate = Path(os.path.normpath(root / config[key]))
             if candidate.is_dir():
                 split_dirs.append((key, candidate))
                 if not Path(config[key]).is_absolute():
@@ -332,10 +335,19 @@ def scan_yolo(root: Path, as_is: bool = False, report: Report = _quiet) -> Scan:
     tops = tuple(dict.fromkeys((root, root.resolve(), base.resolve())))
     listings = _Listings()
     digits = _digits(root)
+    # A folder of images that is a link, with no labels for it in this dataset: those where it leads are read
+    elsewhere = [
+        (os.path.join(folder, ""), folder.resolve())
+        for _, folder in split_dirs
+        if folder.resolve() != folder and not _yolo_label_path(folder / "x.jpg", tops).parent.is_dir()
+    ]
 
     def read(pair: tuple[str, Path]) -> Entry:
         split, image = pair
         label = _yolo_label_path(image, tops)
+        for here, there in elsewhere:
+            if str(image).startswith(here):
+                label = _yolo_label_path(there / str(image)[len(here) :])
         state, boxes = _read_yolo_label(label, kpt_shape, as_is, digits)
         beside = image.with_suffix(".txt")
         if state == "unlabelled" and label != beside and listings.has(beside):
@@ -366,7 +378,7 @@ def scan_yolo(root: Path, as_is: bool = False, report: Report = _quiet) -> Scan:
 def _coco_files(root: Path) -> list[Path]:
     found = []
     for path in sorted([*root.glob("*.json"), *(root / "annotations").glob("*.json")]):
-        if path.name == hidden_list.NAME:  # places to hide, which any layout may come with
+        if path.name in (hidden_list.NAME, *image_info.NAMES):  # lists any layout may come with
             continue
         try:
             with path.open(encoding="utf-8") as f:
@@ -547,13 +559,8 @@ def settle(found: Scan, rule: str = "auto") -> Scan:
     return found
 
 
-def hide(found: Scan, root: Path) -> dict[str, Any] | None:
-    """Give the images the places to hide the folder lists (``hidden.json``). Returns what to tell of the list, or
-    None when the folder has none."""
-    listed = hidden_list.read(root)
-    if listed is None:
-        return None
-
+def _names_in(found: Scan, root: Path) -> Callable[[Entry], list[str]]:
+    """How a list that comes with the folder may call an image: by its path in it."""
     # as text: asking ``Path`` for every one of some hundred thousand images takes many seconds
     tops = [(os.path.join(top, ""), before) for top, before in [(root, ""), *((t, f"{s}/") for t, s in found.folders)]]
 
@@ -561,7 +568,26 @@ def hide(found: Scan, root: Path) -> dict[str, Any] | None:
         path = str(entry.path)
         return [before + path[len(top) :].replace(os.sep, "/") for top, before in tops if path.startswith(top)]
 
-    return hidden_list.give(listed, found.entries, names)
+    return names
+
+
+def inform(found: Scan, root: Path) -> dict[str, Any] | None:
+    """Give the images what the folder's list says of them (``image_info.csv``: camera, site …). Returns what to tell
+    of the list, or None when the folder has none."""
+    listed = image_info.read(root)
+    if listed is None:
+        return None
+    names = _names_in(found, root)
+    return image_info.give(listed, found.entries, lambda e: [*names(e), str(e.path).replace(os.sep, "/")])
+
+
+def hide(found: Scan, root: Path) -> dict[str, Any] | None:
+    """Give the images the places to hide the folder lists (``hidden.json``). Returns what to tell of the list, or
+    None when the folder has none."""
+    listed = hidden_list.read(root)
+    if listed is None:
+        return None
+    return hidden_list.give(listed, found.entries, _names_in(found, root))
 
 
 def scan(root: Path, fmt: str = "auto", unlabelled: str = "auto", task: str = "", report: Report = _quiet) -> Scan:
@@ -681,10 +707,13 @@ def describe(entry: Entry, root: Path) -> dict[str, Any] | None:
             width, height, thumb = seen(image)
     except (OSError, UnidentifiedImageError, ValueError):
         return None
-    try:
-        rel = entry.path.resolve().relative_to(root.resolve()).as_posix()
+    try:  # as ``_relative`` has it: a link in the folder is the folder's
+        rel = entry.path.relative_to(root).as_posix()
     except ValueError:
-        rel = entry.path.as_posix()
+        try:
+            rel = entry.path.resolve().relative_to(root.resolve()).as_posix()
+        except ValueError:
+            rel = entry.path.as_posix()
     return {
         "sha256": hashlib.sha256(raw).hexdigest(),
         "file_name": entry.path.name,
@@ -703,9 +732,10 @@ def describe(entry: Entry, root: Path) -> dict[str, Any] | None:
 
 
 def _more(entry: Entry) -> dict[str, Any]:
-    """What only some images have: the video they are from, places to hide."""
+    """What only some images have: the video they are from, places to hide, what a list says of them."""
     film = {"camera": entry.camera, "frame_ms": entry.frame_ms} if entry.frame_ms is not None else {}
-    return {**film, **({"hidden": entry.hidden} if entry.hidden else {})}
+    more = {**({"hidden": entry.hidden} if entry.hidden else {}), **({"info": entry.info} if entry.info else {})}
+    return {**film, **more}
 
 
 def as_registered(entry: Entry, rel: str, known: dict[str, Any]) -> dict[str, Any]:
@@ -942,6 +972,13 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
             if hidden["bad"]:
                 gone = f"형식이 다른 가릴 곳 {hidden['bad']:,}곳"
                 print(f"{gone}은 넣지 못합니다. 예: {' / '.join(hidden['bad_examples'])}", flush=True)
+        info = None if params.get("skip_info") else inform(found, root)
+        if params.get("skip_info"):
+            print(f"이미지 정보 목록({image_info.CSV})은 빼고 가져옵니다.", flush=True)
+        if info is not None:
+            print(f"이미지 정보({image_info.CSV}): 이미지 {info['images']:,}장", flush=True)
+            for line in image_info.in_words(info):
+                print(line, flush=True)
         # Files the project holds unchanged are not read again (before the version exists: its own step)
         unchanged: dict[str, dict[str, Any]] = {}
         if params.get("full_read"):
@@ -973,6 +1010,7 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
                 "keypoints": found.keypoints,
                 "outlines": outlines,
                 "hidden": hidden,
+                "info": info,
             },
         )
         if began_import.get("hub_bytes"):  # Hub 0.61+: what the thumbnails and records will take there

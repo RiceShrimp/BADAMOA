@@ -5,6 +5,8 @@ import { ClassFilter } from "./ClassFilter";
 import { Collage, SPLIT_COLOR, Shot, rememberProject } from "./DataBoard";
 import { ItemViewer } from "./ItemViewer";
 import { EvalPlaceFields, useEvalPlace, usePlaces } from "./ModelOps";
+import { MixNotice } from "./Mixes";
+import { NameFilter, type NameOption } from "./NameFilter";
 import type { ItemFilter } from "./ReleaseMaker";
 import { NewSetDialog } from "./Labeling";
 import { OrderReset, SortHandle, SortItem, Sortable, useOrder } from "./Order";
@@ -50,13 +52,31 @@ interface ModelRule {
   conf: number; // 라벨이 없는 물체: how sure of an object no label has
   reclass_conf: number; // 클래스가 다를 수 있는 라벨: how sure of another class on a label
   missed_iou: number; // 물체가 없을 수 있는 라벨: no prediction overlaps it this much
-  defaults: { conf: number; reclass_conf: number; missed_iou: number }; // FiftyOne's
+  box_iou: number; // 박스가 어긋난 라벨: a label and a prediction of one object overlap less than this
+  box_inside: number; // 1: also where one box lies nearly inside the other
+  defaults: { conf: number; reclass_conf: number; missed_iou: number; box_iou: number }; // FiftyOne's
+}
+
+/** How often an evaluation's predictions match the labels, by threshold, and the one that suits the model. */
+interface Precision {
+  labels: number;
+  predictions: number;
+  // [threshold, how often right from there up, the share of the labels found, how often right just over it]
+  points: [number, number, number, number | null][];
+  best: { conf: number; precision: number; recall: number } | null;
+  sparse?: boolean; // even the surest match too seldom: labels are likely missing
 }
 
 type ConfKind = Mistake; // each model card's own threshold
-const CONF_KEY: Record<ConfKind, "conf" | "reclass_conf" | "missed_iou"> = { extra: "conf", reclass: "reclass_conf", missed: "missed_iou" };
+const CONF_KEY: Record<ConfKind, "conf" | "reclass_conf" | "missed_iou" | "box_iou"> = {
+  extra: "conf",
+  reclass: "reclass_conf",
+  missed: "missed_iou",
+  shifted: "box_iou",
+};
+const byScore = (m: ConfKind) => m === "extra" || m === "reclass"; // its threshold is how sure the model is
 
-type Mistake = "extra" | "missed" | "reclass";
+type Mistake = "extra" | "missed" | "reclass" | "shifted";
 
 interface Summary {
   release_id: string;
@@ -65,6 +85,8 @@ interface Summary {
   evaluations: (ReleaseCheck &
     Record<Mistake | `${Mistake}_let_be`, number> & {
       levels: Record<Mistake, [number, number][]>; // the count at each threshold level beside the chosen one
+      shifted_inside: number; // of ``shifted``, those whose boxes all lie one in the other
+      precision: Precision;
     })[];
   rule?: ModelRule;
   pending: { id: string; job_id: string; status: string; split: string; model: CheckModel | null; created_at: string }[];
@@ -131,7 +153,7 @@ const pickKey = (p: Pick) => (p.kind === "rule" ? `rule:${p.id}` : `model:${p.mi
 const GROUPS: { id: Rule["group"]; title: string; hint: string }[] = [
   { id: "missing", title: "미라벨", hint: "라벨이 빠진 이미지 · 물체" },
   { id: "wrong", title: "오라벨", hint: "클래스나 박스가 틀렸을 라벨" },
-  { id: "boxes", title: "박스 오류", hint: "박스 모양이 이상한 라벨" },
+  { id: "boxes", title: "박스 오류", hint: "크기나 자리가 틀렸을 박스" },
 ];
 // A model's view, counted FiftyOne's way (the Hub's ``checks.judge``): only what the model is sure of
 // ``short`` names a count on a board card, where the title would not fit.
@@ -139,6 +161,7 @@ const MODEL: Record<Mistake, { group: Rule["group"]; title: string; short: strin
   extra: { group: "missing", title: "라벨이 없는 물체", short: "라벨 없는 물체", hint: "라벨이 없는 곳에 모델이 확신하는 물체: 빠뜨린 라벨일 수 있음" },
   reclass: { group: "wrong", title: "클래스가 다를 수 있는 라벨", short: "클래스 다름", hint: "같은 자리에서 모델은 다른 클래스라고 확신함" },
   missed: { group: "wrong", title: "물체가 없을 수 있는 라벨", short: "못 찾은 라벨", hint: "라벨은 있는데 모델은 이 물체를 찾지 못함: 없는 물체를 그렸거나, 모델이 놓친 것(라벨이 맞으면 문제 없음)" },
+  shifted: { group: "boxes", title: "박스가 어긋난 라벨", short: "박스 어긋남", hint: "라벨과 모델이 같은 물체를 가리키는데 박스의 자리나 크기가 다름" },
 };
 
 /** A dataset's newest labels as 검수's screens show them. */
@@ -162,6 +185,7 @@ interface ReviewCard {
     extra: number;
     missed: number;
     reclass?: number;
+    shifted?: number;
   } | null;
 }
 
@@ -549,11 +573,14 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
   const [watching, setWatching] = useState(false); // an evaluation is going: look again until it ends
   // how sure the model must be: FiftyOne's until moved from a model card's gear (the counts, images, frames follow)
   const [confs, setConfs] = useState<Partial<Record<ConfKind, number>>>({});
+  const [withInside, setWithInside] = useState(true); // 박스가 어긋난 라벨: also where one box lies in the other
   const [confTuning, setConfTuning] = useState<ConfKind | null>(null); // the card whose confidence dialog is open
   const confQuery = (params: URLSearchParams) => {
     if (confs.extra != null) params.set("conf", String(confs.extra));
     if (confs.reclass != null) params.set("reclass_conf", String(confs.reclass));
     if (confs.missed != null) params.set("missed_iou", String(confs.missed));
+    if (confs.shifted != null) params.set("box_iou", String(confs.shifted));
+    if (!withInside) params.set("box_inside", "false");
   };
   // the box checks' thresholds moved here (the rest at their defaults): duplicate:0.9,tiny:5
   const [ruleLimits, setRuleLimits] = useState<Record<string, number>>({});
@@ -632,8 +659,8 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
   // The found images narrowed like the dataset screen's: split, label state, class, site, camera, file name.
   const [filter, setFilter] = useState<ItemFilter>({});
   const [showBoxes, setShowBoxes] = useState(true); // the thumbnails' label boxes
-  const narrowed = Object.values(filter).filter(Boolean).length;
-  const setOne = (key: keyof ItemFilter, value: string) => setFilter((f) => ({ ...f, [key]: value || undefined }));
+  const narrowed = Object.values(filter).filter((v) => v?.length).length;
+  const setOne = (key: keyof ItemFilter, value: string | string[]) => setFilter((f) => ({ ...f, [key]: value || undefined }));
   const query = useMemo(() => {
     if (!pick) return "";
     const params = new URLSearchParams();
@@ -656,10 +683,11 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
     }
     if (showLetBe && !multi) params.set("let_be", "true");
     for (const [key, value] of Object.entries(filter)) {
-      if (value) params.set(key, key === "split" && value === "none" ? "" : value);
+      if (Array.isArray(value)) for (const one of value) params.append(key, one);
+      else if (value) params.set(key, key === "split" && value === "none" ? "" : value);
     }
     return params.toString();
-  }, [picks, op, showLetBe, filter, confs, ruleLimits]);
+  }, [picks, op, showLetBe, filter, confs, withInside, ruleLimits]);
   useEffect(() => setPage(0), [query]);
   const { data: items, refresh: refreshItems } = usePolling(
     () => (query ? api<ItemPage>(`/releases/${releaseId}/items?${query}&offset=${page * pageSize}&limit=${pageSize}`) : Promise.resolve(null)),
@@ -698,13 +726,16 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
   );
   // A model's check is not worked out on the spot like the rules: it needs an evaluation, started from here.
   const going = summary.pending[0];
+  // the confidence that suits this model, from how often it is right against the labels: for both cards at once
+  const best = evaluation?.precision.best ?? null;
+  const takesBest = !!best && summary.rule?.conf === best.conf && summary.rule?.reclass_conf === best.conf;
   const modelCard = (m: Mistake) => {
     const count = evaluation ? evaluation[m] : null;
     const active = isPicked({ kind: "model", mistake: m });
     const rule = summary.rule;
     if (count != null && rule) {
       const key = CONF_KEY[m];
-      const moved = rule[key] !== rule.defaults[key];
+      const moved = rule[key] !== rule.defaults[key] || (m === "shifted" && !withInside);
       return (
         <div key={m} className="check-card-wrap">
           {modelButton(m, count, active)}
@@ -712,11 +743,11 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
             className={`icon-btn card-gear ${moved ? "moved" : ""}`}
             onClick={() => setConfTuning(m)}
             title={
-              m === "missed"
-                ? `IoU 기준 설정 (지금 ${rule[key]} 미만${moved ? ` · 기본 ${rule.defaults[key]}` : ""})`
+              !byScore(m)
+                ? `${m === "shifted" ? "겹침" : "IoU"} 기준 설정 (지금 ${rule[key]} 미만${moved ? ` · 기본 ${rule.defaults[key]}` : ""})`
                 : `확신도 설정 (지금 ${rule[key]} 초과${moved ? ` · 기본 ${rule.defaults[key]}` : ""})`
             }
-            aria-label={`${MODEL[m].title} ${m === "missed" ? "IoU 기준" : "확신도"} 설정`}
+            aria-label={`${MODEL[m].title} ${byScore(m) ? "확신도" : m === "shifted" ? "겹침 기준" : "IoU 기준"} 설정`}
           >
             <Icon name="settings" size={14} />
           </button>
@@ -738,14 +769,21 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
           <span className="check-title">{MODEL[m].title}</span>
           <span className="muted small">
             {count != null
-              ? MODEL[m].hint
+              ? m === "shifted" && evaluation && evaluation.shifted_inside > 0
+                ? `${MODEL[m].hint}. 이 가운데 ${evaluation.shifted_inside.toLocaleString()}장은 한쪽이 다른 쪽에 들어 있음(가려진 물체를 그리는 기준 차이일 수 있음)`
+                : MODEL[m].hint
               : going
                 ? `${going.model ? `${going.model.name} v${going.model.version}` : "모델"} 평가 중 — 끝나면 셉니다`
                 : "모델이 있어야 셉니다. 눌러서 모델로 검사"}
           </span>
           <span className="check-meta">
             <span className="tag model-tag">모델</span>
-            {count != null && summary.rule && <TrustTag {...trustOf(m, summary.rule)} />}
+            {count != null && summary.rule && <TrustTag {...trustOf(m, summary.rule, evaluation?.precision)} />}
+            {count != null && byScore(m) && best && summary.rule && (
+              <span className="tag" title={bestWords(best)}>
+                {summary.rule[CONF_KEY[m]] === best.conf ? "추천값 씀" : `추천 ${best.conf}`}
+              </span>
+            )}
           </span>
         </span>
       </button>
@@ -769,11 +807,19 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
           데이터셋에서 보기
         </a>
       </p>
+      <MixNotice release={release} />
       <section className="card model-basis">
         <div className="model-basis-head">
           <span className="eyebrow">모델 기준</span>
           {summary.evaluations.length > 1 && (
-            <select value={op} onChange={(e) => setOp(e.target.value)} aria-label="기준으로 쓸 모델 평가">
+            <select
+              value={op}
+              onChange={(e) => {
+                setOp(e.target.value);
+                setConfs(({ missed, shifted }) => ({ ...(missed != null && { missed }), ...(shifted != null && { shifted }) })); // a score means another thing to another model
+              }}
+              aria-label="기준으로 쓸 모델 평가"
+            >
               {summary.evaluations.map((e) => (
                 <option key={e.id} value={e.id}>
                   {e.model ? `${e.model.name} v${e.model.version}` : "모델"} · {e.release?.version} {e.split} · {e.created_at.slice(0, 10)}
@@ -792,6 +838,21 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
             <span className="muted small">
               {evaluation.release?.version} {evaluation.split} 이미지 {evaluation.images.toLocaleString()}장을 평가 · {timeAgo(evaluation.created_at)}
             </span>
+            {best && (
+              <span className="small model-best" title={SPARSE_NOTE}>
+                {bestWords(best)}
+                {evaluation.precision.sparse && <span className="muted"> · 라벨이 많이 빠졌을 수 있어 참고만</span>}{" "}
+                <button
+                  className="link small"
+                  onClick={() =>
+                    setConfs(({ extra: _, reclass: __, ...rest }) => (takesBest ? rest : { ...rest, extra: best.conf, reclass: best.conf }))
+                  }
+                  title={'"라벨이 없는 물체"와 "클래스가 다를 수 있는 라벨"의 확신도를 함께 바꿉니다(이 화면에서만)'}
+                >
+                  {takesBest ? "기본값으로" : `추천값 쓰기 (${best.conf})`}
+                </button>
+              </span>
+            )}
           </div>
         ) : (
           summary.pending.length === 0 && (
@@ -932,6 +993,8 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
                         ? `라벨에 없음 ${item.check.extra}`
                         : pick.mistake === "reclass"
                           ? `클래스 다름 ${item.check.reclass ?? 0}`
+                          : pick.mistake === "shifted"
+                            ? `박스 어긋남 ${item.check.shifted ?? 0}`
                           : `못 찾음 ${item.check.missed}`}
                     </span>
                   )}
@@ -989,6 +1052,8 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
           kind={confTuning}
           rule={summary.rule}
           evaluation={evaluation}
+          withInside={withInside}
+          onInside={setWithInside}
           onChange={(value) =>
             setConfs((was) => {
               const next = { ...was };
@@ -1030,6 +1095,7 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
               : pick.kind === "rule"
                 ? { check: pick.id }
                 : { suspect: op, mistake: pick.mistake }),
+            ...Object.fromEntries(new URLSearchParams(limitQuery)), // at the thresholds set here, as the list
           }}
           filtered={total}
           describe={title}
@@ -1049,12 +1115,13 @@ function ReviewFilters({
 }: {
   release: ReleaseInfo;
   filter: ItemFilter;
-  onChange: (key: keyof ItemFilter, value: string) => void;
+  onChange: (key: keyof ItemFilter, value: string | string[]) => void;
   onClear: () => void;
 }) {
   const stats = release.stats;
   const splits = Object.keys(stats.splits ?? {}).sort();
-  const narrowed = Object.values(filter).some(Boolean);
+  const narrowed = Object.values(filter).some((v) => v?.length);
+  const picked = (value?: string | string[]) => (value ? [value].flat() : []);
   return (
     <div className="filters review-filters">
       <select value={filter.split ?? ""} onChange={(e) => onChange("split", e.target.value)} aria-label="split">
@@ -1082,16 +1149,16 @@ function ReviewFilters({
         hint="고른 클래스의 라벨이 걸린 것만 보입니다(그 클래스가 들어 있는 이미지 전부가 아니라)."
       />
       {(stats.sites?.length ?? 0) > 0 && (
-        <select value={filter.site ?? ""} onChange={(e) => onChange("site", e.target.value)} aria-label="사이트">
-          <option value="">모든 사이트</option>
-          {stats.sites?.map((s) => <option key={s}>{s}</option>)}
-        </select>
+        <NameFilter label="사이트" all="모든 사이트" picked={picked(filter.site)} onChange={(names) => onChange("site", names)} options={stats.sites?.map((name) => ({ name }))} />
       )}
       {(stats.cameras?.length ?? 0) > 0 && (
-        <select value={filter.camera ?? ""} onChange={(e) => onChange("camera", e.target.value)} aria-label="카메라">
-          <option value="">모든 카메라</option>
-          {stats.cameras?.map((c) => <option key={c}>{c}</option>)}
-        </select>
+        <NameFilter
+          label={stats.frames ? "영상" : "카메라"}
+          all={stats.frames ? "모든 영상" : "모든 카메라"}
+          picked={picked(filter.camera)}
+          onChange={(names) => onChange("camera", names)}
+          load={() => api<NameOption[]>(`/releases/${release.id}/cameras`)}
+        />
       )}
       <input value={filter.q ?? ""} onChange={(e) => onChange("q", e.target.value)} placeholder="파일 이름에 포함…" aria-label="파일 이름" />
       {narrowed && (
@@ -1183,19 +1250,46 @@ function RuleThreshold({ rule, onChange, onClose }: { rule: Rule; onChange: (val
   );
 }
 
+const percent = (v: number) => `${Math.floor(v * 100)}%`;
+/** What the evaluation says of a threshold (one of its ``points``). */
+const precisionAt = (p: Precision, v: number) => p.points.find(([conf]) => Math.abs(conf - v) < 0.005) ?? null;
+const bestWords = (b: NonNullable<Precision["best"]>) =>
+  `이 모델은 ${b.conf}보다 확신하면 약 ${percent(b.precision)}가 라벨과 맞음 (라벨의 ${percent(b.recall)}를 찾음)`;
+const SPARSE_NOTE =
+  "평가할 때 라벨과 견준 값입니다. 라벨이 덜 달렸거나 박스가 많이 어긋난 데이터에서는 맞게 찾은 것도 틀린 것으로 세어 실제보다 낮게 나옵니다.";
+
 type Trust = "high" | "mid" | "low";
 const TRUST_WORDS: Record<Trust, string> = { high: "신뢰도 높음", mid: "신뢰도 보통", low: "신뢰도 낮음" };
 
 /**
  * How far a model card's findings can be trusted to be label mistakes, by its threshold: the surer the model must be
- * (라벨이 없는 물체, 클래스가 다를 수 있는 라벨: 0.9 and up 높음, 0.7 and up 보통); 물체가 없을 수 있는 라벨 always 낮음.
+ * (라벨이 없는 물체, 클래스가 다를 수 있는 라벨: right 90% of the time just over it 높음, 70% 보통; where that is not known 0.9
+ * and up 높음, 0.7 and up 보통); 물체가 없을 수 있는 라벨 always 낮음.
  */
-function trustOf(kind: Mistake, rule: { conf: number; reclass_conf: number; missed_iou: number }): { level: Trust; why: string } {
+function trustOf(
+  kind: Mistake,
+  rule: { conf: number; reclass_conf: number; missed_iou: number; box_iou: number },
+  precision?: Precision,
+): { level: Trust; why: string } {
+  if (kind === "shifted")
+    return {
+      level: rule.box_iou <= 0.7 ? "mid" : "low",
+      why: "모델의 박스가 틀렸거나, 가려진 물체를 그리는 기준이 다른 것도 섞입니다: 두 박스를 보고 판단하세요",
+    };
   if (kind === "missed") {
     // always low: a label the model did not find is as often the model's miss as a wrong label, whatever the IoU
     return { level: "low", why: "모델이 못 찾은 라벨은 모델이 놓친 것도 많이 섞입니다: 걸린 이미지를 보고 판단하세요" };
   }
   const v = kind === "extra" ? rule.conf : rule.reclass_conf;
+  // how often this model is right from there up says more than the number itself (against labels with objects left
+  // out it comes out too low: then only the number)
+  // just over the threshold, where the least sure of what it finds lies
+  const right = precision && !precision.sparse ? precisionAt(precision, v)?.[3] : null;
+  if (right != null) {
+    const said = `이 모델이 ${v}쯤 확신한 것은 약 ${percent(right)}가 라벨과 맞았습니다`;
+    if (right >= 0.9) return { level: "high", why: `${said}: 라벨 실수일 가능성이 큽니다` };
+    return right >= 0.7 ? { level: "mid", why: `${said}: 모델의 실수도 섞입니다` } : { level: "low", why: `${said}: 모델의 실수가 많이 섞입니다` };
+  }
   const level: Trust = v >= 0.9 ? "high" : v >= 0.7 ? "mid" : "low";
   const why = {
     high: `모델이 ${v}보다 확신한 것만 셉니다: 라벨 실수일 가능성이 큽니다`,
@@ -1239,6 +1333,14 @@ const CONF_WORDS: Record<ConfKind, { title: string; what: string; of: string; mi
     max: 0.99,
     shown: (v) => `IoU ${v.toFixed(2)} 미만`,
   },
+  shifted: {
+    title: "박스가 어긋난 라벨 · 겹침 기준",
+    what: "라벨과 모델이 같은 물체를 가리키는데 두 박스가 이 값(IoU)보다 덜 겹치는 라벨을 셉니다. 테두리마다 2픽셀(큰 이미지는 긴 변의 1/640)까지는 봐주어 작은 물체가 억울하게 걸리지 않고, 모델이 0.5 넘게 확신한 물체만 봅니다.",
+    of: "겹침 기준별 이미지 수",
+    min: 0.1,
+    max: 0.95,
+    shown: (v) => `겹침 ${v.toFixed(2)} 미만`,
+  },
 };
 
 /**
@@ -1251,12 +1353,16 @@ function ConfThreshold({
   kind,
   rule,
   evaluation,
+  withInside,
+  onInside,
   onChange,
   onClose,
 }: {
   kind: ConfKind;
   rule: ModelRule;
   evaluation: Summary["evaluations"][number];
+  withInside: boolean; // 박스가 어긋난 라벨: also where one box lies in the other
+  onInside: (on: boolean) => void;
   onChange: (conf: number | null) => void;
   onClose: () => void;
 }) {
@@ -1269,6 +1375,8 @@ function ConfThreshold({
     return () => window.clearTimeout(timer);
   }, [value]);
   const words = CONF_WORDS[kind];
+  const { best, sparse } = evaluation.precision;
+  const now = byScore(kind) ? precisionAt(evaluation.precision, value) : null;
   return (
     <Modal title={words.title} onClose={onClose}>
       <p className="muted small">{words.what} 바꾸면 카드 · 이미지 목록 · 노란 테두리가 바로 이 값으로 다시 셉니다(이 화면에서만).</p>
@@ -1283,8 +1391,42 @@ function ConfThreshold({
           aria-label={words.title}
         />
         <strong className="num">{words.shown(value)}</strong>
-        <TrustTag {...trustOf(kind, { ...rule, [key]: value })} />
+        <TrustTag {...trustOf(kind, { ...rule, [key]: value }, evaluation.precision)} />
       </label>
+      {byScore(kind) && (
+        <div className="threshold-best small">
+          {best ? (
+            <div>
+              <strong>추천 {best.conf}</strong> {bestWords(best)}
+              {rule[key] !== best.conf && (
+                <button type="button" className="small" onClick={() => setValue(best.conf)}>
+                  추천값 쓰기
+                </button>
+              )}
+            </div>
+          ) : (
+            <div>추천값 없음: 견줄 예측이나 라벨이 적거나, 라벨과 맞는 예측이 반도 안 됩니다.</div>
+          )}
+          {now && (
+            <div>
+              지금 값 {value.toFixed(2)}: 약 {percent(now[1])}가 라벨과 맞음 (라벨의 {percent(now[2])}를 찾음)
+            </div>
+          )}
+          <div className="muted">
+            점수의 뜻은 모델마다 다릅니다. {SPARSE_NOTE}
+            {sparse && " 이 모델은 가장 확신한 것도 라벨과 잘 맞지 않아, 라벨이 많이 빠졌을 수 있습니다: 추천값은 참고만 하세요."}
+          </div>
+        </div>
+      )}
+      {kind === "shifted" && (
+        <label className="check threshold-inside small">
+          <input type="checkbox" checked={withInside} onChange={(e) => onInside(e.target.checked)} />
+          <span>
+            한쪽이 다른 쪽에 거의 들어 있는 것도 셈
+            <span className="muted"> · 가려진 물체를 라벨은 전체로, 모델은 보이는 부분만 그리면 이렇게 됩니다(오류가 아닐 수 있음)</span>
+          </span>
+        </label>
+      )}
       <table className="threshold-levels small">
         <tbody>
           {[kind].map((row) => (

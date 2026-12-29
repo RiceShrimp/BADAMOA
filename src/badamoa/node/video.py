@@ -31,7 +31,8 @@ from typing import Any
 import httpx
 
 from badamoa import video as shared
-from badamoa.node import envs, frames, hidden_list, importer
+from badamoa.core import image_info
+from badamoa.node import envs, frames, hidden_list, importer, serving
 
 PYTHON = "BADAMOA_VIDEO_PYTHON"  # a Python with OpenCV the server has already: nothing is installed then
 SILENT_S = 300.0  # a reader that says nothing this long hangs (it says how far it is every second)
@@ -86,7 +87,8 @@ def survey(path: str, wait: float = LOOK_S) -> dict[str, Any]:
             out["partial"] = True
             break
     listed = hidden_list.survey(folder)  # places to hide that come with the labels
-    return {**out, **({"hidden": listed} if listed else {})}
+    info = image_info.survey(folder)  # cameras, sites …
+    return {**out, **({"hidden": listed} if listed else {}), **({"info": info} if info else {})}
 
 
 def _walk(root: Path):
@@ -133,16 +135,20 @@ def python_for(home: Path, log: Callable[[str], Any] = print) -> Path:
 
 def _lines(python: Path, what: str, config: dict[str, Any], say: Callable[[dict[str, Any]], Any]) -> str:
     """Run ``extract.py`` and hand each line it says to ``say``. Returns why it ended badly ("" when it did not)."""
-    with tempfile.TemporaryDirectory(prefix="badamoa-video-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="badamoa-video-", ignore_cleanup_errors=True) as tmp:
         path = Path(tmp) / "config.json"
         path.write_text(json.dumps(config, ensure_ascii=False), encoding="utf-8")
-        errors = open(Path(tmp) / "errors.txt", "w+b")
         env = envs.code_env({"PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"})
-        proc = subprocess.Popen(
-            [str(python), str(shared.SCRIPT), what, str(path)],
-            cwd=tmp, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors,
-            text=True, encoding="utf-8", errors="replace",
-        )  # fmt: skip
+        errors = open(Path(tmp) / "errors.txt", "w+b")
+        try:
+            proc = subprocess.Popen(
+                [str(python), str(shared.SCRIPT), what, str(path)],
+                cwd=tmp, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors,
+                text=True, encoding="utf-8", errors="replace",
+            )  # fmt: skip
+        except BaseException:
+            errors.close()
+            raise
         said: queue.Queue[str | None] = queue.Queue()
 
         def pump() -> None:
@@ -173,9 +179,7 @@ def _lines(python: Path, what: str, config: dict[str, Any], say: Callable[[dict[
             why = f": {tail[-1][:200]}" if tail else ""
             return f"영상을 읽는 프로그램이 종료 코드 {code}로 끝났습니다{why}"
         finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait()
+            serving.end_tree(proc)
             errors.close()
 
 

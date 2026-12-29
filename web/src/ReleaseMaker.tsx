@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { useDebounced } from "./Annotate";
 import { type Job, api } from "./api";
 import { type LabelClass, type ReleaseInfo, SPLIT_LABEL, STATE_LABEL, type TreeDataset, bytesLabel, classColor } from "./catalogTypes";
+import { namesLabel } from "./NameFilter";
 import { Modal, timeAgo, usePolling } from "./ui";
 
 /** The release screen's filters, as the Hub takes them. */
@@ -10,8 +11,9 @@ export interface ItemFilter {
   state?: string;
   class_id?: string; // one class id, or several comma separated: the images holding any of them
   classes?: string; // 검수: class ids, comma separated (the findings of these classes)
-  site?: string;
-  camera?: string;
+  site?: string | string[]; // one or several: the images of any of them
+  camera?: string | string[];
+  label_source?: string | string[];
   q?: string;
   hidden?: string; // yes · no: with places to hide, or without
 }
@@ -78,8 +80,10 @@ export function describeFilter(filter: ItemFilter, release: ReleaseInfo): string
     const names = release.label_space.classes.filter((c) => picked.includes(String(c.id))).map((c) => c.name);
     parts.push(names.length > 3 ? `${names.slice(0, 3).join(", ")} 외 ${names.length - 3}개 클래스` : names.join(", "));
   }
-  if (filter.site) parts.push(`사이트 ${filter.site}`);
-  if (filter.camera) parts.push(`${release.stats.frames ? "영상" : "카메라"} ${filter.camera}`);
+  const names = (word: string, picked?: string | string[]) => picked?.length && parts.push(`${word} ${namesLabel("", [picked].flat())}`);
+  names("사이트", filter.site);
+  names(release.stats.frames ? "영상" : "카메라", filter.camera);
+  names("라벨 출처", filter.label_source);
   if (filter.hidden) parts.push(filter.hidden === "yes" ? "가릴 곳 있음" : "가릴 곳 없음");
   if (filter.q) parts.push(`"${filter.q}" 포함`);
   return parts.filter(Boolean).join(" · ");

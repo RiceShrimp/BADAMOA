@@ -11,12 +11,13 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from badamoa.core import stopped
 from badamoa.core import tasks as task_names
 from badamoa.core.protocol import TERMINAL_STATUSES, TrainFinish, TrainReport
 from badamoa.core.storage import Storage
 from badamoa.core.templates import RESERVED, TemplateError, resolve_params
 
-from . import catalog, frames, node_data, registry, resources, services, template_checks, transfers
+from . import catalog, frames, node_data, reconnect, registry, resources, services, template_checks, transfers
 from .catalog_models import (
     Dataset,
     Item,
@@ -170,14 +171,15 @@ def data_checks(
         problems.append(f"이 모델은 클래스가 {least}개 이상이어야 합니다. 지금 {len(ids)}개입니다.{more}")
     if most and len(ids) > most:
         problems.append(f"이 모델은 클래스를 {most}개까지 받습니다. 지금 {len(ids)}개입니다. 학습할 클래스를 고르세요.")
-    labelled = (
-        db.scalar(
-            select(func.count(func.distinct(ReleaseItem.item_id)))
+    by_split = dict(
+        db.execute(
+            select(ReleaseItem.split, func.count(func.distinct(ReleaseItem.item_id)))
             .join(RevisionClass, RevisionClass.revision_id == ReleaseItem.revision_id)
             .where(ReleaseItem.release_id == release.id, ReleaseItem.state == "labelled", RevisionClass.class_id.in_(ids))
-        )
-        or 0
+            .group_by(ReleaseItem.split)
+        ).all()
     )
+    labelled = sum(by_split.values())
     need = max(1, manifest.data.min_images)
     if labelled < need:
         what = "고른 클래스로 " if chosen else ""
@@ -185,6 +187,13 @@ def data_checks(
             f"{what}라벨된 이미지가 없습니다."
             if not labelled
             else f"{what}학습에 쓸 라벨 있는 이미지가 {labelled:,}장입니다 ({need:,}장 이상 필요)."
+        )
+    elif not sum(n for split, n in by_split.items() if split not in ("val", "test")):
+        # (an image of no split goes to train) it would stop on the server, minutes later
+        have = " · ".join(f"{split} {by_split[split]:,}장" for split in ("val", "test") if by_split.get(split))
+        problems.append(
+            f"train에 라벨된 이미지가 없어 학습할 수 없습니다. 이 버전은 {have}입니다. train이 있는 버전을 고르거나, "
+            "새 버전에서 split을 다시 나누세요."
         )
     if manifest.data.keypoints and task == "pose":
         counts = {len(c.get("keypoints") or []) for c in space.classes if int(c["id"]) in ids}
@@ -567,8 +576,32 @@ def _can_resume(db: Session, run: Run, status: str) -> bool:
     """An interrupted run with a checkpoint on the Hub, whose template knows how to continue from one."""
     if status not in ("failed", "canceled") or not (run.checkpoint or {}).get("blob"):
         return False
+    return _resumable(db, run)
+
+
+def _resumable(db: Session, run: Run) -> bool:
     row = db.get(Template, (run.template or {}).get("id", ""))
     return bool(row and row.deleted_at is None and registry.manifest_of(row).resume)
+
+
+def _next_step(db: Session, run: Run, job: Job | None, status: str, resumable: bool, can: bool) -> str:
+    """What can be done with a training that did not get to its end, and from where: said beside why it stopped."""
+    if status not in ("failed", "canceled") or job is None or job.lost == reconnect.AWAY:
+        return ""
+    if can:
+        epoch = int((run.checkpoint or {}).get("epoch") or 0)
+        said = f"'이어서 실행'을 누르면 epoch {epoch + 1}부터 이어 갑니다 (epoch {epoch}까지 저장됨)."
+        return said if epoch else "'이어서 실행'을 누르면 마지막으로 저장한 곳부터 이어 갑니다."
+    if not stopped.interrupted(job.error):
+        return ""  # it failed by itself: the log says why
+    after = select(Run).where(Run.source_run_id == run.id, Run.deleted_at.is_(None)).order_by(Run.created_at.desc())
+    for later in db.scalars(after):
+        if ((later.config or {}).get("resumed_from") or {}).get("id") == run.id:
+            return f"{later.name}(으)로 이어서 실행했습니다."
+    if resumable and job.lost == reconnect.LEFT:
+        return "서버에 남은 체크포인트가 있는지 보고 있습니다. 있으면 곧 '이어서 실행'할 수 있습니다."
+    why = "저장된 체크포인트가 없어" if resumable else "이 모델 종류는 이어서 실행할 수 없어"
+    return f"{why} '다시 실행'으로 처음부터 해야 합니다."
 
 
 def resume(db: Session, user: User, run_id: str, via: str = "api") -> Run:
@@ -609,9 +642,15 @@ def resume(db: Session, user: User, run_id: str, via: str = "api") -> Run:
 # ---- node protocol (the node running the job calls these) ---------------------------
 
 
-def _running(db: Session, node: Node, job_id: str) -> tuple[Job, Run]:
+def _running(db: Session, node: Node, job_id: str, keeping: bool = False) -> tuple[Job, Run]:
+    """The training this node runs. One the Hub gave up while the node was out of touch is answered 503 until the
+    node's heartbeat settled it (``reconnect``): what is sent now is to be sent again. ``keeping``: its checkpoint and
+    files are taken in also when it is to end, or stopped with its server, so it can be continued."""
     job = db.get(Job, job_id)
-    if job is None or job.node_id != node.id or not job.type.startswith("train.") or job.status != "running":
+    mine = job is not None and job.node_id == node.id and job.type.startswith("train.")
+    if mine and job.lost == reconnect.AWAY:
+        raise ServiceError(503, "서버와 연결이 다시 이어지는 중입니다. 잠시 뒤에 다시 보내세요.")
+    if not mine or (job.status != "running" and not (keeping and job.lost in (reconnect.TURNED_DOWN, reconnect.LEFT))):
         raise ServiceError(404, "이 노드에서 실행 중인 학습 작업이 아닙니다.")
     run = db.scalar(select(Run).where(Run.job_id == job.id))
     if run is None:
@@ -667,12 +706,27 @@ def require_painting(db: Session, release: Release | None, paints: bool) -> None
         raise ServiceError(409, f"{why}. {need} 이상으로 업데이트하세요.")
 
 
+_INFO = (Item.camera, Item.site, Item.taken_at, Item.frame_ms, LabelRevision.origin, LabelRevision.source)
+
+
+def _info(row: Any) -> dict[str, Any]:
+    """What is known of an image besides its labels, as its list has it (``core.image_info``)."""
+    # labels made here say who or what made them; those imported, what their list said (if anything)
+    by = row.origin or (row.source if row.source.startswith(("human:", "model:")) else "")
+    return {
+        "camera": row.camera, "site": row.site, "frame_ms": row.frame_ms, "label_source": by,
+        "taken_at": row.taken_at.isoformat(sep=" ") if row.taken_at else "",
+    }  # fmt: skip
+
+
 def release_manifest(
-    db: Session, node: Node, release: Release, after: int = 0, limit: int = 2000, only: Any = None
-) -> dict[str, Any]:
+    db: Session, node: Node, release: Release, after: int = 0, limit: int = 2000, only: Any = None,
+    splits: list[str] | None = None, info: bool = False,
+) -> dict[str, Any]:  # fmt: skip
     """A page of a release's items as the node needs them to lay the data out for a template.
 
-    ``only``: a query of item ids to keep (a labeling set's images to 오토라벨)."""
+    ``only``: a query of item ids to keep (a labeling set's images to 오토라벨). ``splits``: the images of these only
+    (an evaluation's). ``info``: with each image's camera, site … (``core.image_info``; a download's)."""
     dataset = db.get(Dataset, release.dataset_id)
     space = db.get(LabelSpace, release.label_space_id)
     limit = max(1, min(limit, MANIFEST_MAX))
@@ -692,6 +746,7 @@ def release_manifest(
             LabelRevision.boxes,
             LabelRevision.labelled_class_ids,
             LabelRevision.hidden,
+            *(_INFO if info else ()),
         )
         .join(Item, Item.id == ReleaseItem.item_id)
         .join(LabelRevision, LabelRevision.id == ReleaseItem.revision_id)
@@ -699,6 +754,8 @@ def release_manifest(
     )
     if only is not None:
         query = query.where(ReleaseItem.item_id.in_(only))
+    if splits:
+        query = query.where(ReleaseItem.split.in_(splits))
     rows = db.execute(query.order_by(ReleaseItem.item_id).limit(limit)).all()
     locations = {
         loc.id: loc.root for loc in db.scalars(select(StorageLocation).where(StorageLocation.node_id == node.id))
@@ -714,6 +771,7 @@ def release_manifest(
                 **dict(zip(keys, row[:10], strict=True)),
                 "labelled_class_ids": row[10],
                 **({"hidden": row[11]} if row[11] else {}),  # places to paint grey
+                **({"info": _info(row)} if info else {}),
             }
             for row in rows
         ],
@@ -803,7 +861,7 @@ def set_checkpoint(
     db: Session, node: Node, job_id: str, name: str, blob: str, size: int, epoch: int, storage: Storage
 ) -> dict[str, Any]:
     """Keep the run's newest checkpoint (and only that one) so the run can be resumed from any server."""
-    _, run = _running(db, node, job_id)
+    _, run = _running(db, node, job_id, keeping=True)
     previous = (run.checkpoint or {}).get("blob", "")
     run.checkpoint = {"blob": blob, "bytes": size, "file_name": Path(name).name[:128], "epoch": int(epoch)}
     if previous != blob:
@@ -843,7 +901,7 @@ def add_file(
     With a ``key`` it is a per-step image or (``media="table"``) table. ``media="table-image"`` is a
     picture a table cell draws on (``bm.overlay``): shown in its table only. Recording the same name again replaces it.
     """
-    _, run = _running(db, node, job_id)
+    _, run = _running(db, node, job_id, keeping=True)
     name = clean_file_name(name)
     existing = db.scalars(select(RunFile).where(RunFile.run_id == run.id)).all()
     row = next((f for f in existing if f.name == name), None)
@@ -1017,6 +1075,7 @@ def run_view(
     job_data = services.job_view(db, settings, job, node_names) if job else None
     status = job_data["status"] if job_data else "failed"
     template = _template_of(run)
+    can_resume = _can_resume(db, run, status)
     view: dict[str, Any] = {
         "id": run.id,
         "name": run.name,
@@ -1032,6 +1091,8 @@ def run_view(
         "node_name": job_data["node_name"] if job_data else None,
         "wait_reason": job_data["wait_reason"] if job_data else None,
         "error": job_data["error"] if job_data else None,
+        "lost": job_data["lost"] if job_data else "",  # "away": its server is out of touch; it may still be training
+        "story": job_data["note"] if job_data else "",  # what happened on the way (``note`` is the person's own)
         "duration_s": job_data["duration_s"] if job_data else None,
         "gpu_indices": job_data["gpu_indices"] if job_data else [],
         "created_via": job_data["created_via"] if job_data else "",
@@ -1055,7 +1116,10 @@ def run_view(
         "base_model": run.config.get("base_model"),  # the registered model this run started from, if any
         "resumed_from": run.config.get("resumed_from"),  # the interrupted run this one continues
         "sweep": run.config.get("sweep"),  # the search this run is part of: {"id", "name", "index"}
-        "can_resume": _can_resume(db, run, status),
+        "can_resume": can_resume,
+        # stopped from outside (its server or the Hub was switched off), and what can be done now
+        "interrupted": stopped.interrupted(job_data["error"]) if job_data else False,
+        "next_step": _next_step(db, run, job, status, _resumable(db, run), can_resume) if detail else "",
         "checkpoint_epoch": (run.checkpoint or {}).get("epoch"),  # how far a resumed run would start from
         "source_run_id": run.source_run_id,
         "note": run.note or "",

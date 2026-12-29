@@ -7,6 +7,7 @@ needs no open inbound port.
 from __future__ import annotations
 
 import getpass
+import itertools
 import json
 import logging
 import os
@@ -25,7 +26,7 @@ import httpx
 import psutil
 
 from badamoa import __version__
-from badamoa.core import sysinfo
+from badamoa.core import stopped, sysinfo
 from badamoa.core.paths import component_home, is_elevated
 from badamoa.node import (
     browse,
@@ -53,6 +54,7 @@ LOG_BATCH_MAX = 500
 CACHE_USAGE_EVERY_S = 1800.0  # how often what BADAMOA keeps here is measured again (and after jobs that change it)
 WORK_CHECK_EVERY_S = 3600.0  # how often the work folder is checked again (an admin's folder may become writable)
 JOB_FOLDERS = "tmp"  # under the node's home
+STOP_WAIT_S = 45.0  # this program, asked to stop, lets what runs end this long (systemd kills after 90)
 MOVE_RETRY_S = 3600.0  # after a move into the work folder that left something behind
 
 
@@ -184,7 +186,8 @@ def _terminate_tree(proc: subprocess.Popen) -> None:
 
 
 class NodeAgent:
-    def __init__(self, config: NodeConfig, home: Path, max_jobs: int | None = None) -> None:
+    def __init__(self, config: NodeConfig, home: Path, max_jobs: int | None = None, with_hub: bool = False) -> None:
+        self.with_hub = with_hub  # the Hub's own PC: this runs inside the Hub's program and stops with it
         self.config = config
         self._began = time.monotonic()
         self.home = Path(home).resolve()  # jobs run in their own working directory
@@ -194,6 +197,8 @@ class NodeAgent:
         self._envs_changed = threading.Event()
         self._lock = threading.Lock()
         self._running: dict[str, threading.Event] = {}  # job_id -> cancel event
+        # Trainings that stopped with this program the last time, and whether what they left was handed in (``_hand_in``)
+        self._handed: dict[str, bool] = {}
         self._last_sweep = float("-inf")  # when old work folders were last looked at (monotonic)
         self._updating = False  # moving to the Hub's version: no new jobs meanwhile
         self._update_tried: dict[str, float] = {}  # version -> when (monotonic), to retry a failed one later
@@ -265,6 +270,17 @@ class NodeAgent:
         self._recount.set()
         self._data.stop()
 
+    def finish(self, wait_s: float = STOP_WAIT_S) -> None:
+        """Stop, once what runs here is ended and accounted for: a training's last checkpoint goes to the Hub, which is
+        still there to take it. What does not get done in time is asked for when this program runs again."""
+        self.stop()
+        deadline = time.monotonic() + wait_s
+        while time.monotonic() < deadline:
+            with self._lock:
+                if not self._running:
+                    return
+            time.sleep(0.1)
+
     def cache_root(self) -> Path:
         return cache.root(self.home, self._cache_setting)
 
@@ -316,7 +332,7 @@ class NodeAgent:
         if not places.pending(where):
             return
         with self._lock:
-            if self._running or self._updating:
+            if self._running or self._updating or self._handing():
                 return
             self._moving = True
         self._move_tried = time.monotonic()
@@ -375,10 +391,16 @@ class NodeAgent:
         return folder
 
     def _end_leftovers(self) -> None:
-        """Modules still running from before, when this program was killed and could not stop them, and the folders of
-        the jobs it was running."""
+        """What still runs from before, when this program was killed and could not stop it, and the folders of the jobs
+        it was running. Before the first heartbeat: the Hub gives those jobs up and their GPUs away then."""
         from badamoa.node import modules
 
+        try:
+            ended = self._end_jobs()
+            if ended:
+                log.info("전에 돌던 작업의 프로세스 %d개를 끝냈습니다.", ended)
+        except Exception as e:  # noqa: BLE001 - the node starts all the same
+            log.warning("남은 작업의 프로세스를 정리하지 못했습니다: %s", e)
         shutil.rmtree(self.home / JOB_FOLDERS, ignore_errors=True)
         try:
             ended = modules.end_leftovers(self.home)
@@ -387,6 +409,32 @@ class NodeAgent:
             return
         if ended:
             log.info("전에 돌던 모듈의 프로세스 %d개를 끝냈습니다.", ended)
+
+    def _end_jobs(self) -> int:
+        """End the jobs a killed program left running, with all they started. Nobody hears them any more, but a
+        training goes on until it next prints something, an epoch later maybe, and keeps its GPU. Its last checkpoint
+        is in its work folder and goes to the Hub from there (``_hand_in``). They are known by the job's number in
+        their environment, which all they start has too. Returns how many processes were ended."""
+        jobs = set(docker_root.running_jobs(self.home))
+        found = []
+        for proc in psutil.process_iter() if jobs else ():
+            try:
+                if proc.pid != os.getpid() and proc.environ().get("BADAMOA_JOB_ID") in jobs:
+                    found.append(proc)
+            except (psutil.Error, OSError):  # someone else's, or gone
+                continue
+        for proc in found:
+            try:
+                proc.kill()  # (psutil makes sure the number is still this process's)
+            except psutil.Error:
+                pass
+        left = psutil.wait_procs(found, timeout=10)[1]
+        if left:
+            log.warning("전에 돌던 작업의 프로세스가 끝나지 않습니다: %s", [p.pid for p in left])
+        self._write_running()
+        for job_id in jobs:
+            containers.kill(job_id)  # its processes are not the node's
+        return len(found)
 
     def _slots_free(self) -> int:
         with self._lock:
@@ -460,6 +508,7 @@ class NodeAgent:
                 report = self._storage_report
                 if report is not None:
                     body["storage"] = report
+                body["handed_in"] = [job_id for job_id, done in self._handed.items() if done]
                 if not sent_info:
                     body["info"] = {
                         **sysinfo.static_info(),
@@ -484,6 +533,10 @@ class NodeAgent:
                     stale = time.monotonic() - self._work_checked > WORK_CHECK_EVERY_S
                     if self._work is None or setting != self._work_setting or stale:
                         self._resolve_work(setting)
+                    for job_id in reply.get("hand_in") or []:
+                        if job_id not in self._handed:
+                            self._handed[job_id] = False
+                            threading.Thread(target=self._hand_in, args=(job_id,), name="hand-in", daemon=True).start()
                     self._maybe_move()  # before the first job is taken
                     self._first_beat.set()
                     self._maybe_sweep(int(reply.get("workdir_days") or 0))
@@ -625,7 +678,7 @@ class NodeAgent:
         if days <= 0 or time.monotonic() - self._last_sweep < workdirs.SWEEP_EVERY_S:
             return
         with self._lock:
-            if self._running:
+            if self._running or self._handing():
                 return  # a resumed run may be reading an old folder; wait for a quiet moment
         self._last_sweep = time.monotonic()
         threading.Thread(target=workdirs.sweep, args=(self.home, days, set()), name="workdirs", daemon=True).start()
@@ -652,6 +705,7 @@ class NodeAgent:
         job_id = job["id"]
         log.info("job %s (%s) started", job_id, job["type"])
         status, result, error = "failed", None, None
+        canceled = stopping = False  # by a person; with this program
         buffer: list[dict[str, str]] = []
         buffer_lock = threading.Lock()
 
@@ -721,10 +775,10 @@ class NodeAgent:
 
                 reader = threading.Thread(target=pump, daemon=True)
                 reader.start()
-                canceled = False
                 while proc.poll() is None:
                     if cancel.is_set() or self.stop_event.is_set():
-                        canceled = True
+                        canceled = cancel.is_set()
+                        stopping = not canceled
                         _terminate_tree(proc)
                         break
                     flush()
@@ -734,19 +788,29 @@ class NodeAgent:
                 if canceled:
                     status = "canceled"
                     emit("작업이 취소되었습니다.", "system")
+                elif stopping:
+                    error = stopped.why(job["type"], self.with_hub)
+                    emit(error, "system")
                 elif proc.returncode == 0:
                     status = "succeeded"
                     if result_path.is_file():
                         result = json.loads(result_path.read_text(encoding="utf-8"))
                 else:
+                    # Ctrl+C in a terminal reaches the job as well, and it may be gone before this program is told
+                    stopping = self.stop_event.wait(0.3)
                     error = f"프로세스가 종료 코드 {proc.returncode}로 끝났습니다."
+                    if stopping:
+                        error = stopped.why(job["type"], self.with_hub)
+                        emit(error, "system")
         except Exception as e:  # noqa: BLE001 - report anything to the Hub
             error = f"{type(e).__name__}: {e}"
             emit(error, "system")
         finally:
             if status != "succeeded" and job["type"].startswith(("train.", "model.", "template.")):
                 containers.kill(job_id)  # a container its stopped process left behind
-            if status != "succeeded" and job["type"].startswith("train."):
+            patient = job["type"].startswith("train.")  # hours of work: its word is given however long the Hub is away
+            if patient and status != "succeeded":
+                self._reach_hub()
                 self._keep_checkpoint(job_id, emit)
             if status != "succeeded" and job["type"].startswith("module."):  # nothing goes on from what it left
                 shutil.rmtree(places.Places(self.home, self.work_root()).find("runs", job_id), ignore_errors=True)
@@ -755,7 +819,7 @@ class NodeAgent:
                 if not buffer:
                     break
                 time.sleep(0.5)
-            self._complete(job_id, status, result, error)
+            self._complete(job_id, status, result, error, patient)
             kinds = ("env.", "train.", "model.", "template.", "module.")
             changes = job["type"].startswith(kinds) or job["type"] == "node.clean"
             if changes:
@@ -776,6 +840,18 @@ class NodeAgent:
                     self._exclusive = ""
             log.info("job %s %s", job_id, status)
 
+    def _handing(self) -> bool:
+        return not all(self._handed.values())
+
+    def _hand_in(self, job_id: str) -> None:
+        """What a training left here when this program stopped (or was killed): its last checkpoint and files."""
+        log.info("job %s: 남은 체크포인트와 산출물을 Hub에 보냅니다.", job_id)
+        try:
+            self._keep_checkpoint(job_id, lambda text, _: log.info("job %s: %s", job_id, text))
+        except Exception:  # noqa: BLE001 - asked for again at the next start
+            log.exception("job %s: 남은 것을 보내지 못했습니다", job_id)
+        self._handed[job_id] = not self.stop_event.is_set()
+
     def _keep_checkpoint(self, job_id: str, emit: Any) -> None:
         """A training that was stopped or failed: put its last checkpoint and what it had produced on the Hub.
 
@@ -787,23 +863,42 @@ class NodeAgent:
 
         base = f"/api/agent/jobs/{job_id}/train"
         job_dir = places.Places(self.home, self.work_root()).find("runs", job_id)
+
+        def call(ask: Any) -> httpx.Response:  # the Hub may be back and not have settled yet what becomes of the run
+            return trainer.until_back(ask, self.stop_event.is_set)
+
+        def put(path: Path, name: str) -> bool:
+            return trainer.put_run_file(self._client, base, path, name, call=call)
+
         try:
-            if trainer.upload_checkpoint(self._client, base, job_dir):
+            if trainer.upload_checkpoint(self._client, base, job_dir, call=call):
                 emit("마지막 체크포인트를 Hub에 보관했습니다. 이어서 실행할 수 있습니다.", "system")
-        except (httpx.HTTPError, OSError) as e:
+        except (trainer.HubAway, RuntimeError, httpx.HTTPError, OSError) as e:
             log.warning("job %s: 체크포인트를 Hub에 보관하지 못했습니다: %s", job_id, e)
-        kept, size = trainer.keep_outputs(job_dir, lambda path, name: trainer.put_run_file(self._client, base, path, name))
+        kept, size = trainer.keep_outputs(job_dir, put)
         if kept:
             emit(f"그때까지의 산출물 {kept:,}개 ({size / 1024**2:.1f} MB)를 Hub에 보관했습니다.", "system")
 
-    def _complete(self, job_id: str, status: str, result: Any, error: str | None) -> None:
+    def _reach_hub(self) -> None:
+        """Wait until the Hub answers (or this program is told to stop)."""
+        while not self.stop_event.is_set():
+            try:
+                if self._client.get("/api/health", timeout=10).status_code < 500:
+                    return
+            except httpx.HTTPError:
+                pass
+            self.stop_event.wait(5)
+
+    def _complete(self, job_id: str, status: str, result: Any, error: str | None, patient: bool = False) -> None:
         body = {"status": status, "result": result, "error": error}
-        for attempt in range(5):
+        for attempt in itertools.count():
+            if attempt >= 5 and (not patient or self.stop_event.is_set()):
+                break
             try:
                 resp = self._client.post(f"/api/agent/jobs/{job_id}/complete", json=body, timeout=15)
                 if resp.status_code < 500:
                     return
             except httpx.HTTPError:
                 pass
-            time.sleep(2**attempt)
+            time.sleep(min(2**attempt, 16))
         log.error("job %s: 완료 보고 실패", job_id)

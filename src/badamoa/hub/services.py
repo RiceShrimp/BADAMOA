@@ -26,7 +26,7 @@ from badamoa.core.protocol import (
     RegisterRequest,
 )
 
-from . import disk_space, resources
+from . import disk_space, reconnect, resources
 from .config import HubSettings
 from .db import iso, utcnow
 from .models import ApiToken, AuditLog, Job, JobLog, JoinToken, Node, User
@@ -292,19 +292,19 @@ def heartbeat(db: Session, node: Node, req: HeartbeatRequest, seen_from: str = "
         if job.id in reported:
             if job.cancel_requested:
                 cancel_ids.append(job.id)
-        elif job.started_at and (
-            (now - job.started_at).total_seconds() > 30 or (began is not None and job.started_at < began)
-        ):
-            # The node no longer runs it (e.g. agent restarted mid-job).
-            job.status = "failed"
-            job.error = "노드가 더 이상 이 작업을 실행하고 있지 않습니다 (에이전트 재시작 등)."
-            job.finished_at = now
+        elif job.started_at and began is not None and job.started_at >= began:
+            if (now - job.started_at).total_seconds() > 30:  # it was given to the node, but never got there
+                job.status, job.finished_at = "failed", now
+                job.error = "서버가 이 작업을 받지 못했습니다 (연결이 잠깐 끊겼을 수 있음). 다시 시작하세요."
+        elif job.started_at and (began is not None or (now - job.started_at).total_seconds() > 30):
+            reconnect.stopped(job, node)  # it ran in a program that is no more
     # a module's run the Hub gave up (the node was away too long) but the node still works on: end it there, for it
     # holds the server while other jobs are sent
     given_up = select(Job.id).where(
         Job.id.in_(reported - {job.id for job in running}), Job.type == "module.run", Job.node_id == node.id
     )
-    return cancel_ids + list(db.scalars(given_up.where(Job.status.not_in(("queued", "running")))))
+    cancel_ids += db.scalars(given_up.where(Job.status.not_in(("queued", "running")))).all()
+    return cancel_ids + reconnect.came_back(db, node, reported)
 
 
 def serialize_node(
@@ -575,7 +575,7 @@ def _node_matches(job: Job, node: Node) -> bool:
 
 
 def try_claim(db: Session, node: Node, settings: HubSettings) -> Job | None:
-    if not node.enabled:
+    if not node.enabled or reconnect.awaited(db, node):
         return None
     assigned = resources.assignments(db).get(node.id, {})
     candidates = db.scalars(
@@ -633,8 +633,10 @@ def append_logs(db: Session, node: Node, job_id: str, lines: list[LogLine]) -> b
 
 def complete_job(db: Session, node: Node, job_id: str, req: CompleteRequest) -> Job:
     job = _job_for_node(db, node, job_id)
-    if job.status != "running":
+    if job.status != "running" and not (job.lost and req.status == "succeeded"):
         return job  # already finalized (e.g. canceled or swept); ignore late completion
+    if job.lost:  # it handed in its model just before its server was out of touch: only this word was still to come
+        job.lost = ""
     job.status = req.status
     job.result = req.result
     job.error = req.error
@@ -716,6 +718,8 @@ def serialize_job(
         "cancel_requested": job.cancel_requested,
         "result": job.result,
         "error": job.error,
+        "lost": job.lost or "",  # "away": given up because its server is out of touch, and taken back when it returns
+        "note": job.note or "",  # what happened on the way (a server that was away and came back)
         "log_count": job.log_count,
         "gpus_requested": (job.requirements or {}).get("gpus", 0),
         "gpu_indices": job.gpu_indices or [],
@@ -829,14 +833,16 @@ def list_activity(db: Session, limit: int = 20) -> list[dict[str, Any]]:
     ]
 
 
-def sweep_lost_jobs(db: Session, settings: HubSettings) -> int:
-    """Fail running jobs whose node stopped heart-beating."""
+def sweep_lost_jobs(db: Session, settings: HubSettings, began: datetime | None = None) -> int:
+    """Fail running jobs whose node stopped heart-beating. ``began``: when this Hub started. While it was off it heard
+    from no one, so every node first gets the time to be heard again."""
     cutoff = utcnow() - timedelta(seconds=settings.node_lost_after_s)
+    if began is not None and began > cutoff:
+        return 0
     lost = 0
     for job in db.scalars(select(Job).where(Job.status == "running")):
         node = db.get(Node, job.node_id) if job.node_id else None
         if node is None or node.last_seen_at is None or node.last_seen_at < cutoff:
-            job.status, job.finished_at = "failed", utcnow()
-            job.error = "노드 연결이 끊겨 작업을 잃었습니다."
+            reconnect.give_up(job, node)
             lost += 1
     return lost

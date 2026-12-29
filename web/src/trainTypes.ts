@@ -211,6 +211,8 @@ export interface Run {
   node_name: string | null;
   wait_reason: string | null;
   error: string | null;
+  lost?: string; // "away": given up because its server is out of touch; it goes on here if it still trains there
+  story?: string; // what happened on the way, a line each (a server that was out of touch and came back)
   duration_s: number | null;
   gpu_indices: number[];
   created_via: string;
@@ -225,6 +227,8 @@ export interface Run {
   resumed_from: { id: string; name: string } | null;
   sweep: { id: string; name: string; index: number } | null;
   can_resume: boolean;
+  interrupted?: boolean; // stopped from outside (its server or the Hub was switched off): the log holds no cause
+  next_step?: string; // of a training that did not get to its end: what can be done, and from which epoch it would go on
   source_run_id: string | null;
   note: string;
   tags: string[];

@@ -396,7 +396,11 @@ def compact(database: Any, settings: HubSettings) -> dict[str, Any]:
         # outside a transaction: SQLite refuses VACUUM inside one
         with database.engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
             conn.exec_driver_sql("VACUUM")
-            conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
+            # the write-ahead log holds the whole new file and is cut only while nobody reads: tried again for a moment
+            for _ in range(60):
+                if not conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)").scalar():  # (1: somebody was reading)
+                    break
+                time.sleep(0.25)
         with database.session() as db:
             after = database_usage(db, settings)["bytes"]
         took = round(time.monotonic() - started, 1)

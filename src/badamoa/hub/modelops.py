@@ -20,8 +20,8 @@ from badamoa.core import tasks as task_names
 from badamoa.core.storage import Storage
 from badamoa.core.templates import TemplateManifest, reads_weights
 
-from . import catalog, checks, drafts, registry, services, training, transfers
-from .catalog_models import Dataset, ItemPrediction, LabelSpace, Release
+from . import asks, catalog, checks, drafts, registry, services, training, transfers
+from .catalog_models import CheckCurve, Dataset, ItemPrediction, LabelSpace, Release
 from .config import HubSettings
 from .db import iso
 from .models import Job, Node, User
@@ -37,6 +37,7 @@ MAX_RESULT_ITEMS = 200
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")
 # A server evaluates on images it received from another one (laid out from its cache) from this BADAMOA on.
 EVAL_RECEIVED_SINCE = (0, 69, 0)
+ONE_SPLIT_SINCE = (0, 126, 0)  # a node writes the data of some splits only so that an evaluation finds it
 SPLITS_SINCE = (0, 71, 0)  # a node evaluates several splits in one job
 ORDERED_SINCE = (0, 81, 0)  # a node exports an evaluation's classes in the model's order
 
@@ -592,7 +593,10 @@ def manifest(
     if release is None:
         raise ServiceError(404, "이 작업은 버전을 쓰지 않습니다.")
     training.require_painting(db, release, paints)
-    return training.release_manifest(db, node, release, after, limit)
+    # only what it measures is laid out and painted (an older node writes the data for the whole version)
+    fits = asks.answers_questions(node.agent_version or "", ONE_SPLIT_SINCE)
+    splits = _splits_of(op) if op.kind == "eval" and fits else None
+    return training.release_manifest(db, node, release, after, limit, splits=splits)
 
 
 def blob_for(db: Session, node: Node, job_id: str, what: str, index: int = 0) -> str:
@@ -850,6 +854,7 @@ def delete_op(db: Session, user: User, op_id: str, via: str = "api") -> None:
         raise ServiceError(409, "돌고 있습니다. 중단한 뒤에 지우세요.")
     model = db.get(ModelVersion, op.model_id)
     db.execute(delete(ItemPrediction).where(ItemPrediction.op_id == op.id))
+    db.execute(delete(CheckCurve).where(CheckCurve.op_id == op.id))
     services.audit(
         db, user.id, via, f"model.{op.kind}.delete", op.id, model=f"{model.name} v{model.version}" if model else "",
         release=op.release_id or "",

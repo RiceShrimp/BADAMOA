@@ -60,6 +60,56 @@ def fit(model, report, **settings) -> None:
         training.build_trainer = build
 
 
+def carry_best(checkpoint: Path, written: Path, out: Path) -> tuple[Path, int]:
+    """The checkpoint to continue from, and the first epoch the best model may be of (1: all of them).
+
+    A checkpoint remembers how good the best model so far was, not the model: that is a file in the interrupted run's
+    folder. Still on this server, it goes along, and an epoch from here on has to beat it. Gone, its score has to go
+    too: with no epoch better than a model nobody has, RF-DETR would take the last epoch's weights for the best."""
+    import torch
+
+    state = torch.load(checkpoint, map_location="cpu", weights_only=False)
+    before = checkpoint.parent.parent / "out" / "train"
+    since, changed = 1, False
+    written.mkdir(parents=True, exist_ok=True)
+
+    def taken(name: str) -> bool:
+        if before.resolve() == written.resolve() or not (before / name).is_file():
+            return False
+        try:
+            torch.load(before / name, map_location="cpu", weights_only=False)  # whole: not cut off as it was written
+        except Exception:  # noqa: BLE001 - any broken file is one we do not have
+            return False
+        shutil.copyfile(before / name, written / name)
+        return True
+
+    for kept in (state.get("callbacks") or {}).values():
+        if not isinstance(kept, dict) or "_best_ema" not in kept:
+            continue  # not the one that picks the best model
+        gone = False
+        if kept["_best_ema"] and not taken("checkpoint_best_ema.pth"):
+            kept.update(_best_ema=0.0, _eligible_ema_seen=False)
+            gone = changed = True
+        if kept.get("best_model_path"):
+            changed = True
+            if taken(name := Path(str(kept["best_model_path"])).name):
+                here = str((written / name).resolve())
+                score = kept.get("best_model_score")
+                kept.update(dirpath=str(written.resolve()), best_model_path=here, kth_best_model_path=here)
+                kept.update(best_k_models={here: score}, last_model_path="")
+            else:
+                empty = {"best_model_score": None, "best_model_path": "", "best_k_models": {}, "kth_best_model_path": ""}
+                kept.update(**empty, last_model_path="", _best_raw_regular=0.0)
+                gone = True
+        if gone:
+            since = int(state.get("epoch", -1)) + 2
+    if not changed:
+        return checkpoint, since
+    moved = out.parent / "resume.ckpt"
+    torch.save(state, moved)
+    return moved, since
+
+
 def main() -> int:
     run = start()
     import rfdetr
@@ -92,7 +142,10 @@ def main() -> int:
     written = run.out / "train"
     resume = run.resume_checkpoint if run.resume_checkpoint and run.resume_checkpoint.is_file() else None
     if resume:
-        print(f"체크포인트에서 이어 갑니다: {resume}. 가장 좋은 모델은 지금부터의 epoch에서 고릅니다.", flush=True)
+        resume, since = carry_best(resume, written, run.out)
+        bm.info(best_since=since)
+        which = "끊기기 전의 것까지 함께" if since == 1 else f"epoch {since}부터의 것에서"
+        print(f"체크포인트에서 이어 갑니다: {run.resume_checkpoint}. 가장 좋은 모델은 {which} 고릅니다.", flush=True)
     if task == "pose":  # its first epochs do not count for the best model: 10 by default, too many for a short run
         hp = {**hp, "extra": {"skip_best_epochs": min(10, epochs // 5), **(hp.get("extra") or {})}}
     ready_to_match(device)
@@ -143,6 +196,8 @@ def main() -> int:
         torch.cuda.empty_cache()
     metrics, classes = measure(run, open_model(best, device), task, "val", batch, workers)
     print(" · ".join(f"{k} {v:.3f}" for k, v in metrics.items()), flush=True)
+    if resume and resume != run.resume_checkpoint:
+        resume.unlink(missing_ok=True)
     for left in ("last.ckpt", "last_ema.pth"):  # only an interrupted run continues: a finished one need not keep 0.5 GB
         (written / left).unlink(missing_ok=True)
     bm.log_model(best, classes=classes)

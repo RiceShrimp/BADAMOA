@@ -5,7 +5,8 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -13,7 +14,22 @@ from starlette.background import BackgroundTask
 
 from badamoa.core.protocol import ImportBegin, ImportChunk, ImportFinish, ImportProgress, ImportSame
 
-from . import catalog, checks, dataset_move, drafts, frames, item_lists, originals, overview, purge, qa, review, services
+from . import (
+    catalog,
+    checks,
+    dataset_move,
+    drafts,
+    frames,
+    image_infos,
+    item_lists,
+    mixes,
+    originals,
+    overview,
+    purge,
+    qa,
+    review,
+    services,
+)
 from . import trash as trash_box
 from .catalog_models import Dataset, Item
 from .deps import Hub, admin_user, current_node, current_user, db_session, get_hub
@@ -276,6 +292,7 @@ class ImportRequest(BaseModel):
     unlabelled: str = "auto"
     classes: list[str] = []  # class names for a folder that names none (images to label)
     full_read: bool = False  # read every file, even those the project holds unchanged
+    skip_info: bool = False  # leave the folder's image_info.csv (cameras, sites …) alone, say one that cannot be read
     # format "video" (a folder of videos): every (seconds between pictures, 2), skip_same (leave out one nearly the
     # same as the last, true), max_frames (at most from one video, 200; 0: no limit), start, end (seconds or "1:30")
     video: dict[str, Any] | None = None
@@ -301,6 +318,7 @@ def start_import(
         unlabelled=body.unlabelled,
         classes=body.classes,
         full_read=body.full_read,
+        skip_info=body.skip_info,
         video=body.video,
         label_space=body.label_space,
         note=body.note,
@@ -425,9 +443,10 @@ def item_filters(
     split: str | None = None,
     state: str = "",
     class_id: list[str] = Query(default=[]),  # one or several: class_id=3,5 or class_id=3&class_id=5
-    site: str = "",
-    camera: str = "",
+    site: list[str] = Query(default=[]),  # one or several: site=a&site=b
+    camera: list[str] = Query(default=[]),
     q: str = "",
+    label_source: list[str] = Query(default=[]),  # where imported labels came from, as their list says
     edited: bool = False,
     suspect: str = "",
     label_set: str = "",
@@ -441,6 +460,8 @@ def item_filters(
     min_area: float | None = None,
     reclass_conf: float | None = None,
     missed_iou: float | None = None,
+    box_iou: float | None = None,  # 박스가 어긋난 라벨: a label and a prediction of one object overlapping less
+    box_inside: bool = True,  # ... also where one box lies nearly inside the other (the whole against its visible part)
     rules: str = "",  # 검수: the box checks' thresholds, e.g. duplicate:0.9,tiny:5 (the defaults when left out)
     picks: str = "",  # 검수: several checks at once, e.g. rule:duplicate,model:extra (with suspect for a model's)
     ids: str = "",  # only these images, in this order (comma separated): 이미지 탐색's results
@@ -451,9 +472,10 @@ def item_filters(
         "split": split,
         "state": state,
         "class_id": catalog.class_ids(class_id),
-        "site": site,
-        "camera": camera,
+        "site": [s for s in site if s],
+        "camera": [c for c in camera if c],
         "q": q,
+        "label_source": [s for s in label_source if s],
         "edited": edited,
         "suspect": suspect,
         "label_set": label_set,
@@ -463,7 +485,7 @@ def item_filters(
         "changed": changed,
         "let_be": let_be,
         "classes": [int(c) for c in classes.split(",") if c.strip().lstrip("-").isdigit()],
-        "counting": checks.rule(conf, min_area, reclass_conf, missed_iou),
+        "counting": checks.rule(conf, min_area, reclass_conf, missed_iou, box_iou, box_inside),
         "at": qa.limits(rules),
         "picks": [p for p in picks.split(",") if p.strip()],
         "ids": [int(i) for i in ids.split(",") if i.strip().isdigit()],
@@ -563,6 +585,111 @@ def new_release(body: NewRelease, user: User = Depends(current_user), db: Sessio
     if not body.dry_run:
         db.commit()
     return result
+
+
+class NewMix(BaseModel):
+    # {"seed": 0, "sources": [{"dataset": id, "release": "" (its newest version) or a version's id,
+    #   "filter": the version screen's filters, "takes": {its split: the split it goes to} ({"train": "train",
+    #   "val": "val", "": ""} when left out: test images stay behind),
+    #   "limits": {"train": {"images": at most, "per_camera": at most of one camera}, "val": …},
+    #   "background": at most this share of train with nothing in them (0..1)}]}
+    recipe: dict[str, Any]
+    dataset: str = ""  # the dataset the version goes into (made when there is none)
+    version: str = ""
+    note: str = ""
+    # labels fixed in the versions of ``dataset`` itself: "sources" (in the new version, and put into the datasets they
+    # belong to), "keep" (in the new version only) or "drop"; ``overlaps``, of images changed there as well: "here"
+    # (the fix, in the new version only), "sources" (that dataset's) or "put" (the fix, in both)
+    edits: str = "sources"
+    overlaps: str = "here"
+    based_on: str = ""  # the version whose rule this was, when it goes into a dataset of another name
+    dry_run: bool = False
+
+
+@router.post("/projects/{project_id}/mixes")
+def new_mix(
+    project_id: str, body: NewMix, user: User = Depends(current_user), db: Session = Depends(db_session)
+) -> dict[str, Any]:
+    """학습 재료: a version picked from several datasets by a rule, which is kept with it. With ``dry_run`` how many
+    images it would take of each and what to know of them."""
+    result = mixes.make(
+        db, user, project_id, body.recipe, dataset=body.dataset, version=body.version, note=body.note,
+        edits=body.edits, overlaps=body.overlaps, based_on=body.based_on, dry_run=body.dry_run, via="ui",
+    )  # fmt: skip
+    if not body.dry_run:
+        db.commit()
+    return result
+
+
+class MixAgain(BaseModel):
+    version: str = ""
+    note: str = ""
+    edits: str = "sources"  # as in ``NewMix``
+    overlaps: str = "here"
+    dry_run: bool = False
+
+
+@router.post("/releases/{release_id}/again")
+def mix_again(
+    release_id: str, body: MixAgain, user: User = Depends(current_user), db: Session = Depends(db_session)
+) -> dict[str, Any]:
+    """The rule this version was made by, on the versions its datasets have now: their labels fixed since come in."""
+    result = mixes.again(
+        db, user, release_id, version=body.version, note=body.note, edits=body.edits, overlaps=body.overlaps,
+        dry_run=body.dry_run, via="ui",
+    )  # fmt: skip
+    if not body.dry_run:
+        db.commit()
+    return result
+
+
+class PutBack(BaseModel):
+    overlaps: str = "here"
+    dry_run: bool = False
+
+
+@router.post("/releases/{release_id}/put-back")
+def put_back(
+    release_id: str, body: PutBack, user: User = Depends(current_user), db: Session = Depends(db_session)
+) -> dict[str, Any]:
+    """Labels fixed in the versions of a dataset picked by a rule, into the works in progress of the datasets they
+    belong to; no version is made."""
+    result = mixes.put_back(db, user, release_id, overlaps=body.overlaps, dry_run=body.dry_run, via="ui")
+    if not body.dry_run:
+        db.commit()
+    return result
+
+
+@router.get("/releases/{release_id}/cameras")
+def release_cameras(
+    release_id: str, _: User = Depends(current_user), db: Session = Depends(db_session)
+) -> list[dict[str, Any]]:
+    """The version's cameras and how many images each has (name "": those of no known camera)."""
+    return image_infos.cameras(db, catalog.get_release(db, release_id).id)
+
+
+@router.post("/releases/{release_id}/info")
+async def put_info(
+    release_id: str,
+    request: Request,
+    dry_run: bool = False,
+    user: User = Depends(current_user),
+    hub: Hub = Depends(get_hub),
+) -> dict[str, Any]:
+    """Cameras, sites, when images were taken and where their labels came from, from a list sent as the body
+    (``image_info.csv`` or ``.json``; a version's downloaded list of images with columns added does). ``dry_run``:
+    what it would change and what does not fit, without changing anything."""
+    data = bytearray()
+    async for part in request.stream():
+        data += part
+        if len(data) > image_infos.MAX_BYTES:
+            raise services.ServiceError(413, "목록이 너무 큽니다 (256 MB까지).")
+
+    def put() -> dict[str, Any]:
+        with hub.db.session() as db:
+            return image_infos.put_on(db, db.get(User, user.id), release_id, bytes(data), dry_run, via="ui")
+
+    return await run_in_threadpool(put)
 
 
 @router.get("/releases/{release_id}/charts")
@@ -667,14 +794,17 @@ def label_checks(
     min_area: float | None = None,
     reclass_conf: float | None = None,
     missed_iou: float | None = None,
+    box_iou: float | None = None,
+    box_inside: bool = True,
     rules: str = "",
     _: User = Depends(current_user),
     db: Session = Depends(db_session),
 ) -> dict:
     """검수: how many images each label check flags (``items?check=<id>``; the box checks at the thresholds in
     ``rules``, e.g. ``duplicate:0.9,tiny:5``), and the model's view per evaluation, counted FiftyOne's way at these
-    thresholds (FiftyOne's own when left out); each with the counts at the levels around its threshold."""
-    counting = checks.rule(conf, min_area, reclass_conf, missed_iou)
+    thresholds (FiftyOne's own when left out); each with the counts at the levels around its threshold. Each evaluation
+    also says how often its model is right by threshold and which one suits it (``precision``: ``checks.recommend``)."""
+    counting = checks.rule(conf, min_area, reclass_conf, missed_iou, box_iou, box_inside)
     result = qa.summary(db, catalog.get_release(db, release_id), counting, qa.limits(rules))
     db.commit()
     return result
