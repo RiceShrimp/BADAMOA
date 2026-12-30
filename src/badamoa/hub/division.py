@@ -141,7 +141,8 @@ def deal(
                 have[split] += units[key]
         free = [k for k in free if k not in out]
         short = goal[split] - have[split]
-        if short > 0 and len(free) > 1:  # no group fits any more: one a little too big, when that comes nearer
+        # no group fits any more: one a little too big, when that comes nearer (the main split is not left with none)
+        if short > 0 and (len(free) > 1 or (free and have[main])):
             nearest = min(free, key=lambda k: abs(units[k] - short))
             if abs(units[nearest] - short) < short or not have[split]:
                 out[nearest] = split

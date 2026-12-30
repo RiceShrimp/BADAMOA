@@ -62,6 +62,10 @@ def test_groups_are_never_cut_and_every_split_gets_one():
     two = _deal({"g:a": 100, "g:b": 100})[1]
     assert two == {"train": 100, "val": 100, "test": 0}  # a training needs a val before a test
     assert _deal({"g:a": 5})[1] == {"train": 5, "val": 0, "test": 0}
+    # divided by hand before, and now by a ratio: the one group too many in train goes where it is missing
+    hand = {"g:a": "train", "g:b": "train", "g:c": "train", "g:d": "val", "g:e": "test"}
+    out, counts = _deal({"g:a": 80, "g:b": 62, "g:c": 12, "g:d": 8, "g:e": 16}, before=hand)
+    assert counts == {"train": 142, "val": 20, "test": 16} and out == {**hand, "g:c": "val"}
 
 
 def test_what_dividing_takes():
