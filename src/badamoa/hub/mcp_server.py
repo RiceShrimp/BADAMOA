@@ -716,12 +716,15 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
     @mcp.tool(title="오토라벨 결과 넣기 · 되돌리기", annotations=WRITE)
     @guarded
     def use_autolabel_run(run_id: str, ctx: Context, action: str = "look") -> dict[str, Any]:
-        """설치한 라벨러로 돌린 오토라벨 결과를 어떻게 할지. action: look(기본: 어디까지 왔는지 — in_draft 작업 중에
-        넣었는지, missing_classes 넣을 때 데이터셋에 새로 추가될 클래스, blocked 못 넣는 까닭) | put(작업 중에 넣기:
-        데이터셋에 없는 클래스는 추가됨, 다 넣을 때까지 기다림) | undo(이 오토라벨이 작업 중에
-        넣은 것을 모두 되돌림: 버전으로 확정하기 전까지, 그 뒤에 고친 이미지는 그대로 두고 kept로 셈) | drop(버리기: 라벨은
-        그대로) | take_back(버린 것 되살리기). put 전에는 missing_classes를 사용자에게 보여 주세요. 넣은 뒤 확인은
-        get_label_checks의 basis로 합니다."""
+        """설치한 라벨러로 돌린 오토라벨 결과를 어떻게 할지.
+
+        - look(기본): 어디까지 왔는지. in_draft 작업 중에 넣었는지, missing_classes 넣을 때 데이터셋에 새로 추가될 클래스,
+          blocked 못 넣는 까닭, versions 그 라벨이 든 버전
+        - put: 작업 중에 넣기. 데이터셋에 없는 클래스는 추가되고, 다 넣을 때까지 기다립니다. 먼저 missing_classes를
+          사용자에게 보여 주세요. 넣은 뒤 확인은 get_label_checks의 basis로 합니다
+        - undo: 이 오토라벨이 작업 중에 넣은 것을 모두 되돌림(버전으로 확정하기 전까지). 그 뒤에 고친 이미지는 그대로 두고
+          kept로 셉니다
+        - drop: 버리기. 라벨은 그대로이고 기록은 남습니다 | take_back: 버린 것 되살리기"""
         user = user_of(ctx)
         if action == "put":
             return module_put.put(hub.db, user.id, run_id, via="mcp", wait=True)
@@ -732,7 +735,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
                 return module_put.drop(db, user, run_id, back=action == "take_back", via="mcp")
             if action != "look":
                 raise services.ServiceError(400, "action은 look, put, undo, drop, take_back 중 하나여야 합니다.")
-            return module_put.state(db, module_put._run(db, run_id))
+            return module_put.state(db, module_put.run_of(db, run_id))
 
     @mcp.tool(title="검수: 겹친 박스 한 번에 정리", annotations=WRITE)
     @guarded

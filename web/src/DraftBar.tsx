@@ -210,7 +210,7 @@ export function DraftLine({ release }: { release: ReleaseInfo }) {
   );
 }
 
-function ConfirmDraft({ release, onClose, onDone }: { release: ReleaseInfo; onClose: () => void; onDone: () => void }) {
+export function ConfirmDraft({ release, onClose, onDone }: { release: ReleaseInfo; onClose: () => void; onDone: () => void }) {
   const { data: changes } = usePolling(() => api<DraftChanges>(`/releases/${release.id}/changes`), 0, [release.id]);
   const { data: review } = usePolling(() => api<ReviewRecord>(`/releases/${release.id}/review`), 0, [release.id]);
   const draft = release.draft!;

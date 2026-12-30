@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { AutolabelRun } from "./AutolabelRuns";
 import { Fact, StatusBadge, modelName } from "./AutolabelRuns";
-import { EngineApply } from "./EngineApply";
-import { EngineResult } from "./EngineResult";
-import { Boxes } from "./EngineViewer";
 import { AllProjects } from "./ProjectPicker";
+import { Boxes } from "./RunBoxes";
+import { RunDone, type RunStands } from "./RunDone";
 import { LogTail } from "./Training";
+import { api } from "./api";
 import { type EngineProgress, type EngineRunInfo, callModule, count, message } from "./engine";
-import { Icon, Stat, duration, timeAgo, usePolling } from "./ui";
+import { Icon, duration, timeAgo, usePolling } from "./ui";
 import "./engine.css";
 
 const GOING = ["queued", "running"];
@@ -34,11 +34,17 @@ const GO_ON: Record<StepId, string> = {
 /** One run of an installed labeler, in the look of the app: how far it is, then its result to look through and put in. */
 export function EngineRun({ row, module, onChanged }: { row: AutolabelRun; module: NonNullable<AutolabelRun["module"]>; onChanged: () => Promise<void> }) {
   const [going, setGoing] = useState(GOING.includes(row.status));
-  const { data: run, error, refresh } = usePolling(
-    () => (module.enabled ? callModule<EngineRunInfo>(module.name, "runs.get", { id: row.id }) : Promise.resolve(null)),
-    going ? 1500 : 30000,
-    [row.id, module.enabled],
+  const { data: run, error, refresh } = usePolling(() => api<EngineRunInfo>(`/autolabel/runs/${row.id}/detail`), going ? 1500 : 30000, [row.id]);
+  // finished: whether it is in the work in progress, thrown away, or waiting for a word
+  const done = run?.state === "done";
+  const [putting, setPutting] = useState(false);
+  const { data: whole, refresh: refreshStands } = usePolling(
+    () => (done ? api<AutolabelRun & { stands: RunStands }>(`/autolabel/runs/${row.id}`) : Promise.resolve(null)),
+    putting ? 700 : 30000,
+    [row.id, done],
   );
+  const stands = whole?.stands;
+  useEffect(() => setPutting(Boolean(stands?.putting && !stands.putting.error)), [stands]);
   useEffect(() => {
     if (!run) return;
     const now = GOING.includes(run.state);
@@ -46,7 +52,6 @@ export function EngineRun({ row, module, onChanged }: { row: AutolabelRun; modul
     setGoing(now);
   }, [run?.state]); // eslint-disable-line react-hooks/exhaustive-deps
   const [failed, setFailed] = useState("");
-  const saved = useRef<() => Promise<void>>(async () => undefined);
   const stop = async () => {
     if (!window.confirm("이 오토라벨을 멈출까요? 지금까지 찾은 것은 남지 않고, 다시 하려면 처음부터 돌립니다.")) return;
     try {
@@ -60,7 +65,6 @@ export function EngineRun({ row, module, onChanged }: { row: AutolabelRun; modul
   const request = run?.request;
   const names = request?.labels.map((l) => l.name) ?? row.labels ?? [];
   const summary = run?.summary ?? null;
-  const compare = request?.compare ?? null;
   const status = run ? ({ done: "succeeded", stopped: "canceled" }[run.state as string] ?? run.state) : row.status;
   return (
     <>
@@ -88,7 +92,7 @@ export function EngineRun({ row, module, onChanged }: { row: AutolabelRun; modul
           </p>
         </div>
         <div className="head-actions">
-          {going && run && (
+          {going && run && module.enabled && (
             <button className="danger" onClick={() => void stop()}>
               중단
             </button>
@@ -104,7 +108,7 @@ export function EngineRun({ row, module, onChanged }: { row: AutolabelRun; modul
       {error && !run && <div className="error">{error}</div>}
       {!module.enabled && (
         <div className="notice">
-          이 실행을 한 {module.title}이(가) 꺼졌거나 빠져 있어 결과를 열 수 없습니다. 관리자가 설정 → 모듈에서 켜거나 다시 설치하면 이어서 볼 수 있습니다.
+          이 실행을 한 {module.title}이(가) 꺼졌거나 빠져 있습니다. 결과는 그대로 보고 쓸 수 있고, 다시 돌리려면 관리자가 설정 → 모듈에서 켜거나 다시 설치해야 합니다.
         </div>
       )}
       {run?.state === "queued" && <div className="notice">{run.waiting || "차례를 기다리는 중입니다."}</div>}
@@ -112,35 +116,18 @@ export function EngineRun({ row, module, onChanged }: { row: AutolabelRun; modul
       {run?.state === "stopped" && <div className="notice">중간에 멈춘 실행입니다. 다시 돌리면 처음부터 합니다.</div>}
       {run?.state === "running" && run.live?.url && <Live live={run.live} names={names} models={row.models ?? []} ids={request?.models ?? []} />}
 
-      {run?.state === "done" && summary && (
-        <>
-          <div className={`stats ${compare ? "" : "three"}`}>
-            <Stat
-              icon="images"
-              label="본 이미지"
-              value={count(summary.images)}
-              sub={summary.errors || summary.unanswered ? `읽지 못한 이미지 ${count((summary.errors ?? 0) + (summary.unanswered ?? 0))}장` : `걸린 시간 ${duration(row.duration_s)}`}
-            />
-            <Stat icon="tag" label="라벨" value={count(summary.labels)} sub={`새로 찾은 것 ${count(summary.added)}개`} />
-            <Stat
-              icon="alert"
-              label="애매한 박스"
-              value={count(summary.unsure)}
-              sub={run.unnamed ? `이 중 ${count(run.unnamed)}개는 이름을 골라야 하는 기존 라벨` : "라벨에 넣지 않은 것"}
-            />
-            {compare && <Stat icon="review" label="점검할 것" value={summary.findings == null ? "–" : count(summary.findings)} sub="있는 라벨과 다른 곳" />}
-          </div>
-          <EngineApply
-            module={module.name}
-            run={run}
-            saved={() => saved.current()}
-            onChanged={async () => {
-              await refresh();
-              await onChanged();
-            }}
-          />
-          <EngineResult module={module.name} run={run} names={names} hides={row.paint_unsure ?? true} saved={saved} onDecided={refresh} />
-        </>
+      {run?.state === "done" && summary && stands && (
+        <RunDone
+          row={row}
+          run={run}
+          stands={stands}
+          names={names}
+          onChanged={async () => {
+            await refreshStands();
+            await refresh();
+            await onChanged();
+          }}
+        />
       )}
       <section className="board-section">
         <h2>설정</h2>

@@ -822,7 +822,11 @@ def _filter(query: Any, wanted: str) -> Any:
 
 
 def _call_images(db: Session, settings: HubSettings, user: User, row: Module, args: dict[str, Any]) -> dict[str, Any]:
-    run = _run(db, row, args)
+    return images_of(db, settings, _run(db, row, args), args)
+
+
+def images_of(db: Session, settings: HubSettings, run: ModuleRun, args: dict[str, Any]) -> dict[str, Any]:
+    """A page of a run's images with what it answered (``filter``: docs/MODULES.md)."""
     wanted = _text(args, "filter") or "all"
     offset = _count(args, "offset", 0, 0, 10**9)
     limit = _count(args, "limit", 50, 1, MAX_IMAGES)

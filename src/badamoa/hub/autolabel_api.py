@@ -57,6 +57,29 @@ def samples(
     return module_put.samples(db, hub.settings, run_id)
 
 
+@router.get("/runs/{run_id}/detail")
+def detail(
+    run_id: str, _: User = Depends(current_user), db: Session = Depends(db_session), hub: Hub = Depends(get_hub)
+) -> dict[str, Any]:
+    """An installed labeler's run as its page shows it (the module contract's ``runs.get``), also while it is off."""
+    return modules.run_view(db, hub.settings, module_put.run_of(db, run_id))
+
+
+@router.get("/runs/{run_id}/images")
+def images(
+    run_id: str,
+    offset: int = 0,
+    limit: int = 50,
+    filter: str = "all",  # noqa: A002  (the query's name)
+    _: User = Depends(current_user),
+    db: Session = Depends(db_session),
+    hub: Hub = Depends(get_hub),
+) -> dict[str, Any]:
+    """Its images with what it answered (the contract's ``runs.images``), also while the labeler is off."""
+    asked = {"offset": offset, "limit": limit, "filter": filter}
+    return modules.images_of(db, hub.settings, module_put.run_of(db, run_id), asked)
+
+
 @router.post("/runs/{run_id}/put")
 def put(run_id: str, user: User = Depends(current_user), hub: Hub = Depends(get_hub)) -> dict[str, Any]:
     """Put its result into the dataset's work in progress, with the classes that has not (``stands.missing_classes`` of

@@ -1057,6 +1057,21 @@ def settle_findings(
     return result
 
 
+class StepBack(BaseModel):
+    now: int  # the revision the save made
+    to: int  # the one the image had before
+
+
+@router.post("/releases/{release_id}/items/{item_id}/undo")
+def undo_save(
+    release_id: str, item_id: int, body: StepBack, user: User = Depends(current_user), db: Session = Depends(db_session)
+) -> dict[str, Any]:
+    """Undo one save of an image in the work in progress: the labels it had before are back, as if never saved."""
+    result = findings.step_back(db, user, release_id, item_id, body.now, body.to)
+    db.commit()
+    return result
+
+
 # ---- fixing labels: the dataset's work in progress -----------------------------------
 
 

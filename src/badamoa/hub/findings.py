@@ -524,16 +524,16 @@ def ready(db: Session, release: Release, run: Run, wait: bool = False) -> dict[s
     going = _working.get((run.id, release.id))
     if going is not None and not wait:
         return dict(going)
-    total = db.scalar(select(func.count()).select_from(_waiting(run, release.id).subquery())) or 0
-    if total > AT_ONCE and not wait:
+    waiting = _waiting(run, release.id)
+    rows = db.execute(waiting if wait else waiting.limit(AT_ONCE + 1)).all()
+    if len(rows) > AT_ONCE and not wait:
+        total = db.scalar(select(func.count()).select_from(waiting.subquery())) or 0
         return _in_background(db, release.id, run.id, total)
     spaces: dict[str, dict[int, str]] = {}
-    while True:
+    for start in range(0, len(rows), CHUNK):
         write_lock(db)
-        rows = db.execute(_waiting(run, release.id).limit(CHUNK)).all()
-        if not rows or not look(db, run, dict(rows), spaces):
-            break
-        if not db.in_nested_transaction():
+        look(db, run, dict(rows[start : start + CHUNK]), spaces)
+        if start + CHUNK < len(rows):
             db.commit()  # the others get their turn
     if seen is None:
         db.add(RunLook(run_id=run.id, release_id=release.id, fingerprint=now))
@@ -630,15 +630,18 @@ def counts(db: Session, release: Release, run: Run, least: dict[str, float] | No
         .where(ReleaseItem.release_id == release.id)
     )
     *every, images = (int(n) for n in db.execute(base).one())
-    kept = [0] * len(wanted)
-    for check in CHECKS:
-        same = and_(
-            QaDismissal.item_id == ReleaseItem.item_id,
-            QaDismissal.revision_id == ReleaseItem.revision_id,
-            QaDismissal.check == check,
-        )
-        judged = db.execute(base.join(QaDismissal, same)).one()
-        kept = [int(n) if of == check else was for n, was, (of, _) in zip(judged, kept, wanted, strict=False)]
+    same = and_(ReleaseItem.item_id == QaDismissal.item_id, ReleaseItem.revision_id == QaDismissal.revision_id)
+    let_be = db.execute(  # (only the images let be: few)
+        select(QaDismissal.check, RunFinding)
+        .join(ReleaseItem, same)
+        .join(RunFinding, and_(*_here(run.id)))
+        .where(ReleaseItem.release_id == release.id, QaDismissal.check.in_(CHECKS))
+    ).all()
+    floors_ = [floor for check in CHECKS for floor in (least.get(check, 0.0), *LEVELS)]
+    kept = [
+        sum(1 for of, row in let_be if of == check and getattr(row, check) >= floor)
+        for (check, _), floor in zip(wanted, floors_, strict=True)
+    ]
     left = [n - gone for n, gone in zip(every, kept, strict=True)]
     out: dict[str, Any] = {"id": run.id, "images": images, "checks": {}}
     step = 1 + len(LEVELS)
@@ -775,6 +778,25 @@ def settle(
         insert_new(db, RunVerdict, rows, ["run_id", "item_id", "key"])
     judge_again(db, run, [item_id])
     return of_item(db, release, run.id, item_id)
+
+
+def step_back(db: Session, user: User, release_id: str, item_id: int, now: int, to: int, via: str = "ui") -> dict[str, Any]:
+    """Undo one save of an image in the work in progress: its labels are those of revision ``to`` again, as if it had
+    not been saved (what nobody had looked at then is still to be looked at). Only while ``now`` is what it has."""
+    from . import drafts, services  # noqa: PLC0415
+
+    write_lock(db)
+    draft = drafts._get_draft(db, release_id)
+    member = db.get(ReleaseItem, (draft.id, item_id), populate_existing=True)
+    revision = db.get(LabelRevision, to)
+    if member is None or revision is None or revision.item_id != item_id:
+        raise ServiceError(404, "되돌릴 이미지를 찾을 수 없습니다.")
+    if member.revision_id != now:
+        raise ServiceError(409, "그 뒤에 라벨이 또 바뀐 이미지라 되돌리지 않았습니다.")
+    drafts.put(db, draft, {item_id: (revision.id, revision.state, revision.box_count)})
+    services.audit(db, user.id, via, "label.undo", draft.id, item=item_id)
+    db.flush()
+    return {"release_id": draft.id, "revision_id": revision.id, "edited": drafts.edited_count(db, draft)}
 
 
 def judge_again(db: Session, run: Run, item_ids: list[int]) -> None:

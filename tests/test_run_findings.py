@@ -189,7 +189,7 @@ def test_put_in_looked_at_in_the_review_and_taken_back(hub, release):  # noqa: F
     assert now["in_draft"] is None and not now["only_checked"] and now["blocked"] == "" and now["missing_classes"] == []
     assert now["review"] == release["id"]
     shown = hub.get(f"/api/autolabel/runs/{run_id}/samples").json()
-    assert len(shown["most"]) == 4 and shown["doubt"] and shown["most"][0]["thumb"]
+    assert len(shown["most"]) == 5 and shown["doubt"] and shown["most"][0]["thumb"]
     ids = [i["id"] for part in shown.values() for i in part]
     assert len(ids) == len(set(ids))
     counts = [len(i["row"]["labels"]) for i in shown["most"]]

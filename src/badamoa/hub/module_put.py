@@ -28,12 +28,12 @@ from .services import ServiceError
 
 log = logging.getLogger("badamoa.hub.modules")
 
-SAMPLES = 4  # images shown of each kind before a result goes anywhere
+SAMPLES = 5  # images shown of each kind before a result goes anywhere
 _putting: dict[str, dict[str, Any]] = {}  # run → how far, or how it ended
 _lock = threading.Lock()
 
 
-def _run(db: Session, run_id: str) -> ModuleRun:
+def run_of(db: Session, run_id: str) -> ModuleRun:
     run = db.get(ModuleRun, run_id)
     if run is None:
         raise ServiceError(404, "오토라벨 기록을 찾을 수 없습니다.")
@@ -41,7 +41,7 @@ def _run(db: Session, run_id: str) -> ModuleRun:
 
 
 def _done(db: Session, run_id: str) -> ModuleRun:
-    run = _run(db, run_id)
+    run = run_of(db, run_id)
     job = db.get(Job, run.job_id) if run.job_id else None
     if job is None or job.status != "succeeded":
         raise ServiceError(409, "끝까지 돈 오토라벨만 쓸 수 있습니다.")
@@ -79,9 +79,9 @@ def state(db: Session, run: ModuleRun) -> dict[str, Any]:
         "decided": _decided(db, run),
         "review": here.id if here is not None else None,  # where its findings are looked at
         "missing_classes": [],
+        "classes": _class_count(db, here),  # 0: the run's labels become the dataset's first classes
         "blocked": "",
-        # it went into versions by itself (as before 검수 took runs, or through the API)
-        "versions": [a for a in run.applied or [] if a.get("as") == "version"],
+        "versions": _versions(db, run),
     }
     job = db.get(Job, run.job_id) if run.job_id else None
     if job is None or job.status != "succeeded":
@@ -95,10 +95,25 @@ def state(db: Session, run: ModuleRun) -> dict[str, Any]:
     return out
 
 
+def _class_count(db: Session, release: Release | None) -> int:
+    space = db.get(LabelSpace, release.label_space_id) if release is not None else None
+    return len(space.classes) if space is not None else 0
+
+
+def _versions(db: Session, run: ModuleRun) -> list[dict[str, Any]]:
+    """The versions its labels are in: made of the work in progress it was put into, or straight of the run."""
+    out: dict[str, dict[str, Any]] = {}
+    for entry in run.applied or []:
+        release = None if entry.get("undone") else db.get(Release, str(entry.get("release") or ""))
+        if release is not None and release.status == "ready" and release.deleted_at is None:
+            out[release.id] = {"release": release.id, "version": release.version, "images": entry.get("images") or 0}
+    return list(out.values())
+
+
 def samples(db: Session, settings: HubSettings, run_id: str) -> dict[str, Any]:
     """A handful of pictures that show whether the run did what was meant: those it found the most on, and those it
     was least sure of (or found the most wrong with), none twice."""
-    run = _run(db, run_id)
+    run = run_of(db, run_id)
     mine = (ModuleRunItem.run_id == run.id, ModuleRunItem.done)
     most = db.scalars(
         select(ModuleRunItem.item_id).where(*mine, ModuleRunItem.labels > 0)
@@ -196,7 +211,7 @@ def undo(db: Session, user: User, run_id: str, via: str = "ui") -> dict[str, Any
     """Put back every image this run changed in the work in progress to the labels it had. An image changed since stays
     as it is (``kept``)."""
     write_lock(db)
-    run = _run(db, run_id)
+    run = run_of(db, run_id)
     draft = drafts.draft_of(db, run.dataset_id)
     entry = findings.draft_entry(run, draft.id if draft else None)
     if draft is None or entry is None:
@@ -236,7 +251,7 @@ def undo(db: Session, user: User, run_id: str, via: str = "ui") -> dict[str, Any
         there = {r: (s, n) for r, s, n in db.execute(said.where(LabelRevision.id.in_(list(to.values()))))}
         back.update({i: (r, *there[r]) for i, r in to.items() if r in there})
     drafts.put(db, draft, back)
-    run = _run(db, run_id)
+    run = run_of(db, run_id)
     db.execute(update(ModuleRunItem).where(ModuleRunItem.run_id == run.id).values(applied_id=None))
     taken = {"at": iso(utcnow()), "by": user.username, "images": len(back), "kept": kept}
     was_here = [a.get("as") == "draft" and a.get("release") == draft.id for a in run.applied]
