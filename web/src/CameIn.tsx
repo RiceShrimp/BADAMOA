@@ -28,6 +28,9 @@ interface CameInView extends CameInSaid {
   place?: { where: "here" | "draft" | ""; why: string; users: string[]; turned?: number; draft_id?: string };
 }
 
+/** A long path with its middle left out: names of one folder differ at their end. */
+const short = (file: string) => (file.length > 52 ? `${file.slice(0, 18)}…${file.slice(-33)}` : file);
+
 const n = (v: number | undefined) => (v ?? 0).toLocaleString();
 
 /** 라벨 있음 30 · 배경 6 · 아직 안 함 3 */
@@ -73,7 +76,7 @@ function Lines({ lines, onClasses, onSplit }: { lines: CameInLine[]; onClasses?:
             <div className="came-in-files">
               {line.files.slice(0, 3).map(([file, detail]) => (
                 <div key={file} title={`${file}\n${detail}`}>
-                  <span className="mono">{file}</span>
+                  <span className="mono">{short(file)}</span>
                   {detail && <span className="muted">{detail}</span>}
                 </div>
               ))}
