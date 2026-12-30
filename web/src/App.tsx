@@ -24,7 +24,8 @@ import { ProjectChoice, rememberProject, useChosenProject } from "./ProjectPicke
 import { PROJECT_PAGES, hrefOnChoice, projectHref, routeProject } from "./projectRoute";
 import { Training } from "./Training";
 import { TrashPage } from "./Trash";
-import { Icon, Logo, usePolling, useTheme } from "./ui";
+import { leaving } from "./leave";
+import { AwayBar, Icon, Logo, useAway, usePolling, useTheme } from "./ui";
 
 type Page = "home" | "explore" | "datasets" | "labeling" | "review" | "autolabel" | "training" | "models" | "infer" | "pipelines" | "nodes" | "jobs" | "agents" | "settings" | "trash" | "releases" | "guides";
 
@@ -90,7 +91,7 @@ const NAV: { group?: string; hint?: string; items: NavItem[] }[] = [
 const PAGES = NAV.flatMap((g) => g.items.filter((i) => i.page).map((i) => ({ ...i, group: g.group })));
 
 function pageFromHash(): Page {
-  if (window.location.hash.startsWith("#/datasets/trash")) window.history.replaceState(null, "", "#/trash"); // its old place
+  if (window.location.hash.startsWith("#/datasets/trash")) leaving.setAddress("#/trash"); // its old place
   const id = window.location.hash.replace("#/", "").split("/")[0];
   if (id === "releases") return "releases"; // reached from the version in the top bar, not the sidebar
   if (id === "guides") return "guides"; // reached from 설명서 in the top bar
@@ -98,6 +99,15 @@ function pageFromHash(): Page {
 }
 
 export function App() {
+  return (
+    <>
+      <AwayBar />
+      <Main />
+    </>
+  );
+}
+
+function Main() {
   const [state, setState] = useState<"loading" | "setup" | "login" | "ready">("loading");
   const [user, setUser] = useState<User | null>(null);
   const [version, setVersion] = useState("");
@@ -147,6 +157,7 @@ export function App() {
   }
 
   const logout = () => {
+    if (!leaving.mayLeave()) return;
     void fetch("/api/infer/ticket", { method: "DELETE" }).catch(() => undefined); // this browser shows no uploads any more
     setToken(null);
     setUser(null);
@@ -188,7 +199,7 @@ function useProjectChoice(hash: string) {
     if (!missing || looked !== value) return;
     setGone(true);
     rememberProject("");
-    if (routed) window.location.replace(projectHref(hash.split("/")[1], ""));
+    if (routed) leaving.replace(projectHref(hash.split("/")[1], ""));
   }, [missing, looked, value, routed, hash]);
   useEffect(() => {
     if (value) setGone(false);
@@ -197,10 +208,14 @@ function useProjectChoice(hash: string) {
   const [followed, setFollowed] = useState(0); // chosen without leaving: a module's screen begins again with it
   const choose = (id: string) => {
     const to = hrefOnChoice(hash, id);
+    if (!leaving.mayLeave()) return; // also where it stays and follows: a form begins again in the other project
     rememberProject(id);
     setGone(false);
     if (to === null) setFollowed((n) => n + 1);
-    else window.location.hash = to;
+    else {
+      leaving.grant(to);
+      window.location.hash = to;
+    }
   };
   return { projects, value, choose, gone, forget: () => setGone(false), followed };
 }
@@ -262,7 +277,9 @@ function Shell({
       : page === "guides"
         ? { group: undefined, label: "설명서" }
         : PAGES.find((p) => p.page === page);
-  const online = nodes?.filter((n) => n.status === "online").length ?? 0;
+  const online = nodes?.filter((n) => n.connected).length ?? 0;
+  const resting = nodes?.filter((n) => !n.enabled).length ?? 0;
+  const away = useAway();
   const isAdmin = user.role === "admin";
 
   return (
@@ -336,9 +353,13 @@ function Shell({
           <div className="topbar-right">
             <ImportTray />
             {isAdmin && <OnlineTray me={user.id} />}
-            <a className={`pill ${online > 0 ? "ok" : ""}`} href="#/nodes">
+            <a
+              className={`pill ${online > 0 && !away ? "ok" : ""}`}
+              href="#/nodes"
+              title={resting > 0 ? `쉬는 중 ${resting}대: 새 작업을 받지 않습니다` : undefined}
+            >
               <i />
-              노드 {online}/{nodes?.length ?? 0} 온라인
+              {away ? "노드 확인 못 함" : `노드 ${online}/${nodes?.length ?? 0} 온라인${resting > 0 ? ` · 쉬는 중 ${resting}` : ""}`}
             </a>
             <a className="pill plain" href="#/guides/manual" aria-label="설명서" title="사용 설명서 · 템플릿 가이드">
               <Icon name="book" size={13} />

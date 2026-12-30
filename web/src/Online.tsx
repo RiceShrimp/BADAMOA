@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import { timeAgo, usePolling } from "./ui";
+import { timeAgo, useAway, usePolling } from "./ui";
 
 /** Someone using the Hub now: a browser session or an API token used in the last three minutes. */
 export interface OnlineUser {
@@ -31,7 +31,8 @@ export function OnlineTray({ me }: { me: string }) {
     };
   }, [open]);
 
-  if (!people) return null;
+  const away = useAway();
+  if (!people || away) return null; // nobody can be told to be here while the Hub is not
   return (
     <div className="import-tray" ref={box}>
       <button className="pill ok" onClick={() => setOpen(!open)} title="지금 MOA를 쓰는 사람 (최근 3분)">

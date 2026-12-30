@@ -1,4 +1,6 @@
 import type { DiskAlert } from "./DiskAlerts";
+import { createConnection } from "./connection";
+import { leaving } from "./leave";
 
 const TOKEN_KEY = "badamoa.token";
 
@@ -28,46 +30,99 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
-  const headers: Record<string, string> = {};
+const PROBE_MS = 4000; // a Hub that says nothing for this long does not answer
+const SLOW_MS = 10000; // a request open for this long: is the Hub still there?
+const TRIES = 3; // of one reading, while the Hub itself answers
+
+/** Whether the Hub answers, for the bar that says so and for what waits for it. */
+export const hub = createConnection({
+  probe: async () => {
+    const resp = await fetch("/api/setup/status", { cache: "no-store", signal: AbortSignal.timeout(PROBE_MS) });
+    return !GATEWAY.includes(resp.status);
+  },
+  now: Date.now,
+  wait: (run, ms) => setTimeout(run, ms),
+});
+const GATEWAY = [502, 503, 504]; // also what stands in front of a Hub says while the Hub is not there
+
+export const NO_ANSWER = "Hub에 연결하지 못했습니다. 적은 것은 이 창에 그대로 있으니, 연결되면 다시 누르세요.";
+
+/** One request to its end: the status and the body's text. Rejects with status 0 when the Hub did not answer. */
+async function request(path: string, init: RequestInit): Promise<{ resp: Response; text: string }> {
+  const headers: Record<string, string> = { ...(init.headers as Record<string, string>) };
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
-  if (init.body !== undefined) headers["Content-Type"] = "application/json";
-  const resp = await fetch(`/api${path}`, {
-    method: init.method ?? (init.body !== undefined ? "POST" : "GET"),
-    headers,
-    body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
-  });
-  if (!resp.ok) {
-    let detail = resp.statusText;
-    try {
-      const data = await resp.json();
-      if (typeof data.detail === "string") detail = data.detail;
-    } catch {
-      /* non-JSON error body */
-    }
-    throw new ApiError(resp.status, detail);
+  const slow = setTimeout(hub.silent, SLOW_MS);
+  try {
+    const resp = await fetch(`/api${path}`, { ...init, headers });
+    const text = await resp.text();
+    if (GATEWAY.includes(resp.status) && detailOf(text) === null) throw new Error("no Hub behind the gateway");
+    hub.answered();
+    return { resp, text };
+  } catch {
+    hub.silent();
+    throw new ApiError(0, NO_ANSWER);
+  } finally {
+    clearTimeout(slow);
   }
-  return (await resp.json()) as T;
+}
+
+/** The Hub's own words about an error, or null when the body is not from it. */
+function detailOf(text: string): string | null {
+  try {
+    const data = JSON.parse(text);
+    return typeof data?.detail === "string" ? data.detail : "";
+  } catch {
+    return null;
+  }
+}
+
+function answerOf<T>({ resp, text }: { resp: Response; text: string }): T {
+  if (!resp.ok) throw new ApiError(resp.status, detailOf(text) || resp.statusText || `HTTP ${resp.status}`);
+  return JSON.parse(text) as T;
+}
+
+/** A reading waits while the Hub does not answer and is asked again when it does, so no screen is left half read. */
+async function read<T>(path: string): Promise<T> {
+  for (let tries = 1; ; tries++) {
+    const stop = new AbortController(); // one hanging in a dead connection is given up once the Hub is known to be away
+    const off = hub.away(() => stop.abort());
+    try {
+      return answerOf<T>(await request(path, { signal: stop.signal }));
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status !== 0) throw e;
+      if (stop.signal.aborted) tries = 0;
+      if (tries >= TRIES) throw e;
+      await hub.ready();
+    } finally {
+      off();
+    }
+  }
+}
+const reading = new Map<string, Promise<unknown>>();
+
+export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  const method = init.method ?? (init.body !== undefined ? "POST" : "GET");
+  if (method === "GET") {
+    // what screens ask again every few seconds waits once, not once a turn
+    const same = hub.quiet() ? reading.get(path) : undefined;
+    if (same) return same as Promise<T>;
+    const mine = read<T>(path);
+    reading.set(path, mine);
+    const done = () => void (reading.get(path) === mine && reading.delete(path));
+    mine.then(done, done);
+    return mine;
+  }
+  const body = init.body !== undefined ? JSON.stringify(init.body) : undefined;
+  const answer = answerOf<T>(await request(path, { method, headers: body ? { "Content-Type": "application/json" } : {}, body }));
+  leaving.saved();
+  return answer;
 }
 
 /** Send a file as the raw request body (template bundles, sample images). */
 export async function apiUpload<T>(path: string, file: Blob, contentType = "application/zip"): Promise<T> {
-  const headers: Record<string, string> = { "Content-Type": contentType || "application/octet-stream" };
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const resp = await fetch(`/api${path}`, { method: "POST", headers, body: file });
-  if (!resp.ok) {
-    let detail = resp.statusText;
-    try {
-      const data = await resp.json();
-      if (typeof data.detail === "string") detail = data.detail;
-    } catch {
-      /* non-JSON error body */
-    }
-    throw new ApiError(resp.status, detail);
-  }
-  return (await resp.json()) as T;
+  const headers = { "Content-Type": contentType || "application/octet-stream" };
+  return answerOf<T>(await request(path, { method: "POST", headers, body: file }));
 }
 
 /** Send a multipart form (several files with fields), reporting how much of it went up: big uploads take minutes. */
@@ -85,6 +140,7 @@ function sendBody<T>(path: string, body: FormData | Blob, onProgress?: (sent: nu
     if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
     if (onProgress) xhr.upload.onprogress = (e) => onProgress(e.loaded, e.lengthComputable ? e.total : 0);
     xhr.onload = () => {
+      hub.answered();
       let data: unknown = null;
       try {
         data = JSON.parse(xhr.responseText);
@@ -97,7 +153,10 @@ function sendBody<T>(path: string, body: FormData | Blob, onProgress?: (sent: nu
         reject(new ApiError(xhr.status, typeof detail === "string" ? detail : xhr.statusText || `HTTP ${xhr.status}`));
       }
     };
-    xhr.onerror = () => reject(new ApiError(0, "Hub에 연결하지 못했습니다. 네트워크를 확인하고 다시 올리세요."));
+    xhr.onerror = () => {
+      hub.silent();
+      reject(new ApiError(0, "Hub에 연결하지 못했습니다. 연결되면 다시 올리세요."));
+    };
     xhr.send(body);
   });
 }
@@ -197,6 +256,7 @@ export interface NodeInfo {
   roles: string[];
   is_local: boolean;
   enabled: boolean;
+  connected: boolean; // it answers, also while it takes no new jobs (status "disabled")
   agent_version: string;
   last_seen_at: string | null;
   info: {
@@ -322,18 +382,17 @@ export async function downloadFile(path: string, name: string): Promise<void> {
   const headers: Record<string, string> = {};
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
-  const resp = await fetch(`/api${path}`, { headers });
-  if (!resp.ok) {
-    let detail = resp.statusText;
-    try {
-      const data = await resp.json();
-      if (typeof data.detail === "string") detail = data.detail;
-    } catch {
-      /* non-JSON error body */
-    }
-    throw new ApiError(resp.status, detail);
+  let file: Blob;
+  try {
+    const resp = await fetch(`/api${path}`, { headers });
+    if (!resp.ok) throw new ApiError(resp.status, detailOf(await resp.text()) || resp.statusText || `HTTP ${resp.status}`);
+    file = await resp.blob();
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+    hub.silent();
+    throw new ApiError(0, "Hub에 연결하지 못했습니다. 연결되면 다시 받으세요.");
   }
-  const url = URL.createObjectURL(await resp.blob());
+  const url = URL.createObjectURL(file);
   const link = document.createElement("a");
   link.href = url;
   link.download = name;
