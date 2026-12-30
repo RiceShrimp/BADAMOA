@@ -334,7 +334,15 @@ export function RunTable({
                 <tr key={run.id} className="clickable" onClick={() => (window.location.hash = `#/training/${run.id}`)}>
                   {onCompare && (
                     <td onClick={(e) => e.stopPropagation()} className="pick">
-                      <label title="지표 그래프에 겹쳐 보기">
+                      <label
+                        title={
+                          run.epoch > 0
+                            ? "지표 그래프에 겹쳐 보기"
+                            : run.status === "succeeded"
+                              ? "epoch마다의 기록이 없어 겹쳐 볼 수 없습니다. 점수는 모델 화면에서 비교하세요"
+                              : "첫 epoch가 끝나면 겹쳐 볼 수 있습니다"
+                        }
+                      >
                         <input
                           type="checkbox"
                           checked={slot > 0}
