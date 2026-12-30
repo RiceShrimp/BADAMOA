@@ -22,10 +22,12 @@ export function routeProject(hash: string): string | null {
 
 /**
  * Where to go when another project is chosen in the top bar while ``hash`` is open: that project's page (what is open
- * belongs to another), or null to stay: 추론, a module's own screen and a pipeline being made just follow.
+ * belongs to another), or null to stay: 추론, 새 오토라벨 and a pipeline being made just follow. 새 오토라벨 opened for a
+ * set, a version or an earlier run of another project begins anew.
  */
 export function hrefOnChoice(hash: string, projectId: string): string | null {
-  const [, page = "", sub = ""] = hash.split("?")[0].split("/");
-  if (page === "infer" || (page === "autolabel" && sub === "module") || (page === "pipelines" && sub === "new" && projectId)) return null;
+  const [, page = "", sub = "", , named = ""] = hash.split("?")[0].split("/");
+  if (page === "autolabel" && sub === "new") return named ? "#/autolabel/new" : null;
+  if (page === "infer" || (page === "pipelines" && sub === "new" && projectId)) return null;
   return projectHref(page, projectId);
 }

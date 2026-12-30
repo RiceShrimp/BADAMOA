@@ -235,6 +235,12 @@ def _autolabel_status(db: Session, found: LabelSet) -> dict[str, Any] | None:
     return autolabel.status(db, found)
 
 
+def _without_labels(db: Session, found: LabelSet) -> int:
+    from . import autolabel
+
+    return autolabel.unlabelled(db, found)
+
+
 def list_sets(db: Session, user: User, project_id: str = "") -> list[dict[str, Any]]:
     query = select(LabelSet).order_by(LabelSet.created_at.desc())
     if project_id:
@@ -272,6 +278,7 @@ def set_view(db: Session, user: User, set_id: str) -> dict[str, Any]:
         **set_summary(db, found, user, counts),
         "instructions": found.instructions,
         "open_release_id": opened.id if opened else None,
+        "unlabelled": _without_labels(db, found),  # what 오토라벨 can run over
         "people": [{"id": i, "name": n} for i, n in people],
         "part_list": out,
         "me": user.id,

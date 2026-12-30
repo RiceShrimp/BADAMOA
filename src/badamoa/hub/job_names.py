@@ -31,7 +31,6 @@ KINDS: dict[str, str] = {
     "infer": "추론",
     "convert": "모델 내보내기",
     "test": "모델 테스트",
-    "module": "모듈",
     "import": "가져오기",
     "export": "내려받기 파일",
     "images": "이미지 받기 · 정리",
@@ -44,7 +43,7 @@ TYPE_KIND = {
     "train.run": "train",
     "model.serve": "infer",
     "model.draw": "infer",
-    "module.run": "module",
+    "module.run": "autolabel",  # an installed labeler's models
     "data.import": "import",
     "data.videos": "import",
     "data.export": "export",
@@ -107,6 +106,8 @@ def label_of(job: Job) -> str:
         return "서버 정리" if params.get("kind") else "서버 저장 공간 재기"
     if job.type == "data.check" and params.get("clean"):
         return "받아 둔 이미지 정리"
+    if job.type == "module.run" and params.get("action") == "describe":
+        return "오토라벨 서버 준비"
     if job.type in LABEL:
         return LABEL[job.type]
     if job.type in TYPE_KIND or job.type == "model.run":
@@ -117,14 +118,14 @@ def label_of(job: Job) -> str:
 
 def of_kind(kind: str) -> Any:
     """The condition for the jobs of one of ``KINDS``."""
-    types = [t for t, k in TYPE_KIND.items() if k == kind]
-    if types:
-        return Job.type.in_(types)
+    types = Job.type.in_([t for t, k in TYPE_KIND.items() if k == kind])
+    if kind not in ACTION_KIND.values():
+        return types
     action = Job.params["action"].as_string()
     if kind == "test":  # and whatever a model.run does that nobody named yet, as ``kind_of``
         others = [a for a, k in ACTION_KIND.items() if k != kind]
         return (Job.type == "model.run") & (action.is_(None) | action.not_in(others))
-    return (Job.type == "model.run") & action.in_([a for a, k in ACTION_KIND.items() if k == kind])
+    return types | (Job.type == "model.run") & action.in_([a for a, k in ACTION_KIND.items() if k == kind])
 
 
 def counts(db: Session) -> dict[tuple[str, str], int]:
@@ -258,10 +259,9 @@ def _subject(job: Job, names: _Names) -> list[str]:
         case "module.run":
             module = p.get("module") or {}
             run = names.module_runs.get(_id(p.get("run_id")))
-            asked = (
-                "할 수 있는 것 묻기" if p.get("action") == "describe" else str(p.get("name") or (run.name if run else ""))
-            )
-            return [str(module.get("title") or module.get("name") or ""), asked]
+            if p.get("action") == "describe":
+                return [str(module.get("title") or module.get("name") or "")]
+            return [str(run.name if run else p.get("name") or "")]
         case "data.import":
             return [f"{p.get('dataset') or ''} {p.get('version') or ''}".strip()]
         case "data.videos":

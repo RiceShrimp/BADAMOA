@@ -42,6 +42,12 @@ def test_the_project_an_address_names(ask):
         "#/training/run1": None,  # only the run can tell
         "#/training/new/r1": None,
         "#/models/compare/a,b": None,
+        "#/autolabel": "",
+        "#/autolabel/project/p1": "p1",
+        "#/autolabel/run/o1": None,  # its page says whose it is
+        "#/autolabel/new": None,  # it follows the choice
+        "#/autolabel/new/text": None,
+        "#/autolabel/new/set/l1": None,
         "#/infer": None,  # one screen for all: it follows the choice
         "#/infer/model/m1": None,
         "#/nodes": None,
@@ -62,8 +68,15 @@ def test_where_the_menu_and_a_choice_lead(ask):
         ["#/training/run1", "p2"],
         ["#/datasets/r1/charts", ""],
         ["#/infer/look/l1", "p2"],
-        ["#/autolabel/module/m", "p2"],
-        ["#/autolabel/run1", "p2"],
+        ["#/autolabel/new", "p2"],
+        ["#/autolabel/new/text", ""],
+        ["#/autolabel/new/set/l1", "p2"],
+        ["#/autolabel/new/run/o1", ""],
+        ["#/autolabel/run/o1", "p2"],
+        ["#/autolabel/run/o1", ""],
         ["#/pipelines/new/t1", "p2"],
         ["#/pipelines/new/t1", ""],
-    ) == ["#/training/project/p2", "#/datasets", None, None, "#/autolabel/project/p2", None, "#/pipelines"]
+    ) == [
+        "#/training/project/p2", "#/datasets", None, None, None, "#/autolabel/new", "#/autolabel/new",
+        "#/autolabel/project/p2", "#/autolabel", None, "#/pipelines",
+    ]  # fmt: skip

@@ -79,7 +79,10 @@ def test_jobs_by_name(hub_db):
         ("data.check", '{"clean": true}'): ("images", "받아 둔 이미지 정리", "", ""),
         ("model.embed", '{"release_id": "r1", "model": "m"}'): ("embed", "임베딩", "boxes v2 · m", "shapes"),
         ("module.run", '{"action": "run", "name": "try 1", "module": {"title": "Finder"}}'): (
-            "module", "모듈", "Finder · try 1", "",
+            "autolabel", "오토라벨", "try 1", "",
+        ),
+        ("module.run", '{"action": "describe", "module": {"title": "Finder"}}'): (
+            "autolabel", "오토라벨 서버 준비", "Finder", "",
         ),
         ("env.prepare", '{"template": "yolo", "version": "9"}'): ("env", "환경 준비", None, ""),
         ("env.push", '{"image": "here:5000/x:1"}'): ("env", "Docker 이미지 올리기", "here:5000/x:1", ""),

@@ -722,12 +722,13 @@ def page_jobs(
 
 
 def _job_title(job: Job, title: str) -> str:
-    """What a job is: for a module's, which module and what it does there."""
+    """What a job is: for an installed labeler's, which run, or that a server is made ready for it."""
     if job.type != "module.run":
         return title
     params = job.params or {}
-    name = (params.get("module") or {}).get("title") or title
-    return f"{name} · {'할 수 있는 것 묻기' if params.get('action') == 'describe' else params.get('name') or '라벨 달기'}"
+    if params.get("action") == "describe":
+        return f"오토라벨 서버 준비 · {(params.get('module') or {}).get('title') or title}"
+    return f"오토라벨 · {params.get('name') or title}"
 
 
 def serialize_job(

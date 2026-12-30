@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from . import autolabel
+from . import autolabel, modules
 from .deps import Hub, current_user, db_session, get_hub
 from .models import User
 from .services import ServiceError
@@ -26,12 +26,20 @@ def board(_: User = Depends(current_user), db: Session = Depends(db_session), hu
 def runs(
     project_id: str = "",
     set_id: str = "",
+    engines: bool = False,
     _: User = Depends(current_user),
     db: Session = Depends(db_session),
     hub: Hub = Depends(get_hub),
 ) -> list[dict[str, Any]]:
-    """Every run (of a project, of a labeling set), newest first."""
-    return autolabel.runs(db, hub.settings, project_id, set_id)
+    """Every run (of a project, of a labeling set), newest first; ``engines``: installed labelers' runs among them."""
+    return autolabel.runs(db, hub.settings, project_id, set_id, engines)
+
+
+@router.get("/engines")
+def engines(_: User = Depends(current_user), db: Session = Depends(db_session)) -> list[dict[str, Any]]:
+    """The labelers switched on, with the models and settings they said they have. Only what is known already: asking
+    this never starts anything on a server."""
+    return modules.engines(db)
 
 
 @router.get("/runs/{op_id}")

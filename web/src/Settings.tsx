@@ -190,7 +190,7 @@ export function Settings({ isAdmin, nodes, user, sub }: { isAdmin: boolean; node
       {part === "environments" && isAdmin && <DockerRegistry />}
       {part === "environments" && <Environments isAdmin={isAdmin} nodes={nodes ?? []} />}
       {part === "environments" && <Packages isAdmin={isAdmin} />}
-      {part === "modules" && <ModulesPanel />}
+      {part === "modules" && <ModulesPanel user={user.username} />}
       {part === "projects" && <ProjectDefaults />}
       {part === "gpu" && <GpuBusyPanel isAdmin={isAdmin} />}
       {part === "storage" && <StorageUsage isAdmin={isAdmin} />}

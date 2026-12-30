@@ -50,6 +50,7 @@ PAGE = 2000  # images a page of a run's manifest holds
 MAX_ROWS = 2000  # result rows a server sends at once
 MAX_BOXES = drafts.MAX_BOXES
 MAX_LABELS = 500
+MAX_LISTED = 500  # runs a list shows
 MAX_VERSION = 64  # letters in a version's name
 MAX_IMAGES = 200  # images a screen asks for at once
 BATCH = 500  # images written in one transaction when a result is put into a dataset
@@ -117,12 +118,19 @@ def listing(db: Session, settings: HubSettings, user: User) -> list[dict[str, An
     """The modules switched on; admins see the others too."""
     rows = db.scalars(select(Module).order_by(Module.title, Module.name))
     found = [view(db, settings, row) for row in rows]
-    return found if user.role == "admin" else [m for m in found if m["enabled"]]
+    if user.role != "admin":
+        return [m for m in found if m["enabled"]]
+    from . import module_sources  # noqa: PLC0415  (it installs through this)
+
+    return [{**m, "source": module_sources.source(db, settings, m["name"])} for m in found]
 
 
-def install(db: Session, user: User, settings: HubSettings, storage: Storage, path: Path, via: str = "ui") -> Module:
+def install(
+    db: Session, user: User, settings: HubSettings, storage: Storage, path: Path, via: str = "ui", host: str = ""
+) -> Module:
     """Keep an uploaded module file: a new module (switched on when this Hub knows its contract), or a new version
-    of an installed one, which stays as it is when the new one cannot be switched on."""
+    of an installed one, which stays as it is when the new one cannot be switched on. ``host``: where the file was
+    fetched from (``module_sources``)."""
     services.require_admin(user)
     try:
         manifest = module_format.read(path)
@@ -143,9 +151,10 @@ def install(db: Session, user: User, settings: HubSettings, storage: Storage, pa
     row.title, row.version, row.manifest = manifest.title, manifest.version, manifest.model_dump()
     row.blob, row.bytes = blob, size
     row.installed_by, row.installed_at = user.id, utcnow()
-    services.audit(
-        db, user.id, via, "module.install", row.name, version=row.version, before=before.get("version"), problem=why or None
-    )
+    told = {"version": row.version, "before": before.get("version"), "problem": why or None}
+    if host:
+        told["host"] = host
+    services.audit(db, user.id, via, "module.fetch" if host else "module.install", row.name, **told)
     db.flush()
     _let_go(db, settings, {before["blob"]} if before and before["blob"] != blob else set())
     return row
@@ -159,7 +168,7 @@ def _let_go(db: Session, settings: HubSettings, blobs: set[str]) -> None:
 
 
 def switch(db: Session, user: User, name: str, on: bool, via: str = "ui") -> Module:
-    """Switch a module on or off. Off: its tab and calls go; what runs already goes on to its end."""
+    """Switch a module on or off. Off: its models and calls go; what runs already goes on to its end."""
     services.require_admin(user)
     row = get(db, name)
     why = problem(row)
@@ -172,6 +181,8 @@ def switch(db: Session, user: User, name: str, on: bool, via: str = "ui") -> Mod
 
 def remove(db: Session, user: User, settings: HubSettings, name: str, via: str = "ui") -> None:
     """Take a module out. Its runs, what people decided and every label already put into a dataset stay."""
+    from . import module_sources  # noqa: PLC0415  (it installs through this)
+
     services.require_admin(user)
     row = get(db, name)
     going = _going(db, name)
@@ -181,6 +192,7 @@ def remove(db: Session, user: User, settings: HubSettings, name: str, via: str =
     blob = row.blob
     db.execute(delete(ModuleDescription).where(ModuleDescription.module == name))
     db.delete(row)
+    module_sources.forget(db, settings, name)
     services.audit(db, user.id, via, "module.remove", name, version=row.version)
     db.flush()
     _let_go(db, settings, {blob})
@@ -455,6 +467,7 @@ def _call_describe(db: Session, settings: HubSettings, user: User, row: Module, 
     elif known.blob != row.blob:
         known.description = {}
     job = _job(db, user, row, node, "describe", {}, gpus=0)
+    services.audit(db, user.id, "ui", "module.prepare", node.id, module=row.name, name=node.name)
     known.blob, known.job_id, known.error, known.told = row.blob, job.id, "", False
     return {"state": "running", "description": known.description or None, "error": ""}
 
@@ -534,7 +547,7 @@ def _call_runs(db: Session, settings: HubSettings, user: User, row: Module, args
         .outerjoin(Job, Job.id == ModuleRun.job_id)
         .where(ModuleRun.module == row.name)
         .order_by(ModuleRun.created_at.desc())
-        .limit(500)
+        .limit(MAX_LISTED)
     )
     project = _text(args, "project")
     if project:
@@ -657,6 +670,130 @@ def active(db: Session, settings: HubSettings, name: str) -> list[dict[str, Any]
         .where(ModuleRun.module == row.name, Job.status.in_(ACTIVE) | (Job.finished_at > since))
     )
     return [run_view(db, settings, run) for run in db.scalars(query)]
+
+
+# ---- on the 오토라벨 screen, beside the runs of registered models ------------------------------------
+
+
+def engines(db: Session) -> list[dict[str, Any]]:
+    """The labelers switched on, with the models and settings each said it has on some server: by the file installed
+    now when one said so (``current``), else by an earlier one. Nothing is asked of any server here."""
+    out = []
+    for row in db.scalars(select(Module).where(Module.enabled.is_(True)).order_by(Module.title, Module.name)):
+        if problem(row):
+            continue
+        asked = db.scalars(select(ModuleDescription).where(ModuleDescription.module == row.name))
+        asked = list(asked)
+        said = [d for d in asked if d.description]
+        said.sort(key=lambda d: (d.blob != row.blob, bool(d.error), d.node_id))
+        known = said[0].description if said else {}
+        # where each model's file is: as the server said, and since then where a run with it went well
+        ready = {d.node_id: {str(m["id"]) for m in d.description.get("models") or [] if m.get("ready")} for d in said}
+        ran = select(Job.node_id, ModuleRun.request).join(Job, Job.id == ModuleRun.job_id)
+        for node_id, request in db.execute(ran.where(ModuleRun.module == row.name, Job.status == "succeeded")):
+            ready.setdefault(node_id, set()).update((request or {}).get("models") or [])
+        env = _manifest(row).environment
+        asking, failed = [], []
+        for one in asked:  # a server being asked now: the first time it installs the environment, which takes minutes
+            job = db.get(Job, one.job_id) if one.job_id else None
+            if job is not None and job.status in ACTIVE:
+                asking.append({"server": one.node_id, "job": job.id})
+            elif one.blob == row.blob and (one.error or job is None or job.status != "succeeded"):
+                why = one.error or (job.error if job is not None else "") or "멈췄습니다."
+                failed.append({"server": one.node_id, "error": why, "job": one.job_id})
+        out.append(
+            {
+                "name": row.name,
+                "title": row.title,
+                "version": row.version,
+                "description": str((row.manifest or {}).get("description") or ""),
+                "models": known.get("models") or [],
+                "settings": known.get("settings") or [],
+                "current": bool(said) and said[0].blob == row.blob,
+                "servers": [d.node_id for d in said if d.blob == row.blob],  # those that said it themselves
+                "ready": {node_id: sorted(ids) for node_id, ids in ready.items() if node_id},
+                "asking": asking,
+                "failed": failed,
+                # what a server installs before its first run
+                "environment": {"packages": len(env.requirements), "torch": env.torch},
+            }
+        )
+    return out
+
+
+def run_rows(
+    db: Session, settings: HubSettings, project_id: str = "", only: ModuleRun | None = None
+) -> list[dict[str, Any]]:
+    """Runs as the 오토라벨 screen lists them (``autolabel._rows``), of every labeler, switched on or not: what is
+    in the records stays to be seen."""
+    query = select(ModuleRun, Job).outerjoin(Job, Job.id == ModuleRun.job_id).order_by(ModuleRun.created_at.desc())
+    if only is not None:
+        query = query.where(ModuleRun.id == only.id)
+    elif project_id:
+        query = query.where(ModuleRun.project_id == project_id)
+    found = db.execute(query.limit(MAX_LISTED)).all()
+    if not found:
+        return []
+    named = lambda table, ids: {r.id: r for r in db.scalars(select(table).where(table.id.in_(ids)))}  # noqa: E731
+    projects = named(Project, {run.project_id for run, _ in found})
+    datasets = named(Dataset, {run.dataset_id for run, _ in found})
+    releases = named(Release, {run.release_id for run, _ in found})
+    installed = {row.name: row for row in db.scalars(select(Module))}
+    called: dict[tuple[str, str], str] = {}  # what a labeler calls its models
+    for known in db.scalars(select(ModuleDescription)):
+        for model in (known.description or {}).get("models") or []:
+            called[known.module, str(model["id"])] = str(model.get("name") or model["id"])
+    users, nodes, now = _usernames(db), services.node_name_map(db), utcnow()
+    out = []
+    for run, job in found:
+        state = job.status if job is not None else "failed"
+        release, row, request = releases.get(run.release_id), installed.get(run.module), run.request or {}
+        took = None
+        if job is not None and job.started_at and (job.finished_at or state == "running"):
+            took = round(((job.finished_at or now) - job.started_at).total_seconds(), 1)
+        project, dataset = projects.get(run.project_id), datasets.get(run.dataset_id)
+        out.append(
+            {
+                "id": run.id,
+                "kind": "engine",
+                "name": run.name,
+                "module": {
+                    "name": run.module,
+                    "title": row.title if row is not None else run.module,
+                    "enabled": row is not None and row.enabled and not problem(row),  # else its result cannot be opened
+                },
+                "models": [called.get((run.module, m), m) for m in request.get("models") or []],
+                "labels": [entry["name"] for entry in request.get("labels") or []],
+                "compare": (request.get("compare") or {}).get("mode"),
+                "job_id": run.job_id,
+                "status": state,
+                "error": (run.error or job.error or "")[:500] if job is not None and state == "failed" else None,
+                "wait_reason": services.explain_wait(db, settings, job) if job is not None and state == "queued" else None,
+                "duration_s": took,
+                "node_name": nodes.get(job.node_id or job.target_node_id or "") if job is not None else None,
+                "gpus": len(request.get("gpus") or []),
+                "gpu_indices": list(job.gpu_indices or []) if job is not None else [],
+                "created_at": iso(run.created_at),
+                "finished_at": iso(job.finished_at) if job is not None and job.finished_at else None,
+                "started_by": users.get(run.created_by or ""),
+                "via": job.created_via if job is not None else None,
+                "project": {"id": project.id, "name": project.name} if project else None,
+                # what a registered model's run has and this one has not
+                "model": None,
+                "set": None,
+                "set_gone": False,
+                "current": False,
+                "dataset": {"id": dataset.id, "name": dataset.name} if dataset else None,
+                "release": (
+                    {"id": release.id, "version": release.version, "draft": release.status == "draft"} if release else None
+                ),
+                "result": run.summary or None,
+                "paint_unsure": run.paint_unsure,
+                "reached": run.progress or None,  # the last it said of its progress, also once it has ended
+                "applied": len(run.applied or []),
+            }
+        )
+    return out
 
 
 # ---- a run's images and what people decide -------------------------------------------------------

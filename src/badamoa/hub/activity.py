@@ -138,8 +138,11 @@ SENTENCES: dict[str, tuple[str, str]] = {
     "module.enable": ("모듈을 켰습니다", "module_name"),
     "module.disable": ("모듈을 껐습니다", "module_name"),
     "module.remove": ("모듈을 뺐습니다", "module_name"),
-    "module.run": ("모듈을 데이터셋에 돌렸습니다", "module_run"),
-    "module.apply": ("모듈의 결과를 데이터셋에 넣었습니다", "module_run"),
+    "module.fetch": ("모듈을 주소에서 받아 설치했습니다", "module_name"),
+    "module.forget": ("모듈을 받는 주소와 접근 키를 지웠습니다", "module_name"),
+    "module.prepare": ("오토라벨에 쓸 서버를 준비했습니다", "node"),
+    "module.run": ("오토라벨을 시작했습니다", "module_run"),
+    "module.apply": ("오토라벨 결과를 데이터셋에 넣었습니다", "module_run"),
     "storage.cleanup": ("저장 공간을 정리했습니다", ""),
     "storage.compact": ("Hub의 데이터베이스를 줄였습니다", ""),
     "storage.policy": ("보관 기간을 바꿨습니다", ""),
@@ -150,7 +153,7 @@ SENTENCES: dict[str, tuple[str, str]] = {
 # only say it again (and break up a row of the same).
 TOLD_BESIDE = (
     "train.run", "model.run", "model.embed", "data.export", "node.clean", "node.docker_move", "env.prepare",
-    "env.remove", "env.push",
+    "env.remove", "env.push", "module.run",
 )  # fmt: skip
 
 READ_AT_MOST = 1000  # entries looked through for one feed: someone who fixed that many labels in a row is one line

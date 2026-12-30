@@ -194,15 +194,13 @@ function useProjectChoice(hash: string) {
     if (value) setGone(false);
   }, [value]);
 
-  const [followed, setFollowed] = useState(0); // chosen without leaving: a module's screen begins again with it
   const choose = (id: string) => {
     const to = hrefOnChoice(hash, id);
     rememberProject(id);
     setGone(false);
-    if (to === null) setFollowed((n) => n + 1);
-    else window.location.hash = to;
+    if (to !== null) window.location.hash = to; // else the screen follows the choice itself
   };
-  return { projects, value, choose, gone, forget: () => setGone(false), followed };
+  return { projects, value, choose, gone, forget: () => setGone(false) };
 }
 
 /** The Hub being moved to another PC (``/setup/status``'s ``migration``). */
@@ -410,7 +408,7 @@ function Shell({
           {page === "datasets" && <Datasets sub={sub} arg={arg} isAdmin={isAdmin} />}
           {page === "labeling" && <Labeling setId={sub} arg={arg} />}
           {page === "review" && <Review sub={sub} arg={arg} />}
-          {page === "autolabel" && <Autolabel key={sub === "module" ? project.followed : 0} sub={sub} arg={arg} user={user.username} isAdmin={isAdmin} />}
+          {page === "autolabel" && <Autolabel sub={sub} arg={arg} user={user.username} isAdmin={isAdmin} />}
           {page === "training" && <Training runId={sub} arg={arg} />}
           {page === "models" && <Models modelId={sub} arg={arg} isAdmin={isAdmin} />}
           {page === "infer" && <Infer isAdmin={isAdmin} />}

@@ -11,7 +11,9 @@ kept as predictions, not labels:
   (source ``model:<name> v<version>``) and goes to review, or is done when the set has no review.
 
 Labels people made are never overwritten: only images still "not labelled yet" in the set, and still
-without labels in the work in progress, are accepted.
+without labels in the work in progress, are looked at and accepted. A set made to check labels has none.
+
+The screen also lists the runs of installed labelers (``modules``), whose models look over a whole dataset.
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from badamoa.core import tasks as task_names
 
-from . import asks, catalog, drafts, labeling, modelops, registry, services, training, transfers
+from . import asks, catalog, drafts, labeling, modelops, modules, registry, services, training, transfers
 from .catalog_models import (
     Dataset,
     ItemPrediction,
@@ -38,6 +40,7 @@ from .catalog_models import (
 from .config import HubSettings
 from .db import iso, utcnow
 from .models import Job, Node, User
+from .module_models import ModuleRun
 from .services import ServiceError
 from .train_models import ModelJob, ModelVersion
 
@@ -72,8 +75,25 @@ def _open(db: Session, found: LabelSet) -> Release:
     return release
 
 
-def _todo(db: Session, found: LabelSet) -> int:
-    return db.scalar(select(func.count()).where(LabelSetItem.set_id == found.id, LabelSetItem.state == "todo")) or 0
+def to_label(set_id: str, release_id: str) -> Any:
+    """SQL: the set's images to run over: nobody got to them in the set, and they have no labels in ``release_id``
+    (where the set's labels go). A set made to check labels holds images with labels that are "todo" all the same."""
+    here = and_(ReleaseItem.item_id == LabelSetItem.item_id, ReleaseItem.release_id == release_id)
+    return (
+        select(LabelSetItem.item_id)
+        .join(ReleaseItem, here)
+        .where(LabelSetItem.set_id == set_id, LabelSetItem.state == "todo", ReleaseItem.state == "unlabelled")
+    )
+
+
+def _todo(db: Session, found: LabelSet, release: Release) -> int:
+    return db.scalar(select(func.count()).select_from(to_label(found.id, release.id).subquery())) or 0
+
+
+def unlabelled(db: Session, found: LabelSet) -> int:
+    """How many of the set's images 오토라벨 can run over now."""
+    release = labeling._open_release(db, found)
+    return _todo(db, found, release) if release is not None else 0
 
 
 def _job_of(db: Session, found: LabelSet) -> Job | None:
@@ -85,7 +105,7 @@ def choices(db: Session, set_id: str) -> dict[str, Any]:
     """The project's models that can label the set, the ones with an alias and the best first."""
     found = labeling.get_set(db, set_id)
     release = _open(db, found)
-    return {"todo": _todo(db, found), "keep": KEEP, "models": _models(db, found.project_id, release)}
+    return {"todo": _todo(db, found, release), "keep": KEEP, "models": _models(db, found.project_id, release)}
 
 
 def _models(db: Session, project_id: str, release: Release) -> list[dict[str, Any]]:
@@ -160,9 +180,9 @@ def start(
         raise ServiceError(400, "최소 확신도는 0보다 크고 1 이하여야 합니다.")
     if accept is not None and not keep <= accept <= 1:
         raise ServiceError(400, "자동 승인 확신도는 최소 확신도와 1 사이여야 합니다.")
-    todo = _todo(db, found)
+    todo = _todo(db, found, release)
     if not todo:
-        raise ServiceError(400, "이 묶음에는 아직 라벨링하지 않은 이미지가 없습니다.")
+        raise ServiceError(400, "이 묶음에는 라벨 안 한 이미지가 없습니다.")
     holder: Node = training.data_node(db, release.id)
     node, after = holder, None
     if node_id and node_id != holder.id:
@@ -210,9 +230,7 @@ def manifest(db: Session, node: Node, op: ModelJob, after: int = 0, limit: int =
     release = db.get(Release, op.release_id) if op.release_id else None
     if release is None:
         raise ServiceError(404, "오토라벨할 버전이 없어졌습니다.")
-    todo = select(LabelSetItem.item_id).where(
-        LabelSetItem.set_id == (op.params or {}).get("set_id"), LabelSetItem.state == "todo"
-    )
+    todo = to_label(str((op.params or {}).get("set_id") or ""), release.id)
     return training.release_manifest(db, node, release, after, limit, only=todo)
 
 
@@ -316,6 +334,7 @@ def status(db: Session, found: LabelSet) -> dict[str, Any] | None:
 
 RECENT = 4  # runs listed on a project's card
 SHOWN_SETS = 3  # sets waiting, listed on a project's card
+SHOWN_MODELS = 8  # registered models named on the first screen
 MAX_RUNS = 2000
 GOING = ("queued", "running")
 
@@ -366,6 +385,7 @@ def _rows(db: Session, settings: HubSettings, ops: list[ModelJob]) -> list[dict[
         out.append(
             {
                 "id": op.id,
+                "kind": "model",  # a registered model over a labeling set ("engine": see ``modules.run_rows``)
                 "job_id": op.job_id,
                 "status": state,
                 "error": (job.error or "")[:500] if job is not None and state == "failed" else None,
@@ -397,14 +417,24 @@ def _rows(db: Session, settings: HubSettings, ops: list[ModelJob]) -> list[dict[
     return out
 
 
-def runs(db: Session, settings: HubSettings, project_id: str = "", set_id: str = "") -> list[dict[str, Any]]:
-    """Every 오토라벨 run (of a project, of a set), newest first."""
-    return _rows(db, settings, _ops(db, project_id, set_id))
+def runs(
+    db: Session, settings: HubSettings, project_id: str = "", set_id: str = "", engines: bool = False
+) -> list[dict[str, Any]]:
+    """Every 오토라벨 run (of a project, of a set), newest first. ``engines``: those of installed labelers too."""
+    rows = _rows(db, settings, _ops(db, project_id, set_id))
+    if engines and not set_id:  # these run over a dataset, never over a set
+        rows += modules.run_rows(db, settings, project_id)
+        rows.sort(key=lambda r: r["created_at"] or "", reverse=True)
+    return rows
 
 
 def run_view(db: Session, settings: HubSettings, op_id: str) -> dict[str, Any]:
-    """One run on its own screen: the row, which code ran it and how much it logged."""
+    """One run on its own screen: the row, which code ran it and how much it logged. An installed labeler's: the row
+    and what it was asked; the rest comes from the labeler's own calls."""
     op = db.get(ModelJob, op_id)
+    if op is None and (run := db.get(ModuleRun, op_id)) is not None:
+        (row,) = modules.run_rows(db, settings, only=run)
+        return row
     if op is None or op.kind != "autolabel":
         raise ServiceError(404, "오토라벨 기록을 찾을 수 없습니다.")
     (row,) = _rows(db, settings, [op])
@@ -418,33 +448,52 @@ def run_view(db: Session, settings: HubSettings, op_id: str) -> dict[str, Any]:
     }
 
 
-def _waiting(db: Session) -> dict[str, int]:
-    """Each set's images nobody labelled yet."""
-    return dict(
-        db.execute(
-            select(LabelSetItem.set_id, func.count()).where(LabelSetItem.state == "todo").group_by(LabelSetItem.set_id)
-        ).all()
-    )
+def _waiting(db: Session, project_id: str = "") -> dict[str, int]:
+    """Each set's images to run over (``to_label``); sets without any are not there."""
+    query = select(LabelSet.id, LabelSet.dataset_id)
+    if project_id:
+        query = query.where(LabelSet.project_id == project_id)
+    of_dataset: dict[str, list[str]] = {}
+    for set_id, dataset_id in db.execute(query):
+        of_dataset.setdefault(dataset_id, []).append(set_id)
+    found: dict[str, int] = {}
+    for dataset_id, set_ids in of_dataset.items():
+        release = drafts.draft_of(db, dataset_id) or drafts.latest_ready(db, dataset_id)
+        if release is None:
+            continue
+        here = and_(ReleaseItem.item_id == LabelSetItem.item_id, ReleaseItem.release_id == release.id)
+        rows = db.execute(
+            select(LabelSetItem.set_id, func.count())
+            .join(ReleaseItem, here)
+            .where(LabelSetItem.set_id.in_(set_ids), LabelSetItem.state == "todo", ReleaseItem.state == "unlabelled")
+            .group_by(LabelSetItem.set_id)
+        )
+        found.update(dict(rows.all()))
+    return found
 
 
 TOTALS = ("runs", "going", "succeeded", "failed", "images", "labels", "accepted", "sets_waiting", "todo")
 
 
 def board(db: Session, settings: HubSettings) -> dict[str, Any]:
-    """오토라벨's first screen: the runs going on now, then each project: its runs and what came of them, the sets
-    with images still to label, and how many of its models can label."""
+    """오토라벨's first screen: the runs going on now (of registered models and of installed labelers), the registered
+    models that can label, then each project: its runs and what came of them, the sets with images without labels, and
+    how many of its models can label."""
     tasks = catalog.project_tasks(db)
     projects = {p.id: p for p in db.scalars(select(Project).where(Project.deleted_at.is_(None)).order_by(Project.name))}
-    rows = [r for r in _rows(db, settings, _ops(db)) if r["project"] and r["project"]["id"] in projects]
+    rows = [r for r in runs(db, settings, engines=True) if r["project"] and r["project"]["id"] in projects]
     todo = _waiting(db)
     sets: dict[str, list[LabelSet]] = {}
     for found in db.scalars(select(LabelSet).order_by(LabelSet.created_at.desc())):
         if found.project_id in projects:
             sets.setdefault(found.project_id, []).append(found)
     able: Counter = Counter()
-    for model in db.scalars(select(ModelVersion).where(ModelVersion.deleted_at.is_(None))):
+    named = []
+    newest = select(ModelVersion).where(ModelVersion.deleted_at.is_(None)).order_by(ModelVersion.created_at.desc())
+    for model in db.scalars(newest):
         if model.project_id in projects and modelops.autolabels(db, model):
             able[model.project_id] += 1
+            named.append({"id": model.id, "name": model.name, "version": model.version, "project": model.project_id})
     names = {d.id: d.name for d in db.scalars(select(Dataset).where(Dataset.project_id.in_(list(projects))))}
     cards = []
     totals: Counter = Counter()
@@ -488,16 +537,17 @@ def board(db: Session, settings: HubSettings) -> dict[str, Any]:
     cards.sort(key=lambda c: c["last_at"] or "", reverse=True)
     return {
         "going": [r for r in rows if r["status"] in GOING],
+        "models": {"total": len(named), "newest": named[:SHOWN_MODELS]},
         "projects": cards,
         "totals": {k: totals[k] for k in TOTALS},
     }
 
 
 def targets(db: Session, project_id: str) -> dict[str, Any]:
-    """What a project's 오토라벨 can run over: its labeling sets (with the images nobody labelled yet), and each
-    dataset's images where labels go now (its work in progress, else its newest version), counted by split and
-    label state, to make a set of first."""
-    todo = _waiting(db)
+    """What a project's 오토라벨 can run over: its labeling sets that have images without labels, and each dataset's
+    images where labels go now (its work in progress, else its newest version), counted by split and label state, to
+    make a set of first."""
+    todo = _waiting(db, project_id)
     sizes = dict(
         db.execute(
             select(LabelSetItem.set_id, func.count())
@@ -508,6 +558,8 @@ def targets(db: Session, project_id: str) -> dict[str, Any]:
     )
     sets = []
     for found in db.scalars(select(LabelSet).where(LabelSet.project_id == project_id).order_by(LabelSet.created_at.desc())):
+        if not todo.get(found.id):
+            continue
         dataset = db.get(Dataset, found.dataset_id)
         sets.append(
             {
@@ -515,7 +567,7 @@ def targets(db: Session, project_id: str) -> dict[str, Any]:
                 "name": found.name,
                 "dataset": {"id": dataset.id, "name": dataset.name} if dataset else None,
                 "review": found.review,
-                "todo": todo.get(found.id, 0),
+                "todo": todo[found.id],
                 "items": sizes.get(found.id, 0),
                 "autolabel": status(db, found),
             }
@@ -557,8 +609,7 @@ def _servers(db: Session, settings: HubSettings, release: Release, set_id: str =
     have = transfers.holders(db, release.id)
     assigned = resources.assignments(db)
     # what a server without the images receives: the set's images still to label (a dataset's: its version's)
-    only = select(LabelSetItem.item_id).where(LabelSetItem.set_id == set_id, LabelSetItem.state == "todo")
-    items, size = transfers.release_bytes(db, release.id, only if set_id else None)
+    items, size = transfers.release_bytes(db, release.id, to_label(set_id, release.id) if set_id else None)
     found = []
     for node in db.scalars(select(Node).where(Node.enabled.is_(True)).order_by(Node.name)):
         why: list[str] = []
@@ -613,7 +664,8 @@ def offer(db: Session, settings: HubSettings, set_id: str = "", release_id: str 
     server it runs on."""
     if set_id:
         found = labeling.get_set(db, set_id)
-        release, project_id, todo = _open(db, found), found.project_id, _todo(db, found)
+        release, project_id = _open(db, found), found.project_id
+        todo = _todo(db, found, release)
     else:
         release = catalog.get_release(db, release_id)
         _, why = drafts.edit_place(db, release)

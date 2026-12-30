@@ -321,6 +321,53 @@ def test_install_describe_run_decide_apply_remove_and_install_again(hub, release
     assert call(hub, "runs.images", id=run_id, offset=0, limit=9, filter="all")["total"] == 8
 
 
+def test_the_autolabel_screen_names_the_models_and_lists_the_runs_beside_the_others(hub, release):  # noqa: F811
+    """What the screen shows of a labeler comes from what is known: looking starts nothing on a server."""
+    project = release["project_id"]
+    engines = lambda: hub.get("/api/autolabel/engines").json()  # noqa: E731
+    jobs = lambda: [j for j in hub.get("/api/jobs?limit=50").json() if j["type"] == "module.run"]  # noqa: E731
+    assert engines() == [] and hub.get("/api/autolabel/runs", params={"engines": True}).json() == []
+    install(hub)
+    (known,) = engines()
+    assert (known["name"], known["title"], known["models"], known["current"]) == (NAME, "가짜 라벨러", [], False)
+    assert known["servers"] == [] and known["asking"] == [] and jobs() == []
+    assert known["environment"] == {"packages": 0, "torch": False}
+
+    call(hub, "module.describe", server=hub.node_id)
+    until(lambda: call(hub, "module.describe", server=hub.node_id), lambda d: d["state"] != "running")
+    (known,) = engines()
+    assert [(m["name"], m["kind"]) for m in known["models"]] == [("Boxes", "fixed"), ("Words", "text")]
+    assert known["current"] and known["servers"] == [hub.node_id] and known["settings"][0]["key"] == "act"
+    assert known["ready"] == {hub.node_id: ["boxes", "words"]}
+    # a newer file: what the earlier one said is shown until a server is asked again
+    install(hub, bundle({'"1.0.0"': '"1.1.0"'}))
+    (known,) = engines()
+    assert len(known["models"]) == 2 and not known["current"] and known["servers"] == [] and len(jobs()) == 1
+
+    # ---- its run: in the project's list only when asked for, on the first screen, and by its address
+    run_id = start(hub, release["id"], compare=KEEP)
+    assert ended(hub, run_id)["state"] == "done"
+    assert hub.get("/api/autolabel/runs", params={"project_id": project}).json() == []
+    (row,) = hub.get("/api/autolabel/runs", params={"project_id": project, "engines": True}).json()
+    assert (row["id"], row["kind"], row["status"], row["models"]) == (run_id, "engine", "succeeded", ["Boxes"])
+    assert row["module"] == {"name": NAME, "title": "가짜 라벨러", "enabled": True} and row["labels"] == ["car", "person"]
+    assert row["dataset"]["name"] == "street" and row["result"]["images"] == 8 and row["started_by"] == "admin"
+    assert (row["node_name"], row["gpus"], row["compare"], row["applied"]) == ("train-node", 0, "add", 0)
+    assert hub.get("/api/autolabel/runs", params={"project_id": "nope", "engines": True}).json() == []
+    assert hub.get(f"/api/autolabel/runs/{run_id}").json() == row
+    board = hub.get("/api/autolabel/board").json()
+    (card,) = [c for c in board["projects"] if c["project"]["id"] == project]
+    assert (card["runs"], card["succeeded"], card["images"]) == (1, 1, 8) and card["recent"] == [row]
+    assert card["labels"] == row["result"]["labels"] and board["models"] == {"total": 0, "newest": []}
+
+    # ---- switched off, then out: its models go, its run stays in the records
+    hub.patch(f"/api/modules/{NAME}", json={"enabled": False}).raise_for_status()
+    assert engines() == [] and not hub.get(f"/api/autolabel/runs/{run_id}").json()["module"]["enabled"]
+    hub.delete(f"/api/modules/{NAME}").raise_for_status()
+    left = hub.get(f"/api/autolabel/runs/{run_id}").json()
+    assert left["module"] == {"name": NAME, "title": NAME, "enabled": False} and left["result"] == row["result"]
+
+
 def test_a_name_the_dataset_lacks_and_labels_people_fixed(hub, release):  # noqa: F811
     install(hub)
     # ---- names the dataset does not have: said by name, and a version is the way

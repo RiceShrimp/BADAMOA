@@ -188,7 +188,7 @@ def test_downloads_are_told_apart_and_jobs_say_what_they_are(hub, release):  # n
     told = lambda r: (r["progress"] or {}).get("total") or r["state"] == "failed"  # noqa: E731
     seen = until(lambda: call(hub, "runs.get", id=run_id), told)
     assert seen["progress"] == {"stage": "detect", "model": "boxes", "done": 70, "total": 3277, "download": True}
-    assert hub.get(f"/api/jobs/{seen['job']}").json()["title"] == "가짜 라벨러 · 시험 download"
+    assert hub.get(f"/api/jobs/{seen['job']}").json()["title"] == "오토라벨 · 시험 download"
     assert ended(hub, run_id)["state"] == "done"
 
 

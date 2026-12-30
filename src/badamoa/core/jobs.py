@@ -237,7 +237,7 @@ BUILTIN_JOB_TYPES: dict[str, JobTypeSpec] = {
         ),
         JobTypeSpec(
             type="module.run",
-            title="모듈 작업",
+            title="설치한 모델로 오토라벨",
             description="설치한 모듈을 서버에서 돌립니다: 할 수 있는 것을 묻거나(describe), 버전의 이미지에 돌립니다(run).",
             hidden=True,
             params_schema={

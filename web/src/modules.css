@@ -1,16 +1,4 @@
-/* ---- modules: their tabs on 오토라벨, their page in a frame, installing them ---- */
-
-.module-tabs {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-.module-tabs .tabs {
-  flex: 1;
-  margin-bottom: 0;
-}
+/* ---- 설정 → 모듈: looking after them, their own page in a frame, and installing one (also on 오토라벨) ---- */
 
 /* a module's page takes the whole width and the height left under the top bar and the tabs */
 .content:has(.module-frame) {
@@ -23,7 +11,7 @@
 }
 .module-frame {
   width: 100%;
-  height: calc(100vh - 170px);
+  height: calc(100vh - 262px);
   min-height: 480px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -44,17 +32,10 @@
 .module-panel .notice {
   margin: 0 16px 12px;
 }
-.modal .module-panel {
-  border: 0;
-  box-shadow: none;
-}
-.modal .module-panel h3 {
-  display: none; /* the dialog's title says it */
-}
 .module-sending {
   display: grid;
   gap: 4px;
-  padding: 0 16px 12px;
+  padding: 0;
 }
 .module-sending progress {
   width: 100%;
@@ -87,37 +68,6 @@
   gap: 8px;
 }
 
-/* the plain screen of a module without a page */
-.module-run {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  text-align: left;
-}
-.module-run-view {
-  flex-basis: 100%;
-  display: grid;
-  gap: 10px;
-}
-.module-start {
-  display: grid;
-  gap: 12px;
-}
-.module-start fieldset {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 16px;
-  margin: 0;
-  padding: 8px 12px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-.module-start legend {
-  padding: 0 4px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
-}
 .card > .module-row:first-child {
   border-top: 0;
 }
@@ -132,5 +82,53 @@
   flex: 1;
 }
 .module-missing > button {
+  flex: none;
+}
+.module-source code {
+  overflow-wrap: anywhere;
+}
+.module-row-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* installing one: from a file or an address */
+.module-install {
+  display: grid;
+  gap: 14px;
+}
+.module-install p,
+.module-install .error,
+.module-install .notice {
+  margin: 0;
+}
+.module-drop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 92px;
+  padding: 16px;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface-2);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.module-drop.over {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.module-address {
+  overflow-wrap: anywhere;
+}
+.module-inner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.module-inner > button {
   flex: none;
 }

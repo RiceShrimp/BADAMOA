@@ -141,6 +141,15 @@ def env_dir(home: Path, requirements: list[str], python: str, torch: bool) -> Pa
     return where.envs / name
 
 
+def is_ready(home: Path, spec: dict[str, Any]) -> bool:
+    """Whether the environment a spec asks for is here already (one that needs nothing always is)."""
+    requirements = list(spec.get("requirements") or [])
+    if not requirements or spec.get("kind") in ("docker", "python"):
+        return True
+    env = env_dir(home, requirements, spec.get("python") or "3.12", bool(spec.get("torch")))
+    return (env / "badamoa-env.json").is_file()
+
+
 def python_of(env: Path) -> Path:
     return env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 

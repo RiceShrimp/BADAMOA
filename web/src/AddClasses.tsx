@@ -102,7 +102,7 @@ export function NoClasses({ release, onAdd }: { release: ReleaseInfo; onAdd: () 
       <span>
         <strong>클래스가 없어 아직 라벨을 달 수 없습니다.</strong>{" "}
         {release.fixable
-          ? "찾을 것의 이름을 더하세요. 오토라벨 모듈의 결과를 새 버전으로 만들면 그 라벨 이름이 클래스가 됩니다."
+          ? "찾을 것의 이름을 더하세요. 오토라벨 결과를 새 버전으로 만들면 그 라벨 이름이 클래스가 됩니다."
           : "클래스는 최신 버전이나 작업 중에서 더합니다."}
       </span>
       {release.fixable && (
