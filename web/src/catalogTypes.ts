@@ -278,6 +278,13 @@ export interface Flagged {
   scores?: number[];
   ious?: number[];
   inside?: number[];
+  // 모델 박스가 더 맞는 라벨 (``fit``), by label: how sure (3 · 2 · 1), how far the worst side is off, which of ``names``
+  // draw the box alike, why it is set apart
+  level?: number[];
+  off?: number[];
+  who?: number[][];
+  names?: string[];
+  apart?: string[][];
   covers?: boolean[]; // the prediction takes in another labelled object too: no box to put in the label's place
 }
 

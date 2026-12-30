@@ -9,6 +9,7 @@ from sample_data import make_yolo
 from sqlalchemy import select
 from test_catalog import _import, hub  # noqa: F401  (the fixture)
 from test_e2e import INIT, _rpc
+from test_web_engine import node  # noqa: F401  (the fixture)
 
 from badamoa.hub import checks, fit
 from badamoa.hub.fit import HINT, LIKELY, SURE, Drawn, kind_of
@@ -404,3 +405,42 @@ def test_through_mcp(hub, looked_at):  # noqa: F811
     assert plan["images"] == 3
     done = call("refit_boxes", release_id=v1, suspect=first, level="32", dry_run=False)
     assert done["boxes"] == 3 and call("refit_boxes", release_id=v1, suspect=first, undo=done["run"])["images"] == 3
+
+
+def test_a_picture_says_which_sides_are_off(node):  # noqa: F811
+    said = node(
+        "modelBox.ts",
+        """
+        const box = (l, t, r, b) => [0, (l + r) / 2 / 1000, (t + b) / 2 / 500, (r - l) / 1000, (b - t) / 500];
+        return m.sidesOff(box(110, 95, 200, 200), box(100, 100, 200, 208), 1000, 500);
+        """,
+    )
+    assert said == ["왼쪽 10px 모자람", "위 5px 넘침", "아래 8px 모자람"]
+
+
+def test_older_ways_of_looking_and_lost_opinions_go_at_the_start(looked_at, hub):  # noqa: F811
+    from badamoa.hub.catalog_models import BoxFitImage, BoxFitLook, Release
+
+    v1, evaluate, database = looked_at["v1"], looked_at["evaluate"], looked_at["db"]
+    first = evaluate("one", "yolo11n", EVERY)
+    assert hub.get(f"/api/releases/{v1}/qa/fit", params={"suspect": first}).json()["images"] == 3
+    with database.session() as db:
+        fit.start(db)
+        assert db.scalar(select(BoxFitLook.id)) is not None  # nothing old: it stays
+        db.scalar(select(BoxFitLook)).key = "0:x"
+        db.flush()
+        fit.start(db)
+        assert db.scalar(select(BoxFitLook.id)) is None and db.scalar(select(BoxFitImage.item_id)) is None
+        db.commit()
+        # looked at ahead, in the background: the newest evaluation of the newest version
+        assert fit.fill_runs(db) and not fit.fill_runs(db)
+        assert fit.kept(db, db.get(Release, v1), first) == 3
+
+
+def test_what_a_labeler_found_there_already_is_no_opinion():
+    held = [[0, *CUT[1:]], [1, *GOOD[1:]], [0, *GOOD[1:]]]
+    row = {"labels": held, "by": ["original", "model", "model"], "scores": [None, 0.7, None]}
+    found = [{"kind": "shift", "label": 0, "box": GOOD[1:], "score": 0.9}, {"kind": "missing", "label": 1, "box": CUT[1:]}]
+    labels, scores = fit._by_labeler(json.dumps(row), json.dumps(found), ("a", "b"), {"a": 5, "b": 6})
+    assert labels == [[6, *GOOD[1:]], [5, *GOOD[1:]], [5, *GOOD[1:]]] and scores == [0.7, None, None]
+    assert fit._by_labeler(row, [], ("a", "x"), {"a": 5})[0] == [[5, *GOOD[1:]]]  # a class the dataset has not

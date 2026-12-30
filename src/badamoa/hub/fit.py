@@ -411,7 +411,10 @@ def ask(db: Session, release: Release, op_id: str, rule: dict[str, Any] | None =
     if not offered(db, release):
         raise ServiceError(400, "박스를 그리는 데이터셋(검출 · 포즈)에만 있는 검사입니다.")
     rule = {**checks.FIT_RULE, "box_iou": checks.DEFAULT_RULE["box_iou"], **(rule or {})}
-    basis, choices = _of_op(db, op), others(db, release, op)
+    seen = db.info.setdefault("fit.others", {})  # (a list asks several times over while it is put together)
+    if (release.id, op.id) not in seen:
+        seen[release.id, op.id] = others(db, release, op)
+    basis, choices = _of_op(db, op), seen[release.id, op.id]
     wanted = [i for i in str(rule.get("others") or "").split(",") if i]
     if not wanted:
         more = by_itself(basis, choices)
@@ -749,7 +752,7 @@ def summary(db: Session, release: Release, op_id: str, rule: dict[str, Any] | No
         "judging": judging,
         **(empty if judging else counts(db, asked)),
         "rule": {**{k: asked.rule[k] for k in checks.FIT_RULE}, "fit_levels": "".join(str(n) for n in asked.levels)},
-        "defaults": checks.FIT_RULE,
+        "defaults": {k: checks.FIT_RULE[k] for k in ("fit_conf", "fit_same", "fit_off")},
     }
 
 
@@ -782,7 +785,7 @@ def flagged(db: Session, asked: Asked, item_ids: list[int], classes: Iterable[in
     found = found_of(db, asked, None, item_ids, classes)
     out = {}
     for item_id, rows in found.items():
-        words = [f"{LEVEL_NAMES[r.level]} · 변 {r.off:.0%}" for r in rows[:3]]
+        more = f" 외 {len(rows) - 1}" if len(rows) > 1 else ""
         out[item_id] = {
             "boxes": [r.label for r in rows],
             "predicted": [[r.class_id, *r.box] for r in rows],
@@ -794,7 +797,8 @@ def flagged(db: Session, asked: Asked, item_ids: list[int], classes: Iterable[in
             "off": [r.off for r in rows],
             "who": [[n for n in range(len(asked.opinions)) if r.who >> n & 1] for r in rows],
             "apart": [reasons(r.apart) for r in rows],
-            "note": ", ".join(words) + (f" 외 {len(rows) - 3}" if len(rows) > 3 else ""),
+            "names": [o.name for o in asked.opinions],
+            "note": f"{LEVEL_NAMES[rows[0].level]} · {rows[0].off:.0%} 어긋남" + more,
         }
     return out
 

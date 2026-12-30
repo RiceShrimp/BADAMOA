@@ -32,6 +32,8 @@ import { LogTail } from "./Training";
 import { METRIC_LABEL, metric } from "./trainTypes";
 import { ListDownload } from "./ListDownload";
 import { TidyDialog, TidyRuns } from "./Tidy";
+import { type Trust, TrustTag } from "./TrustTag";
+import { FIT, FitBar, FitCard, FitSettings, useFit } from "./FitCheck";
 import { ConfirmDraft } from "./DraftBar";
 import { RUN_CHECKS, RUN_ORDER, type RunBasis } from "./RunFound";
 import type { RunCheck } from "./runFound";
@@ -178,7 +180,7 @@ interface EvalChoices {
 }
 
 /** What the grid shows: a rule, or one side of an evaluated model's view. */
-type Pick = { kind: "rule"; id: string } | { kind: "model"; mistake: Mistake | RunCheck };
+type Pick = { kind: "rule"; id: string } | { kind: "model"; mistake: Mistake | RunCheck | "fit" };
 /** A picked check as the Hub's ``picks`` take it: rule:duplicate, model:extra. */
 const pickKey = (p: Pick) => (p.kind === "rule" ? `rule:${p.id}` : `model:${p.mistake}`);
 
@@ -218,6 +220,7 @@ interface ReviewCard {
     missed: number;
     reclass?: number;
     shifted?: number;
+    fit?: number | null; // null: not looked at yet
   } | null;
 }
 
@@ -511,6 +514,11 @@ function ModelCheck({ evaluation: e }: { evaluation: ReviewCard["evaluation"] })
             </span>
           );
         })}
+        {e.fit != null && (
+          <span className={e.fit ? "" : "zero"} title={`${FIT.title}: ${FIT.hint}`}>
+            <strong className="num">{e.fit.toLocaleString()}</strong> {FIT.short}
+          </span>
+        )}
       </div>
     </div>
   );
@@ -672,6 +680,10 @@ function ReviewRelease({ releaseId, basis }: { releaseId: string; basis?: string
       );
     });
   }, [started, summary]);
+  // 모델 박스가 더 맞는 라벨: what other models say too of the images this evaluation saw (not for a run as the basis)
+  const hasFit = !byRun && Boolean(release) && !["classify", "segment"].includes(release?.task ?? "detect");
+  const fit = useFit(releaseId, op, hasFit && Boolean(summary?.evaluations.some((e) => e.id === op)), summary, () => void refreshItems());
+  const [fitting, setFitting] = useState(false); // its gear's dialog
   // The checks picked: one by a click, more with Ctrl (⌘) or Shift held. ``pick``: the first, for what one shows.
   const [picks, setPicks] = useState<Pick[]>([]);
   const pick = picks[0] ?? null;
@@ -688,7 +700,7 @@ function ReviewRelease({ releaseId, basis }: { releaseId: string; basis?: string
     setByRun(run);
     if (!run) setOnlyRun(false);
     setConfs(({ missed, shifted }) => ({ ...(missed != null && { missed }), ...(shifted != null && { shifted }) })); // a score means another thing to another model
-    setPicks((was) => was.filter((p) => p.kind === "rule" || (run ? p.mistake in RUN_CHECKS : p.mistake in MODEL)));
+    setPicks((was) => was.filter((p) => p.kind === "rule" || (run ? p.mistake in RUN_CHECKS : p.mistake in MODEL || p.mistake === "fit")));
   };
   const { page, setPage, pageSize, setPageSize } = usePaging();
   const listTop = useRef<HTMLDivElement>(null); // the pager above the images: the one under them brings it back
@@ -731,6 +743,7 @@ function ReviewRelease({ releaseId, basis }: { releaseId: string; basis?: string
         params.set("suspect", op);
         if (byRun) runQuery(params, true);
         else confQuery(params);
+        if (picks.some((p) => p.kind === "model" && p.mistake === "fit")) fit.params(params);
       }
       if (rulesParam) params.set("rules", rulesParam);
     } else if (pick.kind === "rule") {
@@ -745,6 +758,7 @@ function ReviewRelease({ releaseId, basis }: { releaseId: string; basis?: string
       params.set("mistake", pick.mistake);
       if (byRun) runQuery(params, true);
       else confQuery(params);
+      if (pick.mistake === "fit") fit.params(params);
     }
     if (showLetBe && !multi) params.set("let_be", "true");
     for (const [key, value] of Object.entries(filter)) {
@@ -752,7 +766,7 @@ function ReviewRelease({ releaseId, basis }: { releaseId: string; basis?: string
       else if (value) params.set(key, key === "split" && value === "none" ? "" : value);
     }
     return params.toString();
-  }, [picks, op, byRun, onlyRun, doubt, showLetBe, filter, confs, withInside, ruleLimits]);
+  }, [picks, op, byRun, onlyRun, doubt, showLetBe, filter, confs, withInside, ruleLimits, fit.key]);
   useEffect(() => setPage(0), [query]);
   const { data: items, refresh: refreshItems } = usePolling(
     () => (query ? api<ItemPage>(`/releases/${releaseId}/items?${query}&offset=${page * pageSize}&limit=${pageSize}`) : Promise.resolve(null)),
@@ -778,15 +792,16 @@ function ReviewRelease({ releaseId, basis }: { releaseId: string; basis?: string
   const evaluation = byRun ? undefined : summary.evaluations.find((e) => e.id === op);
   const run = byRun ? summary.runs.find((r) => r.id === op) : undefined;
   const ran = byRun && summary.run?.id === op ? summary.run : null;
-  const wordsOf = (m: Mistake | RunCheck) => (byRun ? RUN_CHECKS[m] : MODEL[m as Mistake]);
+  const wordsOf = (m: Mistake | RunCheck | "fit") => (m === "fit" ? FIT : byRun ? RUN_CHECKS[m] : MODEL[m as Mistake]);
+  const byFit = !multi && pick?.kind === "model" && pick.mistake === "fit";
   const rule = pick?.kind === "rule" && !multi ? summary.checks.find((c) => c.id === pick.id) : undefined;
   const titleOf = (p: Pick) => (p.kind === "rule" ? (summary.checks.find((c) => c.id === p.id)?.title ?? p.id) : wordsOf(p.mistake).title);
   const titles: Record<string, string> = Object.fromEntries(picks.map((p) => [pickKey(p), titleOf(p)]));
   const title = picks.map(titleOf).join(" + ");
   // several checks: the images more than one found are listed once (100 + 100 with 20 in both: 180)
-  const countOf = (p: Pick) => (p.kind === "rule" ? (summary.checks.find((c) => c.id === p.id)?.images ?? 0) : ran ? ran.checks[p.mistake].images : (evaluation?.[p.mistake as Mistake] ?? 0));
+  const countOf = (p: Pick) => (p.kind === "rule" ? (summary.checks.find((c) => c.id === p.id)?.images ?? 0) : p.mistake === "fit" ? (fit.view?.images ?? 0) : ran ? ran.checks[p.mistake].images : (evaluation?.[p.mistake as Mistake] ?? 0));
   // what someone judged right for the check in view: listed apart
-  const letBeCount = multi ? 0 : rule ? rule.let_be : pick?.kind !== "model" ? 0 : ran ? ran.checks[pick.mistake].let_be : evaluation ? evaluation[`${pick.mistake as Mistake}_let_be`] : 0;
+  const letBeCount = multi ? 0 : rule ? rule.let_be : pick?.kind !== "model" ? 0 : pick.mistake === "fit" ? (fit.view?.let_be ?? 0) : ran ? ran.checks[pick.mistake].let_be : evaluation ? evaluation[`${pick.mistake as Mistake}_let_be`] : 0;
   const total = items?.total ?? 0;
   const overlap = multi && !narrowed && items ? Math.max(0, picks.reduce((n, p) => n + countOf(p), 0) - total) : 0;
   const pages = Math.max(1, Math.ceil(total / pageSize));
@@ -888,10 +903,24 @@ function ReviewRelease({ releaseId, basis }: { releaseId: string; basis?: string
       </button>
     );
   };
+  const fitCard = (
+    <FitCard
+      key="fit"
+      fit={fit}
+      active={isPicked({ kind: "model", mistake: "fit" })}
+      waiting={!evaluation}
+      going={going ? `${going.model ? `${going.model.name} v${going.model.version}` : "모델"} 평가 중 — 끝나면 셉니다` : ""}
+      onPick={(e) => (evaluation ? choose({ kind: "model", mistake: "fit" }, e) : !going && setChoosing(true))}
+      onGear={() => setFitting(true)}
+    />
+  );
   const groupCards = (g: Rule["group"]) =>
     byRun
       ? (["extra", "reclass", "missed", "shifted", "boxes"] as RunCheck[]).filter((c) => (c === "boxes" ? "boxes" : MODEL[c as Mistake].group) === g).map(runCard)
-      : (Object.keys(MODEL) as Mistake[]).filter((m) => MODEL[m].group === g).map(modelCard);
+      : [
+          ...(Object.keys(MODEL) as Mistake[]).filter((m) => MODEL[m].group === g).map(modelCard),
+          ...(hasFit && g === FIT.group ? [fitCard] : []),
+        ];
   // Every group's cards share rows: the columns are as tall as each other and their cards line up.
   const slots = Math.max(
     ...GROUPS.map((g) => summary.checks.filter((c) => c.group === g.id).length + groupCards(g.id).length),
@@ -1090,7 +1119,7 @@ function ReviewRelease({ releaseId, basis }: { releaseId: string; basis?: string
               {showLetBe && " · 문제 없음으로 둔 것"} <span className="muted">{total.toLocaleString()}장{narrowed ? " (거른 것)" : ""}</span>
               {overlap > 0 && <span className="muted small"> · 여러 검사에 함께 걸린 {overlap.toLocaleString()}장은 한 번만</span>}
               {onlyRun && <span className="muted small"> · 이번 오토라벨만</span>}
-              {picks.some((p) => p.kind === "model") && evaluation?.model && (
+              {picks.some((p) => p.kind === "model") && !byFit && evaluation?.model && (
                 <span className="muted small model-of">
                   {" "}
                   · {evaluation.model.name} v{evaluation.model.version} 기준
@@ -1114,14 +1143,21 @@ function ReviewRelease({ releaseId, basis }: { releaseId: string; basis?: string
                 <Icon name="wand" size={13} /> 한 번에 정리
               </button>
             )}
+            {release.fixable && total > 0 && !showLetBe && byFit && (fit.view?.opinions.length ?? 0) > 1 && (
+              <button onClick={() => setTidying(true)} title="여러 모델이 같게 그린 박스로 라벨의 박스를 모두 바꿉니다. 먼저 미리 보여 줍니다">
+                <Icon name="wand" size={13} /> 한 번에 바꾸기
+              </button>
+            )}
             {release.fixable && total > 0 && !showLetBe && (
               <button onClick={() => setMaking(true)} title="찾은 이미지를 일감으로 나눠 사람에게 맡깁니다">
                 <Icon name="edit" size={13} /> 라벨링 묶음으로 만들기
               </button>
             )}
           </div>
-          {rule?.id === "duplicate" && (release.fixable || release.status === "draft") && (
+          {byFit && <FitBar fit={fit} onGear={() => setFitting(true)} />}
+          {(rule?.id === "duplicate" || byFit) && (release.fixable || release.status === "draft") && (
             <TidyRuns
+              kind={byFit ? "fit" : "duplicate"}
               releaseId={releaseId}
               inDraft={release.status === "draft"}
               nudge={tidied}
@@ -1268,8 +1304,10 @@ function ReviewRelease({ releaseId, basis }: { releaseId: string; basis?: string
           }}
         />
       )}
-      {tidying && rule?.id === "duplicate" && (
+      {fitting && fit.view && <FitSettings fit={fit} onClose={() => setFitting(false)} />}
+      {tidying && (rule?.id === "duplicate" || byFit) && (
         <TidyDialog
+          kind={byFit ? "fit" : "duplicate"}
           releaseId={releaseId}
           query={query}
           inDraft={release.status === "draft"}
@@ -1293,6 +1331,7 @@ function ReviewRelease({ releaseId, basis }: { releaseId: string; basis?: string
                 ? { check: pick.id, ...(onlyRun ? { suspect: op } : {}) }
                 : { suspect: op, mistake: pick.mistake }),
             ...Object.fromEntries([...new URLSearchParams(limitQuery)].filter(([k]) => k !== "basis")), // at the thresholds set here, as the list
+            ...(picks.some((p) => p.kind === "model" && p.mistake === "fit") ? fit.asked : {}),
           }}
           filtered={total}
           describe={title}
@@ -1546,9 +1585,6 @@ const bestWords = (b: NonNullable<Precision["best"]>) =>
 const SPARSE_NOTE =
   "평가할 때 라벨과 견준 값입니다. 라벨이 덜 달렸거나 박스가 많이 어긋난 데이터에서는 맞게 찾은 것도 틀린 것으로 세어 실제보다 낮게 나옵니다.";
 
-type Trust = "high" | "mid" | "low";
-const TRUST_WORDS: Record<Trust, string> = { high: "신뢰도 높음", mid: "신뢰도 보통", low: "신뢰도 낮음" };
-
 /**
  * How far a model card's findings can be trusted to be label mistakes, by its threshold: the surer the model must be
  * (라벨이 없는 물체, 클래스가 다를 수 있는 라벨: right 90% of the time just over it 높음, 70% 보통; where that is not known 0.9
@@ -1585,15 +1621,6 @@ function trustOf(
     low: `모델이 ${v}보다 확신한 것을 셉니다: 모델의 실수가 많이 섞입니다`,
   }[level];
   return { level, why };
-}
-
-/** 신뢰도 높음 · 보통 · 낮음 on a 검수 card: how likely what it found are label mistakes. */
-function TrustTag({ level, why }: { level: Trust; why: string }) {
-  return (
-    <span className={`tag trust-tag trust-${level}`} title={why}>
-      {TRUST_WORDS[level]}
-    </span>
-  );
 }
 
 const CONF_WORDS: Record<ConfKind, { title: string; what: string; of: string; min: number; max: number; shown: (v: number) => string }> = {

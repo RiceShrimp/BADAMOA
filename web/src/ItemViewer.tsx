@@ -36,7 +36,8 @@ import { NO_CLASS, PLACE_COLOR, PLACE_NAME, Places, isPlace, labelsOf, placeChan
 import { withWa } from "./josa";
 import { CHANGE_LABEL, diffLabels } from "./labelDiff";
 import { heldBy, keyOf, typingIn } from "./keys";
-import { type Offer, allOffers, firstOffers, hasIt, offersOf, withBox } from "./modelBox";
+import { type FitFound, FitLines, FitTag, fitFound } from "./FitCheck";
+import { type Offer, allOffers, firstOffers, hasIt, offersOf, sidesOff, withBox } from "./modelBox";
 import { type RunBasis, RunFound } from "./RunFound";
 import { useRunFound } from "./useRunFound";
 import { leaving } from "./leave";
@@ -80,7 +81,7 @@ interface Props {
 /** What one check found on the image: labels (indices into this version's labels) or the model's own boxes. */
 type QaGroup = { key: string; check: string; title: string } & Flagged;
 /** 박스가 어긋난 라벨: a label and the model's box of the same object. */
-type BoxPair = { key: string; i: number; b: number[]; score: number; iou: number; inside: number; covers: boolean; open: boolean; n: number };
+type BoxPair = { key: string; i: number; b: number[]; score: number; iou: number; inside: number; covers: boolean; open: boolean; n: number; fit?: FitFound };
 
 export interface LabelingMode {
   setId: string;
@@ -103,7 +104,8 @@ interface Saved {
 
 /** Where a label revision came from, in words: "import:coco v1" → "가져오기 · coco v1". */
 function sourceLabel(source: string): string {
-  if (source.startsWith("tidy:")) return `겹친 박스 한 번에 정리 · ${source.slice(5, source.lastIndexOf(":"))}`;
+  if (source.startsWith("tidy:"))
+    return `${source.includes(":fit-") ? "모델 박스로 한 번에 바꿈" : "겹친 박스 한 번에 정리"} · ${source.slice(5, source.lastIndexOf(":"))}`;
   const [kind, ...rest] = source.split(":");
   const what = rest.join(":");
   const words: Record<string, string> = {
@@ -1306,7 +1308,9 @@ export function ItemViewer({
         const pairs: BoxPair[] = group.boxes.map((i, j) => ({
           key: `${group.key}:b:${i}`,
           i,
-          b: group.predicted?.[j] ?? [],
+          // (several models' box is a box only: a pose keeps the keypoints the label has)
+          b: group.level ? [...(group.predicted?.[j] ?? []), ...(foundOn.boxes[i]?.slice(5) ?? [])] : (group.predicted?.[j] ?? []),
+          fit: fitFound(group, j),
           score: group.scores?.[j] ?? 0,
           iou: group.ious?.[j] ?? 0,
           inside: group.inside?.[j] ?? 0,
@@ -1623,9 +1627,18 @@ export function ItemViewer({
   // over the image, in their order
   const shownLabels = shownRevision?.boxes ?? [];
   const canFix = Boolean(item?.edit.allowed && shapes) && (editing || (revision != null && (revision.id === item?.revision_id || revision.id === item?.edit.revision_id)));
+  // the box several models draw alike is the one a label takes, wherever it is taken from
+  const fitOffers: Offer[] = numbered.flatMap(({ pairs }) =>
+    pairs.flatMap((p) => {
+      const at = p.fit ? shownAt(p.i) : -1;
+      const label = shownLabels[at];
+      return label ? [{ at, box: p.b, score: p.score, who: p.fit!.who.join(" · "), over: iou(label, p.b), covers: p.covers || p.fit!.apart.length > 0 }] : [];
+    }),
+  );
   const offers = canFix
     ? firstOffers([
         editing || revision?.id === found.revision ? found.offers : [],
+        fitOffers,
         ...[...overlays.map(({ run: r }) => r), ...(runs ?? []).filter((r) => r.op_id === atHand && !shownRuns.includes(r.op_id))].map((r) =>
           offersOf(
             { who: r.model ? `${r.model.name} v${r.model.version}` : "모델", labels: r.labels ?? [], scores: r.scores ?? [], pairs: r.pairs ?? [] },
@@ -1674,6 +1687,12 @@ export function ItemViewer({
     const j = foundOn.boxes.findIndex((_, i) => shownAt(i) === o.at);
     const first = j >= 0 ? foundOn.boxes[j] : null;
     return first && iou(first, o.box) < 0.99 ? [label[0], ...first.slice(1)] : null;
+  };
+  /** From a check's rows: the several models' box like any other offer, so M gives the old box back. */
+  const takeFound = (pairs: BoxPair[]) => {
+    const list = fitOffers.filter((o) => pairs.some((p) => p.fit && shownAt(p.i) === o.at));
+    if (list.length) takeModelBoxes(list);
+    else takeBoxes(pairs);
   };
   const toggleBox = (at: number | null) => {
     const o = at == null ? undefined : offers.get(at);
@@ -1967,19 +1986,19 @@ export function ItemViewer({
                             if (editing) select(at);
                             else setFocusBox(focusBox === at ? null : at);
                           }}
-                          title={`라벨 ${sized(b)} · 모델 ${sized(p.b)} (${Math.round(p.score * 100)}%) · 겹침 ${p.iou.toFixed(2)}`}
+                          title={`라벨 ${sized(b)} · 모델 ${sized(p.b)} (${Math.round(p.score * 100)}%)${p.fit ? `\n${p.fit.who.join(" · ")}` : ` · 겹침 ${p.iou.toFixed(2)}`}`}
                         >
                           <span className="qa-number">{p.n}</span>
                           <i className="class-dot" style={{ background: colorOf(b[0]) }} />
                           <strong>{className(b[0])}</strong>
-                          <span className="muted small">겹침 {p.iou.toFixed(2)}</span>
+                          {p.fit ? <FitTag found={p.fit} /> : <span className="muted small">겹침 {p.iou.toFixed(2)}</span>}
                           {item.edit.allowed && (
                             <button
                               className="small qa-swap"
                               disabled={!p.open}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                takeBoxes([p]);
+                                takeFound([p]);
                               }}
                               title="이 라벨의 박스를 모델이 그린 박스로 바꿉니다 (클래스는 그대로)"
                             >
@@ -1987,7 +2006,8 @@ export function ItemViewer({
                             </button>
                           )}
                           {frameEye(p.key, p.n)}
-                          {p.covers && (
+                          {p.fit && p.open && <FitLines found={p.fit} sides={sidesOff(b, p.b, w, h)} />}
+                          {p.covers && !p.fit && (
                             <span className="small qa-inside qa-covers">
                               모델 박스가 라벨이 있는 옆 물체까지 덮음: 둘을 하나로 본 것일 수 있어 한 번에 바꿀 때는 뺌
                             </span>
@@ -2006,9 +2026,9 @@ export function ItemViewer({
                 {item.edit.allowed &&
                   (() => {
                     // those not changed yet, without the rows turned off by their eye and boxes around two objects
-                    const left = pairs.filter((p) => p.open && !p.covers && !framesOff.has(p.key));
+                    const left = pairs.filter((p) => p.open && !p.covers && !p.fit?.apart.length && !framesOff.has(p.key));
                     return left.length > 1 ? (
-                      <button className="link small" onClick={() => takeBoxes(left)} title="눈으로 끈 줄과, 모델 박스가 옆 물체까지 덮은 줄은 바꾸지 않습니다">
+                      <button className="link small" onClick={() => takeFound(left)} title="눈으로 끈 줄과, 모델 박스가 옆 물체까지 덮거나 따로 둔 줄은 바꾸지 않습니다">
                         {left.length < pairs.length ? `${left.length}개를 한 번에` : `${left.length}개 모두`} 모델 박스로
                       </button>
                     ) : null;

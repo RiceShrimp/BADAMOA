@@ -69,3 +69,13 @@ export const withBox = (label: number[], o: { box: number[] }) => [label[0], ...
 
 /** Those one press takes together: not the boxes around two objects, nor what the label has already. */
 export const allOffers = (offers: Iterable<Offer>, off: (at: number) => boolean) => [...offers].filter((o) => !o.covers && !hasIt(o) && !off(o.at));
+
+/** How far each side of a label is from the models' box, in pixels: which way it is wrong. */
+export function sidesOff(label: number[], model: number[], w: number, h: number): string[] {
+  const edges = (b: number[]) => [(b[1] - b[3] / 2) * w, (b[2] - b[4] / 2) * h, (b[1] + b[3] / 2) * w, (b[2] + b[4] / 2) * h];
+  const [mine, theirs] = [edges(label), edges(model)];
+  return ["왼쪽", "위", "오른쪽", "아래"].flatMap((name, n) => {
+    const out = Math.round((mine[n] - theirs[n]) * (n < 2 ? -1 : 1)); // over 0: the label reaches further out
+    return Math.abs(out) < 1 ? [] : [`${name} ${Math.abs(out)}px ${out > 0 ? "넘침" : "모자람"}`];
+  });
+}
