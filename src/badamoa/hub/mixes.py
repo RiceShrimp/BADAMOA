@@ -1,11 +1,13 @@
-"""학습 재료: a version put together from several datasets by a rule — which of their versions, how many images of
-each at most, how many of one camera at most — instead of whole (``catalog.new_release`` changes or merges whole
-versions). The rule is kept with the version (``Release.recipe``) with what came of it, and is applied again once the
-labels were fixed or images came in: on each dataset's newest version, unless a version was named.
+"""학습 데이터 고르기: a version put together from several datasets by a rule — which of their versions, how many images
+of each (a number or a share of what there is), picked at random or evenly over cameras, sites, folders or label
+sources — instead of whole (``catalog.new_release`` changes or merges whole versions). The rule is kept with the version
+(``Release.recipe``) with what came of it, and is applied again once the labels were fixed or images came in: on each
+dataset's newest version, unless a version was named.
 
 The same images are picked every time. Their order is a hash of the seed and the image's content, so labels changing
-does not move them, and images joining a dataset take the place of few. A camera's images are taken in that order
-too, one from each camera before a second from any, so a limit falls evenly on them.
+does not move them, and images joining a dataset take the place of few. Picked evenly over groups (``pick`` of the
+rule: ``PICKS``), a group's images are taken in that order too, one from each before a second from any. A rule that says
+nothing of it was made when there was only one way, evenly over cameras, and is still applied that way.
 
 What a source holds back for measuring stays out of training: images in val or test of any source's version are never
 picked for train, whichever dataset they are in.
@@ -21,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import posixpath
 from collections import Counter
 from dataclasses import dataclass
 from typing import Any
@@ -32,6 +35,7 @@ from badamoa.core import tasks as task_names
 
 from . import catalog, services
 from .catalog_models import Dataset, Item, LabelRevision, LabelSpace, MixFix, Release, ReleaseItem, StorageLocation
+from .config import HubSettings
 from .db import iso
 from .models import Node, User
 from .services import ServiceError
@@ -42,8 +46,13 @@ FILTERS = ("split", "state", "class_id", "site", "camera", "label_source", "q", 
 # what is taken of a source unless said otherwise: its split → the version's ("": of no split, for training).
 # Its test images are for measuring: left out, and said.
 TAKES = {"train": "train", "val": "val", "": ""}
-# image, hash, camera, label revision, state, labels, where it is kept
-Row = tuple[int, str, str, int, str, int, str]
+# how the images of a source are picked: any of them, or evenly over the groups they are in
+PICKS = ("random", "camera", "site", "folder", "label_source")
+GROUP_WORDS = {"camera": "카메라", "site": "사이트", "folder": "폴더", "label_source": "라벨 출처"}
+LIMITS = ("images", "share", "per_group", "per_camera")
+# image, hash, camera, label revision, state, labels, where it is kept, the group it is picked by
+Row = tuple[int, str, str, int, str, int, str, str]
+SAMPLED = 12  # picked images shown before a version is made
 # Labels fixed in the mix itself: into the datasets they belong to, and the new version · only the new version · neither
 EDITS = ("sources", "keep", "drop")
 # … of an image that dataset changed as well: the mix's in the new version only · the dataset's · the mix's in both
@@ -51,8 +60,8 @@ OVERLAPS = ("here", "sources", "put")
 
 
 CANNOT = (
-    "이 데이터셋에서 라벨을 고친 {:,}장은 클래스 목록이 재료와 달라 재료의 라벨과 함께 쓸 수 없습니다. "
-    "재료에도 같은 클래스를 더해 버전으로 확정한 뒤 다시 하거나, 고친 라벨을 쓰지 않고 만드세요."
+    "이 데이터셋에서 라벨을 고친 {:,}장은 클래스 목록이 원래 데이터셋과 달라 함께 쓸 수 없습니다. "
+    "원래 데이터셋에도 같은 클래스를 더해 버전으로 확정한 뒤 다시 하거나, 고친 라벨을 쓰지 않고 만드세요."
 )
 
 
@@ -71,10 +80,46 @@ def _count(value: Any, what: str) -> int | None:
     return number or None
 
 
+def _share(value: Any) -> float | None:
+    """A share of what there is, as kept; all of it is no limit."""
+    if value is None or value == "":
+        return None
+    try:
+        share = -1.0 if isinstance(value, bool) else round(float(value), 6)
+    except (TypeError, ValueError):
+        share = -1.0
+    if not 0 < share <= 1:
+        raise ServiceError(400, "뽑을 비율(share)은 0보다 크고 1 이하여야 합니다 (30%는 0.3).")
+    return share if share < 1 else None
+
+
+def _limit(split: str, limit: Any, by: str | None) -> dict[str, Any]:
+    """What is taken at most of a split: so many images or a share of them, and so many of one group."""
+    if split not in SPLITS or not isinstance(limit, dict):
+        raise ServiceError(400, "limits는 {split: {images 또는 share, per_group}}입니다 (train · val · test).")
+    if unknown := set(limit) - set(LIMITS):
+        raise ServiceError(400, f"모르는 한도입니다: {', '.join(sorted(unknown))}. 쓸 수 있는 것: {', '.join(LIMITS)}")
+    kept = {
+        "images": _count(limit.get("images"), "최대 이미지 수"),
+        "share": _share(limit.get("share")),
+        "per_group": _count(limit.get("per_group"), "묶음마다 최대 이미지 수"),
+        "per_camera": _count(limit.get("per_camera"), "카메라마다 최대 이미지 수"),
+    }
+    if kept["images"] and kept["share"]:
+        raise ServiceError(400, "장수(images)와 비율(share)은 하나만 적으세요.")
+    if kept["per_group"] and kept["per_camera"]:
+        raise ServiceError(400, "per_group과 per_camera는 하나만 적으세요.")
+    if by == "random" and (kept["per_group"] or kept["per_camera"]):
+        raise ServiceError(400, "묶음마다 최대는 골고루 뽑을 때만 쓸 수 있습니다. pick에 묶음을 적으세요.")
+    if by not in (None, "random", "camera") and kept["per_camera"]:
+        raise ServiceError(400, "카메라가 아닌 묶음으로 뽑을 때는 per_camera 대신 per_group을 쓰세요.")
+    return {k: v for k, v in kept.items() if v}
+
+
 def clean(recipe: dict[str, Any]) -> dict[str, Any]:
     """The rule as kept: every setting in its place, nothing that is not known."""
     if not isinstance(recipe, dict) or not isinstance(recipe.get("sources"), list) or not recipe["sources"]:
-        raise ServiceError(400, "재료로 쓸 데이터셋을 하나 이상 고르세요.")
+        raise ServiceError(400, "학습 데이터로 쓸 데이터셋을 하나 이상 고르세요.")
     if len(recipe["sources"]) > MAX_SOURCES:
         raise ServiceError(400, f"데이터셋은 {MAX_SOURCES}개까지 고를 수 있습니다.")
     try:
@@ -85,8 +130,15 @@ def clean(recipe: dict[str, Any]) -> dict[str, Any]:
     seen: set[tuple[str, str]] = set()
     for source in recipe["sources"]:
         if not isinstance(source, dict) or not source.get("dataset"):
-            raise ServiceError(400, "재료마다 데이터셋(dataset)이 있어야 합니다.")
+            raise ServiceError(400, "sources마다 데이터셋(dataset)이 있어야 합니다.")
         one: dict[str, Any] = {"dataset": str(source["dataset"]), "release": str(source.get("release") or "")}
+        if stray := set(source) & set(LIMITS):  # it would be left out unsaid, and everything taken
+            raise ServiceError(400, f"{', '.join(sorted(stray))}은(는) limits 안에 적으세요 (예: limits.train).")
+        by = source.get("pick") or None
+        if by is not None and by not in PICKS:
+            raise ServiceError(400, f"pick은 {', '.join(PICKS)} 중 하나입니다.")
+        if by:
+            one["pick"] = by
         wanted = {k: v for k, v in (source.get("filter") or {}).items() if v not in (None, "", [])}
         if unknown := set(wanted) - set(FILTERS):
             raise ServiceError(400, f"모르는 거르기입니다: {', '.join(sorted(unknown))}")
@@ -97,18 +149,12 @@ def clean(recipe: dict[str, Any]) -> dict[str, Any]:
             if not isinstance(takes, dict) or not set(takes) <= {*SPLITS, ""} or not set(takes.values()) <= {*SPLITS, ""}:
                 raise ServiceError(400, "takes는 {가져올 split: 넣을 split}입니다 (train · val · test, 없으면 빈 글자).")
             if not takes:
-                raise ServiceError(400, "재료마다 가져올 split을 하나 이상 고르세요.")
+                raise ServiceError(400, "데이터셋마다 가져올 split을 하나 이상 고르세요.")
             if {k: v for k, v in sorted(takes.items())} != {k: v for k, v in sorted(TAKES.items())}:
                 one["takes"] = takes
         limits = {}
         for split, limit in (source.get("limits") or {}).items():
-            if split not in SPLITS or not isinstance(limit, dict):
-                raise ServiceError(400, "limits는 {split: {images, per_camera}}입니다 (train · val · test).")
-            kept = {
-                "images": _count(limit.get("images"), "최대 이미지 수"),
-                "per_camera": _count(limit.get("per_camera"), "카메라마다 최대 이미지 수"),
-            }
-            if kept := {k: v for k, v in kept.items() if v}:
+            if kept := _limit(split, limit, by):
                 limits[split] = kept
         if limits:
             one["limits"] = limits
@@ -194,6 +240,18 @@ def pick(
         allowed = fits
 
 
+def _group_column(by: str) -> Any:
+    """What tells the group an image is in, of the images of a version."""
+    if by == "label_source":
+        return select(LabelRevision.origin).where(LabelRevision.id == ReleaseItem.revision_id).scalar_subquery()
+    return {"camera": Item.camera, "site": Item.site, "folder": Item.rel_path}.get(by, literal(""))
+
+
+def _group(by: str, value: str | None) -> str:
+    """Its group ("" none known). An image straight in the dataset's folder is in a group too."""
+    return posixpath.dirname(value or "") or "." if by == "folder" else value or ""
+
+
 def _newest(db: Session, dataset_id: str) -> Release | None:
     from . import drafts  # noqa: PLC0415  (it loads the catalog)
 
@@ -249,6 +307,7 @@ class _Mix:
         self.datasets: list[Dataset] = []
         self.said: list[dict[str, Any]] = []
         self.chosen: dict[int, tuple[str, Row]] = {}
+        self.shown: list[list[int]] = []  # some of each source's picked images, to look at
         # each source's images its rule lets through (with their split there), and how many it does not
         self.found: list[tuple[list[tuple[Row, str]], Counter[str]]] = []
         # an image's labels are those of the first dataset of the rule that has it: (which, revision, state, labels)
@@ -269,7 +328,7 @@ class _Mix:
     def _find(self, project_id: str, source: dict[str, Any]) -> None:
         dataset = self.db.get(Dataset, source["dataset"])
         if dataset is None or dataset.project_id != project_id:
-            raise ServiceError(404, "재료의 데이터셋이 이 프로젝트에 없습니다. 지웠거나 다른 프로젝트로 옮겼습니다.")
+            raise ServiceError(404, "고른 데이터셋이 이 프로젝트에 없습니다. 지웠거나 다른 프로젝트로 옮겼습니다.")
         if source["release"]:
             release = catalog.get_release(self.db, source["release"])
             if release.dataset_id != dataset.id:
@@ -311,9 +370,10 @@ class _Mix:
         """Every source's images its rule lets through, and the labels each image has."""
         for n, (source, release) in enumerate(zip(self.recipe["sources"], self.releases, strict=True)):
             takes = source.get("takes", TAKES)
+            by = source.get("pick", "camera")
             query = catalog.matching(release.id, source.get("filter") or {}).with_only_columns(
                 ReleaseItem.item_id, Item.sha256, Item.camera, ReleaseItem.revision_id, ReleaseItem.state,
-                ReleaseItem.box_count, Item.location_id, ReleaseItem.split, maintain_column_froms=True,
+                ReleaseItem.box_count, Item.location_id, _group_column(by), ReleaseItem.split, maintain_column_froms=True,
             )  # fmt: skip
             left: Counter[str] = Counter()
             rows: list[tuple[Row, str]] = []
@@ -323,6 +383,7 @@ class _Mix:
                 elif row[4] == "unlabelled":
                     left["unlabelled"] += 1
                 else:
+                    row[7] = _group(by, row[7])
                     rows.append((tuple(row), split))
                     self.labels.setdefault(row[0], (n, row[3], row[4], row[5]))
             self.found.append((rows, left))
@@ -477,37 +538,38 @@ class _Mix:
             return [CANNOT.format(said["cannot"])]
         if self.edits == "drop":
             left = f"고친 라벨은 {said['version']}에 남습니다."
-            return [f"고친 라벨 {n('images')}을 쓰지 않고 재료의 라벨로 만듭니다. {left}"]
+            return [f"고친 라벨 {n('images')}을 쓰지 않고 원래 데이터셋의 라벨로 만듭니다. {left}"]
         out = []
         if self.edits == "keep":
-            out.append("고친 라벨을 새 버전에 그대로 쓰고, 재료에는 넣지 않습니다.")
+            out.append("고친 라벨을 새 버전에 그대로 쓰고, 원래 데이터셋에는 넣지 않습니다.")
         elif said["going"]:
             where = " · ".join(f"{d['name']} {d['images']:,}장" for d in said["datasets"])
-            out.append(f"고친 라벨을 재료의 작업 중에 넣습니다: {where}. 거기서 버전으로 확정하면 재료의 라벨이 됩니다.")
+            then = "거기서 버전으로 확정하면 그 데이터셋의 라벨이 됩니다."
+            out.append(f"고친 라벨을 원래 데이터셋의 작업 중에 넣습니다: {where}. {then}")
         if self.edits == "sources":
             if said["waiting"]:
-                then = "거기서 버전으로 확정하면 재료의 라벨이 됩니다."
-                out.append(f"{n('waiting')}은 이미 재료의 작업 중에 있습니다. {then}")
+                then = "거기서 버전으로 확정하면 그 데이터셋의 라벨이 됩니다."
+                out.append(f"{n('waiting')}은 이미 원래 데이터셋의 작업 중에 있습니다. {then}")
             if said["blocked"]:
                 why = " / ".join(f"{self.datasets[i].name}: {why}" for i, why in self.blocked.items())
-                out.append(f"{n('blocked')}은 지금 재료에 넣을 수 없어 이 데이터셋에만 둡니다. {why}")
+                out.append(f"{n('blocked')}은 지금 원래 데이터셋에 넣을 수 없어 이 데이터셋에만 둡니다. {why}")
             if said["kept"]:
-                why = "재료의 최신 버전에 이미 있거나 거기 없는 이미지라 재료에는 더 넣지 않습니다"
+                why = "원래 데이터셋의 최신 버전에 이미 있거나 거기 없는 이미지라 더 넣지 않습니다"
                 out.append(f"{n('kept')}은 {why}. 새 버전에는 고친 라벨을 씁니다.")
         if said["overlap"]:
             some = f" 예: {', '.join(said['overlap_examples'])}." if said["overlap_examples"] else ""
             then = {
-                "here": " 새 버전에는 여기서 고친 라벨을 쓰고, 재료의 라벨은 그대로 둡니다." if making
+                "here": " 새 버전에는 여기서 고친 라벨을 쓰고, 원래 데이터셋의 라벨은 그대로 둡니다." if making
                 else " 어느 쪽도 바꾸지 않습니다.",
-                "sources": " 재료의 라벨을 씁니다." if making else " 어느 쪽도 바꾸지 않습니다.",
-                "put": " 여기서 고친 라벨을 쓰고, 재료의 작업 중에도 넣습니다."
+                "sources": " 원래 데이터셋의 라벨을 씁니다." if making else " 어느 쪽도 바꾸지 않습니다.",
+                "put": " 여기서 고친 라벨을 쓰고, 원래 데이터셋의 작업 중에도 넣습니다."
                 if self.edits == "sources" else " 새 버전에는 여기서 고친 라벨을 씁니다.",
             }[self.overlaps]  # fmt: skip
-            out.append(f"{n('overlap')}은 재료에서도 그 뒤에 라벨이 바뀌어 겹칩니다.{some}{then}")
+            out.append(f"{n('overlap')}은 원래 데이터셋에서도 그 뒤에 라벨이 바뀌어 겹칩니다.{some}{then}")
             stuck = said["overlap"] + said["put"] - said["going"]
             if self.overlaps == "put" and self.edits == "sources" and stuck > 0:
                 why = " / ".join(f"{self.datasets[i].name}: {why}" for i, why in self.blocked.items())
-                out.append(f"그 가운데 {stuck:,}장은 지금 재료에 넣을 수 없습니다. {why}")
+                out.append(f"그 가운데 {stuck:,}장은 지금 원래 데이터셋에 넣을 수 없습니다. {why}")
         if said["left_out"]:
             then = "고친 라벨은 다음에도 기억합니다."
             out.append(f"고친 이미지 {n('left_out')}은 이번에 고르지 않아 새 버전에 없습니다. {then}")
@@ -536,12 +598,17 @@ class _Mix:
                 elif takes[split] in ("train", "") and split not in ("val", "test") and row[0] in held:
                     left["held_back"] += 1  # measured with somewhere: never trained on
                 else:
-                    pools.setdefault(takes[split], []).append((*row[:3], revision, state, count, row[6]))
+                    pools.setdefault(takes[split], []).append((*row[:3], revision, state, count, *row[6:]))
             earlier.update(row[0] for row, _ in found)
             taken: dict[str, int] = {}
             empty = 0  # of those for training, with nothing to find in them
             cameras: set[str] = set()
             nowhere = 0
+            by = source.get("pick", "camera")
+            known = {row[7] for rows in pools.values() for row in rows} - {""}
+            groups_taken: set[str] = set()
+            shown: list[int] = []
+            asked: dict[str, int] = {}  # more than could be taken: how many
             # images of no split are for training: one limit for both
             groups = [("train", ("train", "")), ("val", ("val",)), ("test", ("test",))]
             for limit_of, splits in groups:
@@ -552,16 +619,32 @@ class _Mix:
                 limit = (source.get("limits") or {}).get(limit_of) or {}
                 share = source.get("background") if limit_of == "train" else None
                 already = Counter(r[2] for split, r in self.chosen.values() if split in splits and r[2] in shared)
-                got = pick(rows, seed, limit.get("images"), limit.get("per_camera"), share, already)
+                images = limit.get("images")
+                if part := limit.get("share"):
+                    images = max(1, math.floor(part * len(rows) + 0.5))
+                most_of_one = limit.get("per_group") or limit.get("per_camera")
+                if by == "camera":
+                    got = pick(rows, seed, images, most_of_one, share, already)
+                else:  # by the group in the place of the camera
+                    whole = {row[0]: row for row in rows}
+                    grouped = [(*row[:2], row[7], *row[3:]) for row in rows]
+                    got = [whole[row[0]] for row in pick(grouped, seed, images, most_of_one, share)]
                 left["limit"] += len(rows) - len(got)
+                if images and len(got) < images:
+                    asked[limit_of] = images
                 for row in got:
                     self.chosen[row[0]] = (where[row[0]], row)
                     taken[where[row[0]]] = taken.get(where[row[0]], 0) + 1
                     cameras.add(row[2])
+                    groups_taken.add(row[7])
                 if limit_of == "train":
                     empty = sum(row[4] == "background" for row in got)
-                if limit.get("per_camera"):
-                    nowhere += sum(not row[2] for row in got)
+                if limit_of == "train" or not shown:
+                    shown = [row[0] for row in got[:SAMPLED]]
+                if most_of_one:
+                    nowhere += sum(not row[7] for row in got)
+            self.shown.append(shown)
+            films = ((release.stats or {}).get("frames") or {}).get("videos") or 0
             pool = {split: len(rows) for split, rows in pools.items()}
             self.said.append(
                 {
@@ -574,7 +657,14 @@ class _Mix:
                     "taken": taken,
                     "background": empty,
                     "cameras": len(cameras - {""}),
-                    **({"no_camera": nowhere} if nowhere else {}),  # not held to the limit of a camera
+                    # its "cameras" are the videos the images were taken from
+                    **({"films": True} if films and films >= len((release.stats or {}).get("cameras") or []) else {}),
+                    # how they were picked (of images in no group known: at random) and over how many groups
+                    "pick": by if known else "random",
+                    **({"groups": len(groups_taken - {""})} if known else {}),
+                    # not held to the limit of a camera (or group), being of none known
+                    **({"no_camera" if by == "camera" else "no_group": nowhere} if nowhere else {}),
+                    **({"asked": asked} if asked else {}),
                     "left": {k: v for k, v in left.items() if v},
                 }
             )
@@ -592,6 +682,28 @@ class _Mix:
         background = {"images": sum(row[4] == "background" for row in train), "of": len(train)}
         return {**counts, "background": background, "sources": self.said}
 
+    def sample(self, settings: HubSettings) -> list[dict[str, Any]]:
+        """A few of the picked images with their thumbnails, some of every source."""
+        ids = [i for shown in self.shown for i in shown]
+        items: dict[int, Item] = {}
+        for start in range(0, len(ids), 900):
+            found = select(Item).where(Item.id.in_(ids[start : start + 900]), Item.thumb_key.is_not(None))
+            items.update({item.id: item for item in self.db.scalars(found)})
+        lines = [
+            [(said["name"], items[i]) for i in shown if i in items]
+            for said, shown in zip(self.said, self.shown, strict=True)
+        ]
+        turns = [line[n] for n in range(SAMPLED) for line in lines if n < len(line)]
+        return [
+            {
+                "id": item.id,
+                "dataset": name,
+                "file_name": item.file_name,
+                "thumb_url": catalog.media_url(settings, "thumb", item.thumb_key),
+            }
+            for name, item in turns[:SAMPLED]
+        ]
+
     def warn(self, project_id: str) -> list[str]:
         """What to know before a version is made of it."""
         out = []
@@ -607,8 +719,8 @@ class _Mix:
         tested = self._tested_elsewhere(project_id, set(train))
         out += [f"train의 {n:,}장은 {name}의 {split}에도 있습니다. 그것으로 평가하면 점수가 실제보다 높게 나옵니다."
                 for name, split, n in tested]  # fmt: skip
-        out += [f"{name}의 {version}에서 고친 라벨 {n:,}장은 아직 재료에 없어, 새 버전에는 고치기 전의 라벨이 들어갑니다. "
-                f"쓰려면 먼저 {name}에서 '재료에 넣기만'을 하고 재료를 버전으로 확정하세요."
+        out += [f"{name}의 {version}에서 고친 라벨 {n:,}장은 아직 원래 데이터셋에 없어, 새 버전에는 고치기 전의 라벨이 "
+                f"들어갑니다. 쓰려면 먼저 {name}에서 '원래 데이터셋에 넣기만'을 하고 원래 데이터셋을 버전으로 확정하세요."
                 for name, version, n in self._fixed_elsewhere(project_id)]  # fmt: skip
         return out
 
@@ -634,7 +746,7 @@ class _Mix:
         out = []
         if self.before is not None and self.before.label_space_id != self.space.id:
             out.append(
-                f"{self.before.version}의 클래스 목록이 재료와 다릅니다. "
+                f"{self.before.version}의 클래스 목록이 원래 데이터셋과 다릅니다. "
                 "거기서 바꾼 클래스 이름은 새 버전에 이어지지 않습니다."
             )
         other = newest_mixed(self.db, origin.id) if origin is not None else None
@@ -642,7 +754,7 @@ class _Mix:
             held = select(func.count()).select_from(MixFix).where(MixFix.release_id == other.id)
             if fixed := self.db.scalar(held):
                 where = f"{origin.name}에서 고친 라벨 {fixed:,}장"
-                out.append(f"{where}은 이 데이터셋에 이어지지 않습니다. 거기서 먼저 재료에 넣으세요.")
+                out.append(f"{where}은 이 데이터셋에 이어지지 않습니다. 거기서 먼저 원래 데이터셋에 넣으세요.")
         return out
 
     def _tested_elsewhere(self, project_id: str, train: set[int]) -> list[tuple[str, str, int]]:
@@ -677,6 +789,24 @@ class _Mix:
         }
 
 
+def _told(sources: list[dict[str, Any]], said_of: list[dict[str, Any]]) -> list[str]:
+    """Where fewer images could be taken than the rule asks for, or not in the way it asks."""
+    out = []
+    for source, said in zip(sources, said_of, strict=False):
+        by = source.get("pick")
+        if by not in (None, "random") and said.get("pick") == "random" and sum(said["from"].values()):
+            out.append(f"{said['name']}: 이미지에 {GROUP_WORDS[by]} 정보가 없어 무작위로 뽑습니다.")
+        if not (asked := (said.get("asked") or {}).get("train")):
+            continue
+        there, taken = (sum(said[k].get(split, 0) for split in ("train", "")) for k in ("from", "taken"))
+        if there < asked:
+            why = f"뽑을 수 있는 이미지가 {there:,}장이라"
+        else:
+            why = "묶음마다 최대나 배경 비율에 걸려"
+        out.append(f"{said['name']}: train {asked:,}장을 적었지만 {why} {taken:,}장만 뽑습니다.")
+    return out
+
+
 # ---- versions made by a rule ----------------------------------------------------------------------------
 
 
@@ -694,8 +824,10 @@ def make(
     based_on: str = "",
     dry_run: bool = False,
     via: str = "api",
+    settings: HubSettings | None = None,
 ) -> dict[str, Any]:
-    """Apply a rule: a new version of ``dataset`` (made when there is none), or with ``dry_run`` what it would be.
+    """Apply a rule: a new version of ``dataset`` (made when there is none), or with ``dry_run`` what it would be
+    (with ``settings``, some of its images to look at too). Fewer images than asked for are told of in ``notes``.
 
     ``edits``: labels fixed in the versions of ``dataset`` there are — ``sources``: in the new version too, and put into
     the work in progress of the datasets they belong to; ``keep``: in the new version only; ``drop``: left out.
@@ -709,8 +841,10 @@ def make(
     origin = db.get(Dataset, catalog.get_release(db, based_on).dataset_id) if based_on else None
     mix = _Mix(db, project_id, recipe, target, edits, overlaps, based_on=origin)
     out = mix.outcome()
+    if capped := _told(recipe["sources"], mix.said):
+        out |= {"capped": capped, "notes": capped}  # (a screen that says it in its own place knows them by ``capped``)
     if target is not None and target.id in {d.id for d in mix.datasets}:
-        raise ServiceError(400, f"{name}은 재료로 쓰는 데이터셋입니다. 고른 것을 담을 데이터셋의 이름을 다르게 적으세요.")
+        raise ServiceError(400, f"{name}은 이미지를 고르는 데이터셋입니다. 담을 데이터셋의 이름을 다르게 적으세요.")
     before = _newest(db, target.id) if target is not None else None
     if before is not None:
         out["against"] = mix.against(before)
@@ -718,7 +852,10 @@ def make(
     if fixed:
         out["edits"] = fixed
     if dry_run:
-        return {**out, "notes": [*mix.warn(project_id), *mix.left_behind(origin), *unconfirmed(db, target)]}
+        if settings is not None:
+            out["sample"] = mix.sample(settings)
+        notes = [*(capped or []), *mix.warn(project_id), *mix.left_behind(origin), *unconfirmed(db, target)]
+        return {**out, "notes": notes}
     if not mix.chosen:
         raise ServiceError(400, "규칙에 맞는 이미지가 없어 버전을 만들 수 없습니다.")
     if not name:
@@ -730,7 +867,7 @@ def make(
     release = catalog.put_together(
         db, user, project_id=project_id, name=name, version=version, task=mix.task, space=mix.space,
         base_id=before.id if before is not None else mix.releases[0].id,
-        note=note.strip() or f"재료: {said}{' …' if len(mix.said) > 20 else ''}",
+        note=note.strip() or f"고른 것: {said}{' …' if len(mix.said) > 20 else ''}",
         rows=[(i, split, row[3], row[4], row[5]) for i, (split, row) in sorted(mix.chosen.items())],
         recipe={**recipe, "made": {"sources": mix.said, **({"against": out["against"]} if before is not None else {})}},
     )  # fmt: skip
@@ -849,31 +986,49 @@ def _place_together(db: Session, project_id: str, releases: list[Release]) -> st
 
 
 def together(
-    db: Session, user: User, project_id: str, picks: list[dict[str, Any]], *, dry_run: bool = False, via: str = "ui"
+    db: Session,
+    user: User,
+    project_id: str,
+    picks: list[dict[str, Any]],
+    *,
+    seed: Any = 0,
+    dry_run: bool = False,
+    via: str = "ui",
+    settings: HubSettings | None = None,
 ) -> dict[str, Any]:
-    """The versions someone picked to train on at once (``[{"release": id, "images": at most of its train}]``) as the
-    one version a training takes: whole by a rule like any other (``make``), each at the version picked. Picked before
-    in the same way, that version is used again (``again``) and none is made. A single one, whole, is itself."""
+    """The versions someone picked to train on at once as the one version a training takes: by a rule like any other
+    (``make``), each at the version picked. A pick is ``{"release": id}`` with what a rule says of a dataset (``limits``,
+    ``pick``, ``background``, ``filter``, ``takes``); ``images``, ``share`` and ``per_group`` beside it are those of its
+    train. Picked before in the same way, that version is used again (``again``) and none is made. A single one, whole,
+    is itself."""
     catalog.get_project(db, project_id)
     if not picks:
         raise ServiceError(400, "학습할 데이터셋을 하나 이상 고르세요.")
     releases, sources = [], []
-    for pick in picks:
-        release = catalog.get_release(db, str((pick or {}).get("release") or ""))
+    for chosen in picks:
+        chosen = chosen or {}
+        release = catalog.get_release(db, str(chosen.get("release") or ""))
         catalog.require_ready(release)
         dataset = db.get(Dataset, release.dataset_id)
         if dataset.project_id != project_id:
             raise ServiceError(400, f"{dataset.name}은(는) 이 프로젝트의 데이터셋이 아닙니다.")
-        images = _count(pick.get("images"), "최대 이미지 수")
         releases.append(release)
-        one: dict[str, Any] = {"dataset": dataset.id, "release": release.id}
-        if images:
-            one["limits"] = {"train": {"images": images}}
-        sources.append((dataset.name, one))
-    if len(sources) == 1 and "limits" not in sources[0][1]:
-        return {"release_id": releases[0].id, "again": True, "items": None, "sources": [], "notes": []}
+        rule = {k: chosen[k] for k in ("filter", "takes", "limits", "background", "pick") if chosen.get(k) is not None}
+        short = {k: chosen[k] for k in LIMITS if chosen.get(k) is not None}
+        if short:
+            limits = rule.get("limits") or {}
+            rule["limits"] = {**limits, "train": {**(limits.get("train") or {}), **short}}
+        sources.append((dataset.name, {**rule, "dataset": dataset.id, "release": release.id}))
     # by name: whatever order they were picked in, it is the same version
-    recipe = clean({"seed": 0, "sources": [source for _, source in sorted(sources, key=lambda one: one[0])]})
+    recipe = clean({"seed": seed, "sources": [source for _, source in sorted(sources, key=lambda one: one[0])]})
+    drawn = [one for one in recipe["sources"] if "limits" in one or "background" in one]
+    for one in recipe["sources"]:
+        if one not in drawn:
+            one.pop("pick", None)  # all of it, however it is picked …
+    if not drawn:
+        recipe["seed"] = 0  # … and whatever the seed
+    if len(sources) == 1 and set(recipe["sources"][0]) == {"dataset", "release"}:
+        return {"release_id": releases[0].id, "again": True, "items": None, "sources": [], "notes": []}
     name = _place_together(db, project_id, releases)
     target = db.scalar(select(Dataset).where(Dataset.project_id == project_id, Dataset.name == name))
     if target is not None:
@@ -882,14 +1037,105 @@ def together(
         )
         for made in db.scalars(ready.order_by(Release.created_at.desc())):
             if made.recipe and not made.recipe.get("from") and rule_of(made) == recipe:
-                said = made.recipe.get("made") or {}
-                return {
-                    "release_id": made.id, "again": True, "dataset": name, "version": made.version,
-                    "sources": said.get("sources") or [], "notes": [],
+                said = (made.recipe.get("made") or {}).get("sources") or []
+                out = {
+                    "release_id": made.id, "again": True, "dataset": name, "version": made.version, "sources": said,
                     "items": db.scalar(select(func.count()).where(ReleaseItem.release_id == made.id)),
+                    "splits": {split: v["items"] for split, v in ((made.stats or {}).get("splits") or {}).items()},
+                    "notes": _told(recipe["sources"], said),
                 }  # fmt: skip
+                if dry_run and settings is not None:
+                    out["sample"] = _Mix(db, project_id, recipe).sample(settings)
+                return {**out, **({"capped": out["notes"]} if out["notes"] else {})}
     version = catalog.next_version(db, target.id) if target is not None else "v1"
-    return {"again": False, **make(db, user, project_id, recipe, dataset=name, version=version, dry_run=dry_run, via=via)}
+    made = make(
+        db, user, project_id, recipe, dataset=name, version=version, dry_run=dry_run, via=via, settings=settings
+    )
+    return {"again": False, **made}
+
+
+# ---- what there is to pick from ------------------------------------------------------------------------------
+
+
+def offered(db: Session, project_id: str) -> list[dict[str, Any]]:
+    """For choosing: of every dataset with a finished version, how many images each of those has to pick from
+    (``splits``, of images someone looked at), and whether the newest has none but images of other datasets (``copy``):
+    one put together from them, which would add nothing beside them."""
+    catalog.get_project(db, project_id)
+    out, newest = [], []
+    for dataset in db.scalars(select(Dataset).where(Dataset.project_id == project_id).order_by(Dataset.name)):
+        ready = select(Release).where(
+            Release.dataset_id == dataset.id, Release.status == "ready", Release.deleted_at.is_(None)
+        )
+        releases = list(db.scalars(ready.order_by(Release.created_at.desc())))
+        if not releases:
+            continue
+        said = [{"id": r.id, "splits": _usable(db, r)} for r in releases]
+        out.append({"dataset": dataset.id, "copy": False, "releases": said})
+        newest.append((dataset, releases[0], out[-1]))
+    alike: dict[tuple[str, str], list[tuple[Dataset, Release, dict[str, Any]]]] = {}
+    for one in newest:
+        alike.setdefault(((catalog.dataset_task(one[0]) or "").lower(), one[1].label_space_id), []).append(one)
+    for group in alike.values():
+        # the ones made last are looked at first: of two with the same images, the later one is the copy
+        left = sorted(group, key=lambda one: (bool(one[1].recipe), one[0].created_at, one[0].id))
+        for one in reversed(list(left)):
+            others = [other[1].id for other in left if other is not one]
+            if others and _nothing_new(db, one[1].id, others):
+                one[2]["copy"] = True
+                left.remove(one)
+    return out
+
+
+def _usable(db: Session, release: Release) -> dict[str, int]:
+    stats = release.stats or {}
+    if not (stats.get("states") or {}).get("unlabelled"):
+        return {split: said["items"] for split, said in (stats.get("splits") or {}).items() if said.get("items")}
+    rows = (
+        select(ReleaseItem.split, func.count())
+        .where(ReleaseItem.release_id == release.id, ReleaseItem.state != "unlabelled")
+        .group_by(ReleaseItem.split)
+    )
+    return dict(db.execute(rows).all())
+
+
+def _nothing_new(db: Session, release_id: str, others: list[str]) -> bool:
+    mine, theirs = aliased(ReleaseItem), aliased(ReleaseItem)
+    there = select(theirs.item_id).where(theirs.item_id == mine.item_id, theirs.release_id.in_(others)).exists()
+    held = select(mine.item_id).where(mine.release_id == release_id)
+    return db.scalar(held.limit(1)) is not None and db.scalar(held.where(~there).limit(1)) is None
+
+
+def groups(db: Session, release_id: str) -> dict[str, Any]:
+    """The groups a version's images for training can be picked evenly over, with how many there are of each: not those
+    with a single one, nor where every image is its own. ``films``: its cameras are the videos the images are from."""
+    release = catalog.get_release(db, release_id)
+    query = (
+        select(ReleaseItem.split, Item.camera, Item.site, Item.rel_path, LabelRevision.origin)
+        .select_from(ReleaseItem)
+        .join(Item, Item.id == ReleaseItem.item_id)
+        .join(LabelRevision, LabelRevision.id == ReleaseItem.revision_id)
+        .where(ReleaseItem.release_id == release.id, ReleaseItem.state != "unlabelled")
+    )
+    if any(_usable(db, release).get(split) for split in ("train", "")):
+        query = query.where(ReleaseItem.split.in_(("train", "")))
+    images = 0
+    found: dict[str, Counter[str]] = {by: Counter() for by in PICKS[1:]}
+    for _, *values in db.execute(query.execution_options(yield_per=5000)):
+        images += 1
+        for by, value in zip(found, values, strict=True):
+            if group := _group(by, value):
+                found[by][group] += 1
+    films = ((release.stats or {}).get("frames") or {}).get("videos") or 0
+    return {
+        "images": images,
+        "films": bool(films) and films >= len((release.stats or {}).get("cameras") or []),
+        "groups": [
+            {"by": by, "groups": len(count), "images": sum(count.values())}
+            for by, count in found.items()
+            if 1 < len(count) < sum(count.values())
+        ],
+    }
 
 
 # ---- versions made of one of those ------------------------------------------------------------------------

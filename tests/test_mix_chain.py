@@ -72,9 +72,9 @@ def test_a_modules_version_of_other_classes_is_not_left_out_unsaid(hub, mix):  #
     v2 = call(hub, "runs.apply", id=run_id, **{"as": "version", "name": "v2"})["release"]
     _fix(hub, v2, "v3", "val_0000.jpg")
     seen = _again(hub, mix, dry_run=True).json()
-    assert seen["edits"]["cannot"] == 8 and any("클래스 목록이 재료와 다릅니다" in note for note in seen["notes"])
+    assert seen["edits"]["cannot"] == 8 and any("클래스 목록이 원래 데이터셋과 다릅니다" in note for note in seen["notes"])
     refused = _again(hub, mix)
-    assert refused.status_code == 409 and "클래스 목록이 재료와 달라" in refused.json()["detail"]
+    assert refused.status_code == 409 and "클래스 목록이 원래 데이터셋과 달라" in refused.json()["detail"]
     assert _again(hub, mix, edits="drop").status_code == 200
 
 

@@ -1,4 +1,5 @@
-"""학습 재료: a version picked from several datasets by a rule, which stays with it and is applied again to new labels."""
+"""학습 데이터 고르기: a version picked from several datasets by a rule, which stays with it and is
+applied again to new labels."""
 
 from __future__ import annotations
 
@@ -211,7 +212,7 @@ def test_what_is_worth_knowing_and_what_is_refused(client, admin, world):
     seen = _mix(client, admin, world, [{"dataset": world["street"], "takes": {"test": "test"}}], dry_run=True)
     assert any("train에 들어가는" in note for note in seen["notes"])
     said = _mix(client, admin, world, [{"dataset": world["lot"]}], ok=False, dataset="lot", version="v9")
-    assert "재료로 쓰는" in said["detail"]
+    assert "이미지를 고르는" in said["detail"]
     assert "이름" in _mix(client, admin, world, [{"dataset": world["lot"]}], ok=False, version="v1")["detail"]
     nothing = {"dataset": world["lot"], "filter": {"camera": "nowhere"}}
     assert "이미지가 없어" in _mix(client, admin, world, [nothing], ok=False, dataset="m", version="v1")["detail"]
@@ -348,7 +349,8 @@ def test_labels_fixed_in_a_mix_go_into_the_next_and_into_their_datasets(client, 
 
     # not confirmed there yet: still remembered, and not put in twice
     seen = _again(client, admin, made["release_id"], dry_run=True)["edits"]
-    assert (seen["images"], seen["waiting"], seen["going"]) == (3, 3, 0) and "이미 재료의 작업 중에" in seen["words"][0]
+    assert (seen["images"], seen["waiting"], seen["going"]) == (3, 3, 0)
+    assert "이미 원래 데이터셋의 작업 중에" in seen["words"][0]
     client.post(f"/api/releases/{drafts['lot']}/discard", headers=admin)
     w["confirm"](drafts["street"], "v2")
     after = _again(client, admin, made["release_id"])
@@ -449,7 +451,7 @@ def test_labels_of_classes_the_datasets_have_not_are_not_dropped_quietly(client,
     w["fix"](added["release_id"], one, [[1, 0.3, 0.3, 0.2, 0.2]])
     v2 = w["confirm"](added["release_id"], "v2")
     assert _again(client, admin, v2, dry_run=True)["edits"]["cannot"] == 1
-    assert "클래스 목록이 재료와 달라" in _again(client, admin, v2, ok=False)["detail"]
+    assert "클래스 목록이 원래 데이터셋과 달라" in _again(client, admin, v2, ok=False)["detail"]
     # once the datasets have the class as well, it goes in
     for name in ("s1", "l1"):
         draft = client.post(f"/api/releases/{w[name]}/classes", json={"names": ["bus"]}, headers=admin).json()

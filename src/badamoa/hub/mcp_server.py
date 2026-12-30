@@ -451,7 +451,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
                 via="mcp",
             )
 
-    @mcp.tool(title="학습 재료 고르기", annotations=WRITE)
+    @mcp.tool(title="학습 데이터 고르기", annotations=WRITE)
     @guarded
     def mix_datasets(
         ctx: Context,
@@ -467,15 +467,21 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
     ) -> dict[str, Any]:
         """여러 데이터셋에서 정한 만큼 골라 학습할 새 릴리스 하나를 만듭니다. 규칙은 릴리스에 남습니다(get_release의 recipe).
 
-        다시 만들 때(재료의 라벨을 고쳐 새 버전이 생긴 뒤): again에 규칙으로 만든 릴리스 id를 넣으면 같은 규칙을 재료의
-        지금 최신 버전에 적용합니다. version을 비우면 다음 번호입니다. project_id · recipe · dataset은 쓰지 않습니다.
+        다시 만들 때(원래 데이터셋의 라벨을 고쳐 새 버전이 생긴 뒤): again에 규칙으로 만든 릴리스 id를 넣으면 같은 규칙을
+        원래 데이터셋의 지금 최신 버전에 적용합니다. version을 비우면 다음 번호입니다. project_id · recipe · dataset은 쓰지
+        않습니다.
         처음 만들 때: recipe = {"seed": 0, "sources": [{"dataset": 데이터셋 id, "release": ""(최신) 또는 릴리스 id,
-        "limits": {"train": {"images": 최대 장수, "per_camera": 카메라마다 최대}, "val": {...}}, "background": train의 배경
-        비율 최대(0~1), "filter": {"camera": [...], "site": [...], "label_source": [...], "class_id", "state", "q"},
-        "takes": {"train": "train", "val": "val"}}]}. 한도를 비우면 제한 없음이고, 카메라마다 고르게 고릅니다. takes를
-        비우면 train · val은 그대로, test는 넣지 않습니다. 다른 재료의 val · test에 있는 이미지는 train에 넣지 않습니다.
-        dataset은 담을 데이터셋의 이름입니다(재료와 달라야 함). dry_run=true면 만들지 않고 데이터셋마다 몇 장을 고르는지,
-        앞 버전과 무엇이 다른지, 알아 둘 것(notes)만 반환합니다. 먼저 dry_run으로 보여 주고 만드세요.
+        "pick": "random", "limits": {"train": {"images": 최대 장수 또는 "share": 비율(0.3은 30%), "per_group": 묶음마다
+        최대}, "val": {...}}, "background": train의 배경 비율 최대(0~1), "filter": {"camera": [...], "site": [...],
+        "label_source": [...], "class_id", "state", "q"}, "takes": {"train": "train", "val": "val"}}]}.
+        pick은 뽑는 방법입니다: "random"(무작위) 또는 고르게 나눌 묶음 "camera"(카메라 · 영상) | "site" | "folder" |
+        "label_source". 비우면 예전 규칙처럼 카메라마다 고르게 뽑으니, 무작위면 "random"을 적으세요. per_group은 묶음으로
+        뽑을 때만 씁니다(카메라는 per_camera도 됨). share는 비율로 남아, 늘어난 데이터셋에서 다시 만들어도 같은 비율입니다.
+        한도를 비우면 모두입니다. 있는 것보다 많이 적으면 있는 만큼만 뽑고 결과의 notes로 알립니다.
+        같은 seed와 같은 릴리스면 늘 같은 이미지입니다. takes를 비우면 train · val은 그대로, test는 넣지 않습니다. 고른
+        데이터셋 어디서든 val · test인 이미지는 train에 넣지 않습니다. dataset은 담을 데이터셋의 이름입니다(고른 데이터셋과
+        달라야 함). dry_run=true면 만들지 않고 데이터셋마다 몇 장을 고르는지, 앞 버전과 무엇이 다른지, 알아 둘 것(notes)만
+        반환합니다. 먼저 dry_run으로 보여 주고 만드세요.
         고른 데이터셋의 버전에서 사람이 라벨을 고쳤으면 결과의 edits에 몇 장인지와 어떻게 되는지(words)가 있습니다.
         꼭 사용자에게 알리세요. edits: "sources"(기본: 새 버전에 쓰고, 원래 데이터셋의 작업 중에도 넣음) |
         "keep"(새 버전에만) | "drop"(쓰지 않음). overlaps(원래 데이터셋에서도 그 뒤에 바뀐 이미지):
@@ -893,14 +899,17 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
     @mcp.tool(title="학습할 데이터셋 합치기", annotations=WRITE)
     @guarded
     def combine_for_training(
-        project_id: str, picks: list[dict[str, Any]], ctx: Context, dry_run: bool = False
+        project_id: str, picks: list[dict[str, Any]], ctx: Context, dry_run: bool = False, seed: int = 0
     ) -> dict[str, Any]:
         """여러 릴리스를 한꺼번에 학습할 릴리스 하나로 합칩니다(release_id). 이미지는 복사하지 않습니다.
-        picks: [{"release": 릴리스 id, "images": train 최대 장수(비우면 모두)}]. 같은 조합을 전에 합쳤으면 그것을 그대로
-        씁니다(again=true). test는 넣지 않습니다. 카메라마다 한도 등 더 자세한 규칙은 mix_datasets를 쓰세요."""
+        picks: [{"release": 릴리스 id, "images": train 최대 장수 또는 "share": 비율(0.3은 30%, 둘 다 비우면 모두),
+        "pick": "random" | "camera" | "site" | "folder" | "label_source"(비우면 카메라마다 고르게), "per_group": 묶음마다
+        최대}]. mix_datasets의 limits · background · filter · takes도 적을 수 있습니다. 있는 것보다 많이 적으면 있는 만큼만
+        뽑고 notes로 알립니다. 같은 조합과 같은 seed를 전에 합쳤으면 그것을 그대로 씁니다(again=true). seed가 다르면 다른
+        이미지를 뽑아 새 릴리스를 만듭니다. test는 넣지 않습니다."""
         user = user_of(ctx)
         with hub.db.session() as db:
-            return mixes.together(db, user, project_id, picks, dry_run=dry_run, via="mcp")
+            return mixes.together(db, user, project_id, picks, seed=seed, dry_run=dry_run, via="mcp")
 
     @mcp.tool(title="모델 템플릿 목록", annotations=READ_ONLY)
     @guarded

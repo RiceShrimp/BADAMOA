@@ -87,7 +87,7 @@ KINDS = (
 )  # fmt: skip
 LABEL = {
     "import": "가져오기",
-    "mix": "재료 다시 고르기",
+    "mix": "학습 데이터 다시 고르기",
     "check": "검수 확인",
     "review": "검수",
     "sync": "서버로 보내기",
@@ -609,7 +609,7 @@ def _clean_mix(db: Session, dataset: Dataset | None, config: dict[str, Any], **_
         raise ServiceError(
             400,
             f"{dataset.name}에는 규칙으로 고른 버전이 없습니다. "
-            "프로젝트 화면의 '학습 재료 고르기'로 먼저 한 버전을 만드세요.",
+            "프로젝트 화면의 '학습 데이터 고르기'로 먼저 한 버전을 만드세요.",
         )
     return _clean_confirm(db, dataset, config)
 
@@ -1617,7 +1617,7 @@ def _check(db: Session, owner: User, run: PipelineRun, steps: list[dict[str, Any
     if kind == "mix":
         fixes = "".join(f" {line}" for line in refs.get("fixes") or [])
         if refs.get("same"):
-            return "succeeded", f"재료에 바뀐 것이 없어 새 버전을 만들지 않음.{fixes}"
+            return "succeeded", f"원래 데이터셋에 바뀐 것이 없어 새 버전을 만들지 않음.{fixes}"
         new = refs["against"]
         changes = f"새 이미지 {new['added']:,} · 빠짐 {new['removed']:,} · 라벨 바뀜 {new['relabelled']:,}"
         return "succeeded", f"{refs['version']} · 이미지 {refs['items']:,}장 ({new['version']}과 비교: {changes}).{fixes}"
@@ -2021,7 +2021,7 @@ def _summary(db: Session, project: Project | None, dataset: Dataset | None, step
         parts = "한 사람에게 모두" if c.get("divide") == "one" else f"일감 하나에 {c.get('part_size', 50)}장"
         return f"{parts}{' · 검수하기' if c.get('review') else ''} · 사람이 끝낼 때까지 기다림"
     if kind == "mix":
-        return f"재료의 최신 버전에서 같은 규칙으로 {_version_said(c)}"
+        return f"원래 데이터셋의 최신 버전에서 같은 규칙으로 {_version_said(c)}"
     if kind == "confirm":
         return f"작업 중을 새 버전으로 {_version_said(c)}"
     if kind == "train":
