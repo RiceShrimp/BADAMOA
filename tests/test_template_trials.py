@@ -226,7 +226,7 @@ def test_versions_from_before_trials_stay_offered_and_admins_try_them_by_hand(cl
     with database.session() as db:
         job = db.get(Job, check["job_id"])
         assert job.target_node_id == reg["node_id"] and job.type == "template.check"
-        job.status, job.node_id, job.error = "failed", reg["node_id"], "노드가 더 이상 이 작업을 실행하고 있지 않습니다"
+        job.status, job.node_id, job.error = "failed", reg["node_id"], "서버가 더 이상 이 작업을 실행하고 있지 않습니다"
         template_checks.on_job_finished(db, job)
     check = client.get(f"/api/templates/{up.json()['id']}", headers=admin).json()["check"]
     assert check["state"] == "legacy" and "서버" in check["reason"] and check["offered"]

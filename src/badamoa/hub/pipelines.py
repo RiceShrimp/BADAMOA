@@ -334,7 +334,7 @@ def node_rules(db: Session, node: Node, kind: str, release: Release | None) -> l
     if not node.enabled:
         return ["작업을 받지 않도록 되어 있음"]
     if kind == "import" and not registry.has_role(node, registry.STORES):
-        why.append("역할이 데이터 서버용이 아님 (서버 설정에서 '데이터 서버용'을 켭니다)")
+        why.append("데이터 서버용 서버가 아님 (서버 설정에서 '데이터 서버용'을 켭니다)")
     if kind == "sync" and not registry.runs_models(node):
         why.append("학습용 · 오토라벨용 서버가 아님 (이미지는 학습하거나 오토라벨할 서버로 보냅니다)")
     role = PLACE_ROLE.get(kind)
