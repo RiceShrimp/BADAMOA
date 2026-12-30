@@ -1731,7 +1731,7 @@ export function ItemViewer({
                             if (editing) select(at);
                             else setFocusBox(focusBox === at ? null : at);
                           }}
-                          title="아래 라벨 목록에서 이 라벨을 고릅니다 (다시 누르면 풀기)"
+                          title="이 라벨을 고릅니다: 이미지와 아래 라벨 목록에서 표시됩니다 (다시 누르면 풀기)"
                         >
                           <span className="qa-number">{l.n}</span>
                           <i className="class-dot" style={{ background: colorOf(b[0]) }} />
@@ -1764,7 +1764,7 @@ export function ItemViewer({
             {anyFound && (
               <p className="muted small">
                 이미지 위에 같은 번호로 노란 테두리를 쳤습니다{groups.length > 1 ? "(검사마다 이어지는 번호)" : ""}. 줄에 마우스를 올리면 그 자리가
-                보이고, 라벨 줄을 누르면 아래 라벨 목록에서 골라지며, 눈으로 하나씩 끕니다.
+                보이고, 라벨 줄을 누르면 그 라벨이 골라지며, 눈으로 하나씩 끕니다.
                 {anyPairs && " 어긋난 박스는 라벨이 노란 실선, 같은 물체를 모델이 그린 박스가 파란 점선입니다."}
                 {numbered.some((g) => g.predicted.length > 0) && " 모델 박스는 라벨이 빠졌으면 \"라벨로\"로 넣고, 없는 물체면 \"문제 없음\"으로 둡니다."}
                 {framesOff.size > 0 && (
@@ -2447,9 +2447,15 @@ function LabelList({
   const names = Object.fromEntries(revision.classes.map((c) => [c.id, c.name])) as Record<number, string>;
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    // a label picked elsewhere (a 검수 row, the image): its row comes into view
-    if (picked == null) return;
-    list.current?.querySelector(`[data-label="${picked}"]`)?.scrollIntoView({ block: "nearest" });
+    // a label picked elsewhere (a 검수 row, the image): its row comes into view within the list. The panel around the
+    // list stays where it is, so whoever goes down 검수's rows keeps their place (``scrollIntoView`` moves both).
+    const box = list.current;
+    const row = picked == null ? null : box?.querySelector<HTMLElement>(`[data-label="${picked}"]`);
+    if (!box || !row) return;
+    const [top, bottom] = [row.getBoundingClientRect().top, row.getBoundingClientRect().bottom];
+    const seen = box.getBoundingClientRect();
+    if (top < seen.top) box.scrollTop -= seen.top - top;
+    else if (bottom > seen.bottom) box.scrollTop += bottom - seen.bottom;
   }, [picked]);
   const rows = revision.boxes
     .map((b, i) => ({ b, i, name: isPlace(b) ? PLACE_NAME : (names[b[0]] ?? String(b[0])) }))
