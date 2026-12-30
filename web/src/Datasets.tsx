@@ -391,7 +391,7 @@ function ReleaseView({
           )}
           {isAdmin && (
             <button className="danger" onClick={remove}>
-              삭제
+              휴지통으로
             </button>
           )}
         </div>

@@ -126,7 +126,7 @@ function ModelList({
             비교 화면에서 보기 (다른 프로젝트 모델도 더함)
           </a>
           <button className="link small" onClick={() => setPicked([])}>
-            고른 것 지우기
+            고르기 취소
           </button>
         </div>
       )}
@@ -490,7 +490,7 @@ function ModelView({ modelId, isAdmin }: { modelId: string; isAdmin: boolean }) 
           </a>
           {isAdmin && (
             <button className="danger" onClick={remove}>
-              삭제
+              휴지통으로
             </button>
           )}
         </div>

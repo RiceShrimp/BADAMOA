@@ -734,7 +734,7 @@ function RunView({ runId }: { runId: string }) {
           </button>
           {!active && (
             <button disabled={working} onClick={remove}>
-              삭제
+              휴지통으로
             </button>
           )}
         </div>

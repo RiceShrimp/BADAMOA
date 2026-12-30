@@ -2537,8 +2537,8 @@ export function ItemViewer({
                     </div>
                     {r.id === revisionId && r.labelled_classes.length > 0 && (
                       <div className="muted small">
-                        빠짐없이 라벨한 클래스 {r.labelled_classes.length}개: {r.labelled_classes.slice(0, 12).join(", ")}
-                        {r.labelled_classes.length > 12 && " 외"}
+                        이 이미지에서 찾아본 클래스 {r.labelled_classes.length}개: {r.labelled_classes.slice(0, 12).join(", ")}
+                        {r.labelled_classes.length > 12 && " 외"} (라벨이 없는 클래스는 이미지에 없다고 배움)
                       </div>
                     )}
                   </div>

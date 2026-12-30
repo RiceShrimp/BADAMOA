@@ -173,7 +173,7 @@ export function UsersPanel({ me }: { me: User }) {
           </table>
         </div>
       )}
-      <p className="muted small">계정은 지우지 않고 중지합니다. 누가 무엇을 했는지 기록이 남아 있어야 하기 때문입니다.</p>
+      <p className="muted small">중지하면 로그인만 막고 언제든 다시 쓰게 할 수 있습니다. 삭제하면 계정이 지워지고 되돌릴 수 없습니다. 어느 쪽이든 그 사람이 만든 데이터 · 라벨 · 학습 · 모델은 남습니다.</p>
       {adding && (
         <NewAccount
           onClose={(made) => {

@@ -325,7 +325,7 @@ const PART_LABEL: [keyof Usage["parts"], string, string][] = [
   ["checkpoints", "체크포인트", "끝나지 않은 실행을 이어 가기 위한 것"],
   ["trash", "휴지통", "지운 학습 · 모델 · 프로젝트의 파일. 휴지통을 비우면 지워집니다"],
   ["database", "기록(DB)", "이미지 · 라벨 · 버전 · 학습의 기록"],
-  ["other", "그 밖", "모델 종류의 코드, 올린 파일 등"],
+  ["other", "그 밖", "이미지 탐색이 쓰는 검색 모델(임베딩을 만들었으면 1 GB쯤), 모델 종류의 코드, 올린 파일, 내려받기용 zip 등"],
 ];
 
 function StorageUsage({ isAdmin }: { isAdmin: boolean }) {
@@ -1113,7 +1113,7 @@ function Templates({ isAdmin, user }: { isAdmin: boolean; user: User }) {
                     )}{" "}
                     {!t.builtin && (
                       <button className="mini" onClick={() => void remove(t)}>
-                        지우기
+                        휴지통으로
                       </button>
                     )}
                   </td>
