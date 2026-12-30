@@ -53,3 +53,20 @@ export function fitAxis(values: number[], fromZero = false, parts = 4): Axis {
 function short(v: number): string {
   return v.toExponential(2).replace(/\.?0+e/, "e");
 }
+
+/**
+ * The values an axis should fit when curves start far off and then settle: a score that climbs from 0.05 in the first
+ * epochs, a loss that falls from 9. Fitted to all of it, runs that end at 0.628 and 0.642 lie on each other again. So
+ * the first fifth of the epochs is left out where it is what stretches the axis (over three times); null: nothing is.
+ */
+export function settledValues(series: { steps: number[]; values: (number | null)[] }[]): number[] | null {
+  const last = Math.max(0, ...series.flatMap((s) => s.steps));
+  if (last < 10) return null; // too short to tell a start from the rest
+  const span = (values: number[]) => Math.max(...values) - Math.min(...values);
+  const of = (from: number) =>
+    series.flatMap((s) => s.values.filter((v, i): v is number => v != null && Number.isFinite(v) && s.steps[i] > from));
+  const late = of(last / 5);
+  // a run that stopped early may have nothing later: its curve must not fall off the chart
+  const shows = series.every((s) => s.steps.length === 0 || s.steps[s.steps.length - 1] > last / 5);
+  return shows && late.length > 1 && span(late) > 0 && span(of(0)) > 3 * span(late) ? late : null;
+}

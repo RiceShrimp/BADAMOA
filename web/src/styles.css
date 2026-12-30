@@ -915,6 +915,11 @@ td.empty {
   width: auto;
   margin: 0;
 }
+table.jobs td:not(.job-cell):not(:nth-child(2)),
+.two-col td.right,
+.two-col td.num {
+  white-space: nowrap;
+}
 td.job-cell {
   min-width: 240px;
   overflow-wrap: anywhere;

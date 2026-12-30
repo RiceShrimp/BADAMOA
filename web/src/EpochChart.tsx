@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { fitAxis } from "./axis";
+import { useEffect, useId, useState } from "react";
+import { fitAxis, settledValues } from "./axis";
 
 export interface EpochSeries {
   key: string;
@@ -63,14 +63,18 @@ function shown(value: number | null | undefined): string {
 
 /**
  * A small line chart over epochs. Several of these side by side compare runs metric by metric. The axis fits the values
- * shown, so close runs come apart; "0부터 보기" (``FromZero``) begins it at 0.
+ * shown (once they settled, ``settledValues``), so close runs come apart; "0부터 보기" (``FromZero``) begins it at 0 and
+ * shows all of them.
  */
 export function EpochChart({ title, series, legend = false }: { title: string; series: EpochSeries[]; legend?: boolean }) {
   const [hover, setHover] = useState<number | null>(null);
   const lastStep = Math.max(1, ...series.flatMap((s) => s.steps));
   const numbers = series.flatMap((s) => s.values.filter((v): v is number => v != null));
   const [fromZero] = useFromZero();
-  const axis = fitAxis(numbers, fromZero);
+  const late = fromZero ? null : settledValues(series);
+  const axis = fitAxis(late ?? numbers, fromZero);
+  const cut = late != null && numbers.some((v) => v < axis.lo || v > axis.hi); // the first epochs run off the chart
+  const clip = useId();
   const written = axis.ticks.map(axis.text);
   const left = Math.max(PAD.left, 12 + 6 * Math.max(...written.map((t) => t.length))); // room for "0.6421"
   const x = (step: number) => left + (lastStep === 1 ? 0.5 : (step - 1) / (lastStep - 1)) * (W - left - PAD.right);
@@ -92,7 +96,15 @@ export function EpochChart({ title, series, legend = false }: { title: string; s
     <section className="card epoch-chart">
       <div className="epoch-head">
         <h3>{title}</h3>
-        {hover != null && <span className="muted small">epoch {hover}</span>}
+        {hover != null ? (
+          <span className="muted small">epoch {hover}</span>
+        ) : (
+          cut && (
+            <span className="muted small" title="0부터 보기를 켜면 처음부터 모두 보입니다">
+              처음 몇 epoch은 축 밖
+            </span>
+          )
+        )}
       </div>
       {legend && (
         <div className="legend">
@@ -130,27 +142,32 @@ export function EpochChart({ title, series, legend = false }: { title: string; s
                 {step}
               </text>
             ))}
-            {series.map((s) => {
-              let d = "";
-              let pen = false;
-              s.values.forEach((v, i) => {
-                if (v == null) {
-                  pen = false;
-                  return;
-                }
-                d += `${pen ? "L" : "M"}${x(s.steps[i]).toFixed(1)},${y(v).toFixed(1)}`;
-                pen = true;
-              });
-              const only = s.values.filter((v) => v != null).length === 1;
-              return (
-                <g key={s.key}>
-                  <path d={d} fill="none" stroke={`var(--series-${s.slot})`} strokeWidth="2" strokeLinejoin="round" />
-                  {only && <circle cx={x(s.steps[0])} cy={y(s.values[0] as number)} r="3" fill={`var(--series-${s.slot})`} />}
-                </g>
-              );
-            })}
+            <clipPath id={clip}>
+              <rect x={0} y={PAD.top - 4} width={W} height={H - PAD.top - PAD.bottom + 8} />
+            </clipPath>
+            <g clipPath={`url(#${clip})`}>
+              {series.map((s) => {
+                let d = "";
+                let pen = false;
+                s.values.forEach((v, i) => {
+                  if (v == null) {
+                    pen = false;
+                    return;
+                  }
+                  d += `${pen ? "L" : "M"}${x(s.steps[i]).toFixed(1)},${y(v).toFixed(1)}`;
+                  pen = true;
+                });
+                const only = s.values.filter((v) => v != null).length === 1;
+                return (
+                  <g key={s.key}>
+                    <path d={d} fill="none" stroke={`var(--series-${s.slot})`} strokeWidth="2" strokeLinejoin="round" />
+                    {only && <circle cx={x(s.steps[0])} cy={y(s.values[0] as number)} r="3" fill={`var(--series-${s.slot})`} />}
+                  </g>
+                );
+              })}
+            </g>
             {hover != null && (
-              <g>
+              <g clipPath={`url(#${clip})`}>
                 <line className="crosshair" x1={x(hover)} x2={x(hover)} y1={PAD.top} y2={H - PAD.bottom} />
                 {series.map((s) => {
                   const v = at(s, hover);

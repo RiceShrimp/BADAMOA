@@ -29,20 +29,29 @@ CASES = {
 
 
 @pytest.fixture(scope="module")
-def axes():
-    node = shutil.which("node")
-    if node is None:
+def node():
+    """Runs a piece of JavaScript and reads what it prints."""
+    exe = shutil.which("node")
+    if exe is None:
         pytest.skip("node is not here; the web app is built with it")
-    code = (
+
+    def run(code):
+        command = [exe, "--experimental-strip-types", "--input-type=module", "-e", code]
+        done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", timeout=60)
+        assert done.returncode == 0, done.stderr
+        return json.loads(done.stdout)
+
+    return run
+
+
+@pytest.fixture(scope="module")
+def axes(node):
+    return node(
         f"const {{ fitAxis }} = await import({json.dumps(AXIS.as_uri())});"
         f"const cases = {json.dumps(CASES)};"
         "console.log(JSON.stringify(Object.fromEntries(Object.entries(cases).map(([k, [v, z]]) => {"
         " const a = fitAxis(v, z); return [k, { ...a, words: a.ticks.map(a.text) }]; }))));"
     )
-    run = [node, "--experimental-strip-types", "--input-type=module", "-e", code]
-    done = subprocess.run(run, capture_output=True, text=True, encoding="utf-8", timeout=60)
-    assert done.returncode == 0, done.stderr
-    return json.loads(done.stdout)
 
 
 def test_the_axis_fits_what_is_shown(axes):
@@ -55,6 +64,24 @@ def test_the_axis_fits_what_is_shown(axes):
     assert axes["two close runs"]["words"] == ["0.625", "0.630", "0.635", "0.640", "0.645"]
     assert (axes["a loss"]["lo"], axes["a loss"]["hi"]) == (1, 4)
     assert axes["learning rates"]["words"] == ["0", "1e-4", "2e-4", "3e-4"]
+
+
+def test_a_start_far_off_does_not_stretch_the_axis(node):
+    def late(*series):
+        said = node(
+            f"const {{ settledValues }} = await import({json.dumps(AXIS.as_uri())});"
+            f"console.log(JSON.stringify(settledValues({json.dumps([{'steps': s, 'values': v} for s, v in series])})));"
+        )
+        return said and (min(said), max(said))
+
+    steps = list(range(1, 21))
+    climbs = [0.1, 0.3, 0.45, 0.55] + [0.6 + 0.001 * i for i in range(16)]
+    assert late((steps, climbs)) == (0.6, 0.615)
+    assert late((steps, climbs), (steps, [None, *climbs[1:]])) == (0.6, 0.615)
+    assert late((steps, [0.1 + 0.03 * i for i in range(20)])) is None  # climbing all the way: all of it matters
+    assert late((steps[:8], climbs[:8])) is None  # too short to tell
+    assert late((steps, climbs), (steps[:3], climbs[:3])) is None  # a run that stopped early stays in sight
+    assert late((steps, [0.5] * 20)) is None
 
 
 def test_from_zero_and_ends_that_mean_something(axes):
