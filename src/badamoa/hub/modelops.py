@@ -13,7 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from badamoa.core import tasks as task_names
@@ -21,7 +21,7 @@ from badamoa.core.storage import Storage
 from badamoa.core.templates import TemplateManifest, reads_weights
 
 from . import asks, catalog, checks, drafts, registry, services, training, transfers
-from .catalog_models import CheckCurve, Dataset, ItemPrediction, LabelSpace, Release
+from .catalog_models import CheckCurve, Dataset, Item, ItemPrediction, LabelRevision, LabelSpace, Release, ReleaseItem
 from .config import HubSettings
 from .db import iso
 from .models import Job, Node, User
@@ -638,9 +638,11 @@ def add_file(
     media: str = "",
     caption: str = "",
     storage: Storage | None = None,
+    split: str = "",
 ) -> dict[str, Any]:
     """A file the job recorded. ``media``: ``table`` (bm.log_table), ``table-image`` (a picture a table draws on)
-    or ``predictions`` (bm.log_predictions: every evaluated image's predictions, stored per image)."""
+    or ``predictions`` (bm.log_predictions: every evaluated image's predictions, stored per image). ``split``: of an
+    evaluation of several, the one it is of."""
     op, _ = _running(db, node, job_id)
     if media == "predictions":
         kept = op.kind in ("eval", "autolabel")  # per image, by image: a test's few uploads are not
@@ -664,7 +666,9 @@ def add_file(
     if media == "table" or (media == "table-image" and picture):
         kind = media
     entry = {"name": name, "blob": blob, "bytes": size, "kind": kind, "caption": caption[:255]}
-    files = [f for f in (op.files or []) if f["name"] != name]
+    if split in _splits_of(op) and op.kind == "eval":
+        entry["split"] = split
+    files = [f for f in (op.files or []) if (f["name"], f.get("split")) != (name, entry.get("split"))]
     if len(files) >= MAX_RESULT_ITEMS:
         raise ServiceError(400, "기록할 수 있는 파일 수를 넘었습니다.")
     op.files = [*files, entry]
@@ -685,6 +689,8 @@ def _named_as_model(result: dict[str, Any], classes: list[str]) -> dict[str, Any
         return out
 
     found = {**result, "classes": renamed(result.get("classes"))} if "classes" in result else dict(result)
+    if isinstance(found.get("split_classes"), dict):
+        found["split_classes"] = {k: renamed(v) for k, v in found["split_classes"].items()}
     splits = found.get("splits")
     if isinstance(splits, dict):
         found["splits"] = {
@@ -747,20 +753,101 @@ def op_view(db: Session, settings: HubSettings, op: ModelJob, node_names: dict[s
         "code": _code_of(job),
         "result": op.result or {},
         "files": [
-            {**{k: f[k] for k in ("name", "kind", "bytes")}, "url": url}
+            {"name": f"{f['split']} · {f['name']}" if f.get("split") else f["name"], "url": url}
+            | {k: f[k] for k in ("kind", "bytes")}
             for f, url in listed
             if f["kind"] not in ("table", "table-image", "predictions")
         ],
         # images whose predictions were kept: the dataset screen can sort them by likely wrong labels
         "predicted": sum(int(f.get("images") or 0) for f in op.files or [] if f["kind"] == "predictions"),
         # Tables the code recorded (per-image results), and the pictures their cells draw on
-        "tables": [
-            {"name": f["name"], "kind": "table", "caption": f.get("caption", ""), "url": url}
-            for f, url in listed
-            if f["kind"] == "table"
-        ],
+        "tables": _tables(settings, op, listed),
         "table_images": {f["name"]: url for f, url in listed if f["kind"] == "table-image"},
     }
+
+
+PER_IMAGE = ["image", "truth", "predicted", "found", "missed", "extra"]  # the columns the built-in kinds log
+SURE = 0.25  # predictions those count, as the built-in kinds do
+
+
+def _tables(settings: HubSettings, op: ModelJob, listed: list[tuple[dict[str, Any], str]]) -> list[dict[str, Any]]:
+    """The tables an evaluation recorded, each with the split it is of. Of several splits an older node kept the last
+    one's only: the others' per-image results are made from the predictions that were kept (``per_image``)."""
+    tables = [
+        {"name": f["name"], "kind": "table", "caption": f.get("caption", ""), "url": url, "split": f.get("split", "")}
+        for f, url in listed
+        if f["kind"] == "table"
+    ]
+    if op.kind != "eval":
+        return tables
+    splits = _splits_of(op)
+    for table in tables:
+        table["split"] = table["split"] or splits[-1]  # they were measured in this order, one table over the other
+    kept = any(f["kind"] == "predictions" for f, _ in listed)
+    counted = next((t for t in tables if t["name"].startswith("per_image")), None)
+    if kept and counted and len(splits) > 1:
+        for split in splits:
+            if not any(t["split"] == split and t["name"].startswith("per_image") for t in tables):
+                url = catalog.media_url(settings, "op", f"{op.id}-images-{split}")
+                tables.append({"name": "per_image", "kind": "table", "caption": "", "url": url, "split": split})
+    return tables
+
+
+def _overlap(a: list[float], b: list[float]) -> float:
+    """How much two boxes (centre, width, height) cover each other: IoU."""
+    w = min(a[0] + a[2] / 2, b[0] + b[2] / 2) - max(a[0] - a[2] / 2, b[0] - b[2] / 2)
+    h = min(a[1] + a[3] / 2, b[1] + b[3] / 2) - max(a[1] - a[3] / 2, b[1] - b[3] / 2)
+    both = max(0.0, w) * max(0.0, h)
+    return both / (a[2] * a[3] + b[2] * b[3] - both) if both else 0.0
+
+
+def _counted(labels: list[list[float]], scores: list[float], truth: list[list[float]]) -> tuple[int, int]:
+    """Predictions counted and right, the way the built-in kinds count them for ``per_image``: a sure one finds a label
+    of its class it covers by half, the surest first."""
+    sure = sorted((s, box) for s, box in zip(scores, labels, strict=False) if s >= SURE)
+    left, found = list(truth), 0
+    for _, box in reversed(sure):
+        best = max(left, key=lambda t: _overlap(box[1:5], t[1:5]) if t[0] == box[0] else 0.0, default=None)
+        if best is not None and best[0] == box[0] and _overlap(box[1:5], best[1:5]) >= 0.5:
+            left.remove(best)
+            found += 1
+    return len(sure), found
+
+
+def per_image(db: Session, op_id: str, split: str) -> dict[str, Any]:
+    """An evaluation's per-image results of one split, the most mistakes first, from the predictions it kept: as the
+    table the kind logs."""
+    op = get_op(db, op_id)
+    if op.release_id is None or split not in _splits_of(op):
+        raise ServiceError(404, "그 split의 이미지별 결과가 없습니다.")
+    splits = ("train", "") if split == "train" else (split,)  # images of no split are trained on
+    rows = db.execute(
+        select(Item.file_name, ItemPrediction.labels, ItemPrediction.scores, LabelRevision.boxes)
+        .join(Item, Item.id == ItemPrediction.item_id)
+        .join(
+            ReleaseItem,
+            and_(ReleaseItem.item_id == ItemPrediction.item_id, ReleaseItem.release_id == op.release_id),
+        )
+        .join(LabelRevision, LabelRevision.id == ReleaseItem.revision_id)
+        .where(ItemPrediction.op_id == op.id, ReleaseItem.split.in_(splits))
+    )
+    if op.release_id and task_names.same(catalog.release_task(db, op.release_id), "classify"):
+        space = db.get(LabelSpace, db.get(Release, op.release_id).label_space_id)
+        called = {int(c["id"]): c["name"] for c in space.classes} if space else {}
+        name_of = lambda label: called.get(int(label[0]), str(int(label[0])))  # noqa: E731
+        shown = [
+            [name, name_of(truth[0]), name_of(labels[0]), round(scores[0], 4), int(truth[0][0] == labels[0][0])]
+            for name, labels, scores, truth in rows
+            if truth and labels and scores
+        ]
+        shown.sort(key=lambda r: (r[4], -r[3], r[0]))
+        return {"columns": ["image", "truth", "predicted", "confidence", "correct"], "rows": shown}
+    out = []
+    for name, labels, scores, truth in rows:
+        predicted, found = _counted(labels or [], scores or [], truth or [])
+        out.append([name, len(truth or []), predicted, found, len(truth or []) - found, predicted - found])
+    out.sort(key=lambda r: (-(r[4] + r[5]), r[0]))
+    return {"columns": PER_IMAGE, "rows": out}
 
 
 def _model_ref(model: ModelVersion | None) -> dict[str, Any] | None:
@@ -782,6 +869,11 @@ def _splits_of(op: ModelJob) -> list[str]:
     return [str(s) for s in params.get("splits") or [params.get("split") or "val"]]
 
 
+def _classes_of(result: dict[str, Any], split: str, first: bool) -> list[dict[str, Any]]:
+    """A split's per-class numbers: an older node sent those of the first split only."""
+    return (result.get("split_classes") or {}).get(split) or ((result.get("classes") or []) if first else [])
+
+
 def op_detail(db: Session, settings: HubSettings, op_id: str) -> dict[str, Any]:
     """One evaluation (export, test) on its own screen: what ran where and how long, its numbers per class and per
     split, and what the job said (``log_count`` lines)."""
@@ -795,6 +887,7 @@ def op_detail(db: Session, settings: HubSettings, op_id: str) -> dict[str, Any]:
         "splits": _splits_of(op) if op.kind == "eval" else [],
         "split_metrics": result.get("splits") or {},  # several splits: each one's numbers
         "class_metrics": result.get("classes") or [],  # per class (of the first split when there are several)
+        "split_classes": result.get("split_classes") or {},  # … and of each (from nodes that send them)
         "node_id": data.get("node_id"),
         "started_at": data.get("started_at"),
         "finished_at": iso(job.finished_at) if job and job.finished_at else None,
@@ -933,7 +1026,7 @@ def compare(db: Session, settings: HubSettings, ids: list[str]) -> dict[str, Any
             group["rows"][op.model_id] = {
                 "op_id": op.id,
                 "metrics": numbers,
-                "class_metrics": (result.get("classes") or []) if n == 0 else [],
+                "class_metrics": _classes_of(result, each, n == 0),
                 "created_at": iso(op.created_at),
             }
     shown = []
@@ -996,7 +1089,7 @@ def release_evaluations(db: Session, settings: HubSettings, release_id: str, spl
                     "model": _model_ref(model),
                     "split": each,
                     "metrics": numbers,
-                    "class_metrics": (result.get("classes") or []) if n == 0 else [],
+                    "class_metrics": _classes_of(result, each, n == 0),
                     "created_at": iso(op.created_at),
                     "duration_s": (job.finished_at - job.started_at).total_seconds()
                     if job.finished_at and job.started_at

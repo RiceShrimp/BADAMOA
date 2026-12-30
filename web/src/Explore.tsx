@@ -5,7 +5,7 @@ import { ItemViewer } from "./ItemViewer";
 import { colorFor } from "./ReleaseTabs";
 import { TaskTags } from "./DataBoard";
 import { type Order, OrderReset, SortHandle, SortItem, Sortable, useOrder } from "./Order";
-import { DataAfterChoice, type GpuChoice, GpuChips, ImagesNote, PlaceGrid, PlaceRow, type PlaceServer, ServerSelect, copiedTo, gpuBody, spaceShort } from "./ServerPlace";
+import { DataAfterChoice, type GpuChoice, GpuChips, ImagesNote, PlaceGrid, PlaceRow, type PlaceServer, ServerSelect, WhyNot, copiedTo, gpuBody, onlyServer, spaceShort } from "./ServerPlace";
 import { AllProjects, ProjectPicker, useInProject, useProject } from "./ProjectPicker";
 import { LogTail } from "./Training";
 import { api, apiUpload } from "./api";
@@ -393,9 +393,9 @@ export function NewEmbedding({
     0,
     [releaseId],
   );
-  // the server is picked, never chosen for you (a version's other servers differ)
+  // the only server there is, else to be picked (a version's other servers differ)
   const [nodeId, setNodeId] = useState("");
-  useEffect(() => setNodeId(""), [servers]);
+  useEffect(() => setNodeId(onlyServer(servers?.nodes)), [servers]);
   const server = servers?.nodes.find((s) => s.id === nodeId);
   const [gpu, setGpu] = useState<GpuChoice>("auto");
   useEffect(() => setGpu("auto"), [nodeId]);
@@ -408,6 +408,23 @@ export function NewEmbedding({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const blocked = !row || !startable(row) || !server?.fits || short;
+  const why = saving
+    ? ""
+    : rows?.length === 0
+      ? "임베딩할 버전이 없습니다"
+      : !row || !servers
+        ? "불러오는 중입니다"
+        : !startable(row)
+          ? row.going
+            ? "이 버전의 벡터를 지금 만들고 있습니다"
+            : "만들 것이 없습니다"
+          : !server?.fits
+            ? servers.nodes.some((x) => x.fits)
+              ? "만들 서버를 고르세요"
+              : "벡터를 만들 서버가 없습니다"
+            : short
+              ? "고른 서버에 이미지를 받을 자리가 없습니다"
+              : "";
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -515,6 +532,7 @@ export function NewEmbedding({
         )}
         {error && <div className="error">{error}</div>}
         <div className="modal-actions">
+          <WhyNot why={why} />
           <button type="button" onClick={onClose}>
             취소
           </button>

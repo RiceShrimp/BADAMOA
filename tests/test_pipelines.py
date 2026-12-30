@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import time
 
+import httpx
 from test_e2e import INIT, _rpc
 from test_training import _logs, _train, _wait, hub, release  # noqa: F401 (fixtures)
 
@@ -57,6 +58,12 @@ def test_a_new_training_goes_on_to_evaluate_review_promote_and_export(hub, relea
     assert evaluated["message"] == "mAP50-95 0.400 (v1 val)" and evaluated["review_release_id"] == release["id"]
     op = hub.get(f"/api/model-ops/{evaluated['op_id']}").json()
     assert op["splits"] == ["val", "train"] and op["predicted"] == 8
+    # each split keeps its own per-image results and classes
+    assert [(t["name"].split("/")[0], t["split"]) for t in op["tables"]] == [("per_image", "val"), ("per_image", "train")]
+    assert set(op["split_classes"]) == {"val", "train"} and op["class_metrics"] == op["split_classes"]["val"]
+    base = str(hub.base_url).rstrip("/")
+    rows = {t["split"]: httpx.get(base + t["url"]).json()["rows"] for t in op["tables"]}
+    assert len(rows["val"]) == 2 and len(rows["train"]) == 6 and all(r[0].startswith("val") for r in rows["val"])
     checks = hub.get(f"/api/releases/{release['id']}/checks").json()
     assert checks[0]["id"] == evaluated["op_id"]  # 검수's newest model check is this model's
     # no SOTA yet: the first good model takes the alias

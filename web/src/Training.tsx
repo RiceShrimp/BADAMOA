@@ -1,8 +1,9 @@
 import { LineageGraph } from "./Lineage";
 import { type Preset, PresetBar, usePresets } from "./Presets";
-import { type DataPick, TrainData, combine, isCombined, usePickedData, wholeVersion } from "./TrainData";
-import { DataAfterChoice, GpuChips, ImagesNote, PlaceGrid, PlaceRow, type PlaceServer, spaceShort } from "./ServerPlace";
+import { type DataPick, TrainData, combine, isCombined, picksOf, usePickedData, wholeVersion } from "./TrainData";
+import { DataAfterChoice, GpuChips, ImagesNote, PlaceGrid, PlaceRow, type PlaceServer, WhyNot, onlyServer, spaceShort } from "./ServerPlace";
 import { MediaPanel } from "./Media";
+import { frontOf } from "./runForm";
 import { SweepFields, SweepList, type SweepMethod, type SweepSpec, SweepView, type Trial, parseTrial } from "./Sweeps";
 import { AliasChip, Annotations, ListFilter, useDebounced } from "./Annotate";
 import { FileList, fileSize } from "./Files";
@@ -14,6 +15,7 @@ import {
   SaveFields,
   type SaveSpec,
   type StepSettings,
+  followOf,
   followSteps,
   rememberFollow,
   rememberedFollow,
@@ -37,13 +39,16 @@ import {
   type RunDetail,
   type NodeChoice,
   type NodeChoices,
+  type RunAgainForm,
   type RunSync,
+  type StartData,
   STAGE_LABEL,
   type Template,
   type TemplateParam,
   classScore,
   keyMetrics,
   metric,
+  valName,
 } from "./trainTypes";
 import { Badge, Icon, Modal, STATUS_LABEL, Stat, VIA_LABEL, duration, timeAgo, usePolling } from "./ui";
 
@@ -190,7 +195,7 @@ function RunList({
           icon="chart"
           label={`최고 ${METRIC_LABEL[primary]}`}
           value={best ? metric(best.metrics[primary]) : "–"}
-          sub={best ? best.name : "완료한 학습 없음"}
+          sub={best ? `val · ${best.name}` : "완료한 학습 없음"}
         />
         <Stat icon="box" label="등록된 모델" value={runs?.filter((r) => r.model).length ?? 0} sub="학습이 끝나면 자동 등록" />
       </div>
@@ -403,8 +408,17 @@ function trainCopy(choices: NodeChoices, mode: "auto" | "pick", picked: string[]
   };
 }
 
-/** 서버 and 이미지 rows of 새 학습: the servers it may train on, picked (never chosen for you); a pipeline step
+/** 서버 and 이미지 rows of 새 학습: the servers it may train on (the only one there is begins ticked); a pipeline step
  * may leave it to the servers holding the version it runs on. */
+const cannotTrain = (n: NodeChoice) =>
+  !n.enabled
+    ? "작업 받지 않음"
+    : !(n.roles ?? ["compute"]).includes("compute")
+      ? "학습용 아님"
+      : !n.images && !n.can_receive
+        ? "0.37.0 이상으로 업데이트 필요"
+        : "";
+
 function NodeField({
   choices,
   mode,
@@ -435,13 +449,7 @@ function NodeField({
         {mode === "pick" && (
           <div className="node-pick">
             {choices.nodes.map((n) => {
-              const blocked = !n.enabled
-                ? "작업 받지 않음"
-                : !(n.roles ?? ["compute"]).includes("compute")
-                  ? "학습용 아님"
-                  : !n.images && !n.can_receive
-                    ? "0.37.0 이상으로 업데이트 필요"
-                    : "";
+              const blocked = cannotTrain(n);
               return (
                 <label key={n.id} className={blocked ? "off" : ""}>
                   <input type="checkbox" checked={picked.includes(n.id)} disabled={Boolean(blocked)} onChange={() => toggle(n.id)} />
@@ -613,6 +621,7 @@ function RunView({ runId }: { runId: string }) {
   const [live, setLive] = useState(true);
   const { data: run, error, refresh } = usePolling(() => api<RunDetail>(`/runs/${runId}`), live ? 2500 : 20000, [runId]);
   const [working, setWorking] = useState(false);
+  const [again, setAgain] = useState(false); // 새 학습 filled with this run's settings
   const [failure, setFailure] = useState<string | null>(null);
   const projectOf = run?.project_id ?? "";
   useInProject(projectOf);
@@ -640,11 +649,6 @@ function RunView({ runId }: { runId: string }) {
       setWorking(false);
     }
   };
-  const again = () =>
-    act(async () => {
-      const next = await api<Run>(`/runs/${run.id}/rerun`, { method: "POST" });
-      window.location.hash = `#/training/${next.id}`;
-    });
   const resume = () =>
     act(async () => {
       const next = await api<Run>(`/runs/${run.id}/resume`, { method: "POST" });
@@ -672,6 +676,8 @@ function RunView({ runId }: { runId: string }) {
     charts.push({ title: METRIC_LABEL[key] ?? key, series });
   }
   const items = run.export.items ?? {};
+  // what its numbers were measured on: the version's val, or what stood in for it
+  const valOf = valName(run.export.val_source);
   const excluded = run.export.excluded ?? {};
   const leftOut = (excluded.unlabelled ?? 0) + (excluded.partial ?? 0) + (excluded.missing ?? 0) + (excluded.over_half ?? 0) + (excluded.unreadable ?? 0);
   const classRows = [...run.class_metrics].sort((a, b) => classScore(b) - classScore(a));
@@ -729,7 +735,7 @@ function RunView({ runId }: { runId: string }) {
               이어서 실행
             </button>
           )}
-          <button disabled={working} onClick={again} title="같은 버전과 설정으로 새 실행을 시작합니다">
+          <button disabled={working} onClick={() => setAgain(true)} title="이 실행의 데이터와 설정이 채워진 새 학습을 엽니다. 그대로 시작하거나 바꿔서 시작합니다">
             다시 실행
           </button>
           {!active && (
@@ -753,6 +759,16 @@ function RunView({ runId }: { runId: string }) {
       />
 
       {failure && <div className="error">{failure}</div>}
+      {again && (
+        <RunAgain
+          run={run}
+          onClose={() => setAgain(false)}
+          onStarted={(id) => {
+            setAgain(false);
+            window.location.hash = `#/training/${id}`;
+          }}
+        />
+      )}
       {active && <Stages run={run} />}
       {!run.sweep && (
         <FollowBanner
@@ -792,7 +808,7 @@ function RunView({ runId }: { runId: string }) {
 
       <div className="stats five metrics">
         {metricKeys.map((k) => (
-          <Stat key={k} icon="chart" label={METRIC_LABEL[k]} value={metric(run.metrics[k])} sub={active ? "지금까지 최고" : "best 가중치"} />
+          <Stat key={k} icon="chart" label={METRIC_LABEL[k]} value={metric(run.metrics[k])} sub={`${valOf} · ${active ? "지금까지 최고" : "가장 좋은 epoch"}`} />
         ))}
         <Stat
           icon="clock"
@@ -961,7 +977,7 @@ function RunView({ runId }: { runId: string }) {
               <>
                 <dt>원본 실행</dt>
                 <dd>
-                  <a href={`#/training/${run.source_run_id}`}>같은 설정의 이전 실행</a>
+                  <a href={`#/training/${run.source_run_id}`}>다시 실행하기 전의 학습</a>
                 </dd>
               </>
             )}
@@ -1015,7 +1031,10 @@ function RunView({ runId }: { runId: string }) {
       {classRows.length > 0 && (
         <details className="card fold" open={classRows.length <= 12}>
           <summary>
-            클래스별 지표 <span className="muted">({classRows.length})</span>
+            클래스별 지표{" "}
+            <span className="muted">
+              ({classRows.length}) · {valOf}
+            </span>
           </summary>
           <ClassTable rows={classRows} />
         </details>
@@ -1414,7 +1433,28 @@ function trialsOf(space: unknown): Trial[] {
   }));
 }
 
-/** 새 학습; with ``settingsFor``, the settings of a pipeline's training or search step (nothing starts). */
+/** 다시 실행: 새 학습 filled with a run's settings, to start as it was or with something changed. */
+function RunAgain({ run, onClose, onStarted }: { run: Run; onClose: () => void; onStarted: (runId: string) => void }) {
+  const [form, setForm] = useState<RunAgainForm | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api<RunAgainForm>(`/runs/${run.id}/again`)
+      .then(setForm)
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  }, [run.id]);
+  if (form)
+    return (
+      <NewRun projectId={run.project_id} task={form.task || run.task} again={form} onClose={onClose} onStarted={onStarted} onSweep={(id) => (window.location.hash = `#/training/sweep/${id}`)} />
+    );
+  return (
+    <Modal title="다시 실행" onClose={onClose}>
+      {error ? <div className="error">{error}</div> : <p className="muted">설정을 불러오는 중…</p>}
+    </Modal>
+  );
+}
+
+/** 새 학습; ``again``: filled with a run's settings; with ``settingsFor``, the settings of a pipeline's training or
+ * search step (nothing starts). */
 export function NewRun({
   projectId,
   task,
@@ -1424,6 +1464,7 @@ export function NewRun({
   onStarted,
   onSweep,
   settingsFor,
+  again,
 }: {
   projectId: string;
   task: string;
@@ -1433,18 +1474,22 @@ export function NewRun({
   onStarted: (runId: string) => void;
   onSweep: (id: string) => void;
   settingsFor?: StepSettings;
+  again?: RunAgainForm;
 }) {
-  // A pipeline step's settings open as they were applied: every field below starts from them.
-  const given = settingsFor?.config ?? {};
+  // A pipeline step's settings (or those of the run done again) open as they were: every field below starts from them.
+  const given: Record<string, unknown> = settingsFor?.config ?? again?.config ?? {};
+  const [lost, setLost] = useState<string[]>([]); // of the run done again, what turned out here not to be there
   const givenNodes = Array.isArray(given.nodes) ? given.nodes.map(String) : [];
   // "학습 끝나면": the steps the Hub takes after this training (the last choice is offered again)
-  const [follow, setFollow] = useState<FollowSpec>(rememberedFollow);
+  const [follow, setFollow] = useState<FollowSpec>(() => (again ? followOf(again.after as Parameters<typeof followOf>[0]) : rememberedFollow()));
   const [save, setSave] = useState<SaveSpec>({ on: false, name: "", trigger: "manual" });
   const [tree, setTree] = useState<TreeDataset[] | null>(null);
   const [templates, setTemplates] = useState<Template[] | null>(null);
   const [environments, setEnvironments] = useState<Environment[]>([]);
-  const [picks, setPicks] = useState<DataPick[]>([]); // what it learns from (a pipeline step: nothing picked)
-  const [pickSeed, setPickSeed] = useState("0"); // which images, where only some of them are picked
+  const [picks, setPicks] = useState<DataPick[]>(() => picksOf(again?.data ?? null)); // what it learns from (a pipeline step: nothing picked)
+  const [pickSeed, setPickSeed] = useState(String(again?.data?.seed ?? 0)); // which images, where only some of them are picked
+  const [settled, setSettled] = useState(Boolean(again)); // the data to begin with is known (or that there is none)
+  const [began, setBegan] = useState<{ why: string; release: string; newer: { id: string; version: string } | null } | null>(null);
   const picked = usePickedData(projectId, picks, pickSeed);
   // What the rest of the form goes by: the version picked; of several the one they were put together into before, else
   // the first (their classes are the same) until the Hub puts them together at the start.
@@ -1487,6 +1532,8 @@ export function NewRun({
     Array.isArray(given.gpu_indices) && given.gpu_indices.length ? given.gpu_indices.map(Number) : given.gpus === 0 ? "cpu" : null,
   );
   const keptClasses = useRef<number[] | null>(Array.isArray(given.classes) && given.classes.length ? given.classes.map(Number) : null);
+  const firstServers = useRef(true);
+  const lastTargets = useRef(""); // the servers the GPU was picked for
   const keptMetric = useRef(String(given.metric ?? ""));
   // 이미지 탐색's vectors, made on the server it trains on from the copy it has (only the images without one)
   const [embed, setEmbed] = useState(Boolean(given.embed));
@@ -1506,16 +1553,31 @@ export function NewRun({
   useEffect(() => {
     void api<TreeDataset[]>(`/projects/${projectId}/datasets`).then((data) => {
       setTree(data);
+      if (again) return;
       const ready = data.flatMap((d) => d.releases.filter((r) => r.status === "ready" && !r.deleted_at).map((r) => wholeVersion(d.id, r.id)));
+      const begin = (wanted: DataPick[]) => {
+        setPicks((current) => (current.length ? current : wanted));
+        setSettled(true);
+      };
+      const wanted = ready.find((r) => r.release === releaseId);
       // a pipeline step: the pipeline's dataset only (none yet: no classes to pick, the task's model kinds)
-      const wanted = ready.find((r) => r.release === releaseId) ?? (settingsFor ? undefined : ready[0]);
-      setPicks((current) => (current.length ? current : wanted ? [wanted] : []));
+      if (wanted || settingsFor) return begin(wanted ? [wanted] : []);
+      // else what the project trained on last, or its newest that has something to train on
+      api<{ data: StartData | null; why: string; newer: { id: string; version: string } | null }>(`/projects/${projectId}/training-start`)
+        .then((found) => {
+          const first = picksOf(found.data);
+          setPickSeed(String(found.data?.seed ?? 0));
+          setBegan({ why: found.why, release: first[0]?.release ?? "", newer: found.newer });
+          begin(first);
+        })
+        .catch(() => begin([]));
     });
     void api<Environment[]>("/environments").then(setEnvironments);
     void api<ModelInfo[]>(`/projects/${projectId}/models`).then(setModels);
   }, [projectId]);
 
   useEffect(() => {
+    if (!settled || (picks.length > 0 && !tree)) return; // its task is not known yet
     setTemplates(null);
     const metrics = keyMetrics(runTask);
     setGoalMetric(metrics.includes(keptMetric.current) ? keptMetric.current : metrics[0]);
@@ -1526,27 +1588,53 @@ export function NewRun({
       const first = list.find((t) => t.name === wanted || t.id === wanted) ?? list[0];
       setTemplateName(first?.name ?? "");
       // a step's settings open as they were set (the model kind's own values first)
-      const kept = (given.params ?? {}) as Record<string, FormValue>;
-      setValues({ ...initialValues(first), ...(first?.name === wanted ? kept : {}) });
-      setPresetId(first?.name === wanted ? String(given.preset ?? "") : "");
+      const taken = Boolean(first) && (first.name === wanted || first.id === wanted);
+      const kept = Object.entries(taken ? ((given.params ?? {}) as Record<string, unknown>) : {}).flatMap(([name, v]) => {
+        const spec = first?.params.find((p) => p.name === name);
+        return spec && spec.type !== "object" ? [[name, asField(spec, v)] as const] : [];
+      });
+      setValues({ ...initialValues(first), ...Object.fromEntries(kept) });
+      setPresetId(taken ? String(given.preset ?? "") : "");
+      if (again && given.template && !taken) setLost((now) => [...now, `모델 종류 ${String(given.template)}: 여기서 고를 수 없어 ${first?.title ?? "다른 종류"}의 처음 값으로 둡니다.`]);
     });
-  }, [runTask, defaultTemplate]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [runTask, defaultTemplate, settled, picks.length > 0 && !tree]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
+    // some of the classes only: still those on another version of the same classes (several datasets become one)
+    const some = chosen.length > 0 && chosen.length < classes.length ? { of: classes.map((c) => c.id).join(), chosen } : null;
     setChosen([]);
     setChoices(null);
     setReleaseInfo(null);
     if (!release) return setClasses([]);
+    let live = true;
     void api<ReleaseInfo>(`/releases/${release}`).then((info) => {
       const ids = info.label_space.classes.map((c) => c.id);
-      const kept = keptClasses.current?.filter((id) => ids.includes(id)) ?? [];
+      if (!live) return;
+      const kept = (keptClasses.current ?? (some?.of === ids.join() ? some.chosen : [])).filter((id) => ids.includes(id));
       keptClasses.current = null;
       setClasses(info.label_space.classes);
       setChosen(kept.length ? kept : ids); // every class, until some are left out
       setReleaseInfo(info);
     });
-    void api<NodeChoices>(`/releases/${release}/nodes`).then(setChoices);
-  }, [release]);
+    void api<NodeChoices>(`/releases/${release}/nodes`).then((found) => {
+      if (!live) return;
+      setChoices(found);
+      if (settingsFor) return;
+      const usable = found.nodes.map((n) => ({ ...n, fits: !cannotTrain(n) }));
+      // of the run done again: its servers, those that can take it now
+      const away = firstServers.current && again ? usable.filter((n) => givenNodes.includes(n.id) && !(n.fits && n.status === "online")) : [];
+      firstServers.current = false;
+      if (away.length) setLost((now) => [...now, `학습한 서버 ${away.map((n) => `${n.name}(${cannotTrain(n) || "지금 응답 없음"})`).join(", ")}: 지금 쓸 수 없습니다.`]);
+      const only = onlyServer(usable);
+      setPickedNodes((now) => {
+        const there = now.filter((id) => usable.some((n) => n.id === id && n.fits) && !away.some((n) => n.id === id));
+        return there.length === 0 && only ? [only] : there;
+      });
+    });
+    return () => {
+      live = false;
+    };
+  }, [release]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const template = templates?.find((t) => t.name === templateName);
   // Where it trains decides the GPUs on offer: pick again whenever that changes.
@@ -1556,8 +1644,9 @@ export function NewRun({
   const embedding = embed && !settingsFor && targets.length > 0 && roleless.length === 0 && trials.length === 0 && (embedInfo?.todo ?? 1) > 0;
   const targetKey = targets.map((n) => n.id).join(",");
   useEffect(() => {
+    if (!targetKey || targetKey === lastTargets.current) return; // not known yet, or the same servers for another version
+    lastTargets.current = targetKey;
     if (keptGpus.current === null) return setGpuPick("auto");
-    if (!targetKey) return; // the servers are not known yet: a step's GPUs wait for them
     const one = targets.length === 1 ? targets[0] : null;
     const have = (one?.gpu_list ?? []).map((g) => g.index);
     const kept = keptGpus.current;
@@ -1576,11 +1665,12 @@ export function NewRun({
   const sentClasses = chosen.length === classes.length ? [] : chosen;
   const noClass = classes.length > 0 && chosen.length === 0;
   const fields = (template?.params ?? []).filter((p) => p.type !== "object");
-  // Only the model is picked up front; everything else (epochs, a curriculum's classes and switch …) is under
-  // 세부 설정, the settings the kind gives no heading first. The model: the kind's variant, else its first list.
+  // The model, the epochs and the image size are up front; everything else (a curriculum's classes and switch …) is
+  // under 세부 설정, the settings the kind gives no heading first. The model: the kind's variant, else its first list.
   const lead = template?.variant || fields.find((p) => !p.advanced && p.choices.length > 0)?.name || "";
-  const basic = fields.filter((p) => p.name === lead);
-  const advanced = fields.filter((p) => p.name !== lead);
+  const front = frontOf(fields);
+  const basic = [...fields.filter((p) => p.name === lead), ...fields.filter((p) => p.name !== lead && front.has(p.name))];
+  const advanced = fields.filter((p) => !basic.includes(p));
   // Hyperparameters under the headings the template gave them, in the template's order.
   const groups: [string, TemplateParam[]][] = [];
   for (const p of advanced) {
@@ -1635,6 +1725,13 @@ export function NewRun({
     }
     return params;
   };
+  // settings there is no box for (a table of values, sent through the API) go along with the kind they are of
+  const unseen = Object.fromEntries(
+    Object.entries(template && [template.name, template.id].includes(String(given.template)) ? ((given.params ?? {}) as Record<string, unknown>) : {}).filter(([name]) =>
+      template?.params.some((p) => p.name === name && p.type === "object"),
+    ),
+  );
+  const carried = (again?.config.carried ?? {}) as { unlabelled?: string; val_fraction?: number; min_vram_mb?: number; tags?: string[] };
 
   // Whether the version fits the model, asked as one picks: what would stop the start, and what to know first.
   const [preflight, setPreflight] = useState<{ problems: string[]; notes: string[] } | null>(null);
@@ -1649,7 +1746,7 @@ export function NewRun({
     const timer = window.setTimeout(() => {
       const space = Object.fromEntries(trials.map((t) => [t.name, {}]));
       void api<{ problems: string[]; notes: string[] }>("/runs/check", {
-        body: { release_id: release, template: template.id, params: collectParams(), classes: sentClasses, nodes, space },
+        body: { release_id: release, template: template.id, params: { ...unseen, ...collectParams() }, classes: sentClasses, nodes, space, ...(carried.val_fraction != null ? { val_fraction: carried.val_fraction } : {}) },
       })
         .then((found) => !stale && setPreflight(found))
         .catch(() => !stale && setPreflight(null));
@@ -1669,7 +1766,7 @@ export function NewRun({
     if (!settingsFor && picks.length === 0) return;
     setBusy(true);
     setError(null);
-    const params = collectParams();
+    const params: Record<string, unknown> = { ...unseen, ...collectParams() };
     const space: Record<string, SweepSpec> = {};
     for (const t of trials) {
       const parsed = parseTrial(fields.find((p) => p.name === t.name), t.text);
@@ -1760,18 +1857,20 @@ export function NewRun({
         nodes,
         data_after: nodes.length ? dataAfter : "",
         ...(embedding ? { embed: true } : {}),
+        ...carried,
+        ...(again ? { source_run_id: again.run.id } : {}),
       };
       const after = followSteps(follow);
       if (after.length > 0 || save.on) {
         // the training starts now as usual; the Hub takes the steps after it (and keeps them as a pipeline)
         const save_ = save.on ? { save: { name: save.name, trigger: save.trigger } } : {};
         const started = await api<PipelineRunView>("/pipeline-runs", { body: { release_id: trainOn, train: settings, after, ...save_ } });
-        rememberFollow(follow);
+        if (!again) rememberFollow(follow);
         onStarted(started.train_run_id ?? "");
         return;
       }
       const run = await api<Run>("/runs", { body: { release_id: trainOn, ...settings } });
-      rememberFollow(follow); // nothing ticked is a choice too
+      if (!again) rememberFollow(follow); // nothing ticked is a choice too
       onStarted(run.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -1780,10 +1879,58 @@ export function NewRun({
   };
 
   const none = tree != null && !tree.some((d) => d.releases.some((r) => r.status === "ready"));
+  // why it cannot start as it is, the first thing to do about it
+  const noServer = choices && !choices.nodes.some((n) => !cannotTrain(n));
+  const why = busy
+    ? ""
+    : !settingsFor && settled && picks.length === 0
+      ? "학습할 데이터를 고르세요"
+      : picked.error
+        ? "위의 학습 데이터를 먼저 고치세요"
+        : picked.counting
+          ? "이미지를 세는 중입니다"
+          : templates?.length === 0
+            ? "이 데이터를 학습하는 모델 종류가 없습니다"
+            : !template || !choices || !release
+              ? "불러오는 중입니다"
+              : noClass
+                ? "학습할 클래스를 고르세요 (세부 설정)"
+                : unpicked
+                  ? noServer
+                    ? "학습할 수 있는 서버가 없습니다"
+                    : "학습할 서버를 고르세요"
+                  : copy?.short
+                    ? "고른 서버에 이미지를 받을 자리가 없습니다"
+                    : blocked
+                      ? "위의 문제를 먼저 해결하세요"
+                      : "";
+  const started = tree?.flatMap((d) => d.releases.map((r) => ({ ...r, dataset: d }))).find((r) => r.id === began?.release);
+  const beganWith = began && picks.length > 0 && picks[0].release === began.release && (
+    <>
+      {began.why === "last" ? "지난번에 학습한 데이터입니다." : "학습할 이미지가 있는 가장 새 버전입니다."}
+      {began.newer && started && !isCombined(picks) && (
+        <>
+          {" "}
+          더 새 버전 {began.newer.version}이 있습니다.{" "}
+          <button type="button" className="link small" data-edits onClick={() => began.newer && setPicks([wholeVersion(started.dataset.id, began.newer.id)])}>
+            {began.newer.version}로 바꾸기
+          </button>
+        </>
+      )}
+    </>
+  );
+  const notTaken = [...(again?.lost ?? []), ...lost];
+  const asIs = [
+    ...(carried.unlabelled === "background" ? ["라벨 없는 이미지를 배경으로 넣기"] : []),
+    ...(carried.val_fraction != null ? [`val이 없을 때 떼어 낼 비율 ${carried.val_fraction}`] : []),
+    ...(carried.min_vram_mb ? [`GPU 메모리 ${carried.min_vram_mb.toLocaleString()} MB 이상`] : []),
+    ...(carried.tags?.length ? [`태그 ${carried.tags.join(", ")}`] : []),
+    ...Object.keys(unseen).map((name) => template?.params.find((p) => p.name === name)?.label || name),
+  ];
   const defaultEnv = template?.environment.default && environments.some((e) => e.name === template.environment.default);
 
   return (
-    <Modal title={settingsFor ? (settingsFor.kind === "sweep" ? "탐색 단계 설정" : "학습 단계 설정") : "새 학습"} onClose={onClose}>
+    <Modal title={settingsFor ? (settingsFor.kind === "sweep" ? "탐색 단계 설정" : "학습 단계 설정") : again ? "다시 실행" : "새 학습"} onClose={onClose}>
       {none ? (
         <>
           <p className="muted">이 프로젝트에는 학습할 버전이 없습니다. 먼저 데이터셋을 가져오세요.</p>
@@ -1795,6 +1942,29 @@ export function NewRun({
         </>
       ) : (
         <form onSubmit={submit}>
+          {again && (
+            <div className="again-note">
+              <p className="muted small">
+                <strong>{again.run.name}</strong>의 설정을 채웠습니다. 그대로 시작하거나, 바꿔서 시작하세요.
+                {asIs.length > 0 && ` 이 창에 칸이 없는 것도 그대로 씁니다: ${asIs.join(" · ")}.`}
+              </p>
+              {again.told.map((line) => (
+                <p key={line} className="muted small">
+                  {line}
+                </p>
+              ))}
+              {notTaken.length > 0 && (
+                <div className="notice compact">
+                  <strong>그대로 가져오지 못한 것</strong>
+                  <ul>
+                    {notTaken.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
           {settingsFor ? (
             // The version is the pipeline's when it runs, not one picked here
             <p className="muted small step-version-note">
@@ -1802,7 +1972,7 @@ export function NewRun({
               {releaseInfo ? ` 클래스와 설정은 지금 최신 ${releaseInfo.dataset.name} ${releaseInfo.version} 기준으로 보여 줍니다.` : ""}
             </p>
           ) : (
-            tree && picks.length + tree.length > 0 && <TrainData {...{ projectId, tree, picks }} onChange={setPicks} seed={pickSeed} onSeed={setPickSeed} data={picked} />
+            tree && picks.length + tree.length > 0 && <TrainData {...{ projectId, tree, picks }} onChange={setPicks} seed={pickSeed} onSeed={setPickSeed} data={picked} hint={beganWith || undefined} />
           )}
           {templates && templates.length === 0 && (
             <div className="notice">
@@ -1844,7 +2014,7 @@ export function NewRun({
               }}
             />
           )}
-          {basic.length > 0 && <div className="param-grid basic-params">{basic.map(field)}</div>}
+          {basic.length > 0 && <div className="param-grid basic-params">{basic.filter(isThere).map(field)}</div>}
           {releaseInfo?.draft && releaseInfo.draft.base?.id === releaseInfo.id && releaseInfo.draft.edited > 0 && (
             <div className="notice compact">
               작업 중에 고친 이미지 {releaseInfo.draft.edited.toLocaleString()}장은 아직 이 버전에 없습니다. 고친 라벨로 학습하려면{" "}
@@ -1950,6 +2120,7 @@ export function NewRun({
                 환경
                 <select value={extra.environment} onChange={setExtraField("environment")}>
                   <option value="">자동{defaultEnv ? ` (${template?.environment.default})` : ""}</option>
+                  {extra.environment === "auto" && <option value="auto">자동 설치</option>}
                   {template?.environment.declared_image && (
                     <option value="docker">Docker 이미지 ({template.environment.declared_image})</option>
                   )}
@@ -2010,7 +2181,7 @@ export function NewRun({
                 <input
                   value={extra.name}
                   onChange={setExtraField("name")}
-                  placeholder="자동: 데이터셋-버전-모델-오늘 날짜"
+                  placeholder={again && picks[0]?.release === again.data?.picks[0]?.release ? "자동: 원래 이름-오늘 날짜" : "자동: 데이터셋-버전-모델-오늘 날짜"}
                   title="비우면 데이터셋-버전-모델-오늘 날짜(같은 날 둘째부터 -2). 실행 이름은 Hub 전체에서 하나씩이라, 이미 있는 이름이면 번호가 붙습니다. 나중에 실행 화면에서 바꿀 수 있습니다."
                 />
               </label>
@@ -2054,10 +2225,11 @@ export function NewRun({
           {noClass && <div className="error">학습할 클래스를 하나 이상 고르세요 (세부 설정).</div>}
           {error && <div className="error">{error}</div>}
           <div className="modal-actions">
+            <WhyNot why={why} />
             <button type="button" onClick={onClose}>
               취소
             </button>
-            <button className="primary" disabled={busy || !release || !template || blocked || noClass || unpicked || Boolean(copy?.short) || Boolean(picked.error) || picked.counting}>
+            <button className="primary" disabled={busy || Boolean(why) || !release || !template || blocked || noClass || unpicked || Boolean(copy?.short) || Boolean(picked.error) || picked.counting}>
               {settingsFor ? "설정 적용" : trials.length > 0 ? "탐색 시작" : "학습 시작"}
             </button>
           </div>

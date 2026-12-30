@@ -715,7 +715,7 @@ function RolePicker({ roles, onChange }: { roles: string[]; onChange: (roles: st
   );
 }
 
-function AddNode({ onClose }: { onClose: () => void }) {
+export function AddNode({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState(""); // "": the server's hostname
   const [roles, setRoles] = useState(ROLES.map((r) => r.id));
   const [join, setJoin] = useState<JoinToken | null>(null);

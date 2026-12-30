@@ -1,7 +1,7 @@
 import { FileList } from "./Files";
 import { LoggedTable } from "./Media";
 import { type FormEvent, Fragment, useEffect, useState } from "react";
-import { DataAfterChoice, type GpuChoice, GpuChips, ImagesNote, PlaceGrid, PlaceRow, type PlaceServer, ServerSelect, copiedTo, gpuBody, spaceShort } from "./ServerPlace";
+import { DataAfterChoice, type GpuChoice, GpuChips, ImagesNote, PlaceGrid, PlaceRow, type PlaceServer, ServerSelect, WhyNot, copiedTo, gpuBody, onlyServer, spaceShort } from "./ServerPlace";
 import { api } from "./api";
 import { type ReleaseInfo, type TreeDataset, sameTask, taskLabel } from "./catalogTypes";
 import { METRIC_LABEL, type ModelDetail, type ModelOp, keyMetrics, metric } from "./trainTypes";
@@ -13,7 +13,8 @@ const ACTION_LABEL: Record<string, string> = { eval: "평가", export: "내보�
 function codeNote(op: ModelOp): string {
   return op.code?.trained_with && op.code.version ? ` · ${op.code.name ?? ""} ${op.code.version} 코드로` : "";
 }
-const SPLIT_LABEL: Record<string, string> = { val: "val", test: "test", train: "train" };
+/** The splits an evaluation measured: its numbers are the first one's (``result.splits``: each one's). */
+export const splitsOf = (op: ModelOp): string[] => (Array.isArray(op.params.splits) && op.params.splits.length ? op.params.splits.map(String) : [String(op.params.split ?? "val")]);
 const ACTIVE = ["queued", "running"];
 
 /** What can be done with a trained model — evaluate, export, test on images — and what came of it. */
@@ -96,7 +97,7 @@ export function ModelOps({ model }: { model: ModelDetail }) {
                         <td>
                           <a href={`#/models/eval/${op.id}`} title="평가 화면: 로그 · 클래스별 · 다시 실행 · 같은 데이터로 비교">
                             {op.release ? `${op.release.dataset} ${op.release.version}` : "삭제된 버전"} ·{" "}
-                            {SPLIT_LABEL[String(op.params.split)] ?? String(op.params.split)}
+                            {splitsOf(op)[0]}
                           </a>
                           {!ACTIVE.includes(op.status) && (
                             <button
@@ -111,6 +112,11 @@ export function ModelOps({ model }: { model: ModelDetail }) {
                             >
                               삭제
                             </button>
+                          )}
+                          {splitsOf(op).length > 1 && (
+                            <div className="muted small">
+                              지표는 {splitsOf(op)[0]}의 것 · <a href={`#/models/eval/${op.id}`}>{splitsOf(op).slice(1).join(" · ")}도 보기</a>
+                            </div>
                           )}
                         </td>
                         {metricKeys.map((k) => (
@@ -140,26 +146,7 @@ export function ModelOps({ model }: { model: ModelDetail }) {
                       {shown === op.id && (
                         <tr className="op-files">
                           <td colSpan={metricKeys.length + 4}>
-                            {[...(op.tables ?? [])]
-                              .sort((a, b) => (a.name.startsWith("failures") ? -1 : 1) - (b.name.startsWith("failures") ? -1 : 1))
-                              .map((t) => (
-                                <div key={t.name} className="op-table">
-                                  <div className="eyebrow">
-                                    {t.name.startsWith("failures")
-                                      ? "틀린 것이 많은 이미지"
-                                      : t.name.startsWith("per_image")
-                                        ? "이미지별 결과 (틀린 것 먼저)"
-                                        : t.name}
-                                  </div>
-                                  <LoggedTable
-                                    file={t}
-                                    images={{
-                                      ...Object.fromEntries(op.files.filter((f) => f.kind === "image").map((f) => [f.name, f.url])),
-                                      ...(op.table_images ?? {}),
-                                    }}
-                                  />
-                                </div>
-                              ))}
+                            <OpTables op={op} splits={splitsOf(op)} />
                             {op.files.length > 0 && <FileList files={op.files} />}
                           </td>
                         </tr>
@@ -205,6 +192,46 @@ export function ModelOps({ model }: { model: ModelDetail }) {
 
       {dialog === "eval" && <EvalDialog model={model} onClose={() => setDialog(null)} onStarted={started} />}
       {dialog === "export" && <ExportDialog model={model} onClose={() => setDialog(null)} onStarted={started} />}
+    </>
+  );
+}
+
+/** What an evaluation recorded per image, of one of the splits it measured. ``split``: chosen outside, else here. */
+export function OpTables({ op, splits, split: given }: { op: ModelOp; splits: string[]; split?: string }) {
+  const having = splits.filter((s) => op.tables?.some((t) => (t.split || splits[0]) === s));
+  const [picked, setPicked] = useState("");
+  const split = given ?? (having.includes(picked) ? picked : (having[0] ?? splits[0]));
+  const tables = (op.tables ?? []).filter((t) => (t.split || splits[0]) === split);
+  if (!op.tables?.length) return null;
+  return (
+    <>
+      {given === undefined && having.length > 1 && (
+        <div className="segmented op-split" role="group" aria-label="이미지별 결과의 split">
+          {having.map((s) => (
+            <button key={s} type="button" className={s === split ? "active" : ""} onClick={() => setPicked(s)}>
+              {s}
+            </button>
+          ))}
+        </div>
+      )}
+      {tables.length === 0 && <p className="muted small">{split}의 이미지별 결과는 남아 있지 않습니다. 다시 실행하면 split마다 남습니다.</p>}
+      {tables
+        .sort((a, b) => (a.name.startsWith("failures") ? -1 : 1) - (b.name.startsWith("failures") ? -1 : 1))
+        .map((t) => (
+          <div key={`${split}-${t.name}`} className="op-table">
+            <div className="eyebrow">
+              {t.name.startsWith("failures") ? "틀린 것이 많은 이미지" : t.name.startsWith("per_image") ? "이미지별 결과 (틀린 것 먼저)" : t.name}
+              {split && <span className="tag as-is">{split}</span>}
+            </div>
+            <LoggedTable
+              file={t}
+              images={{
+                ...Object.fromEntries(op.files.filter((f) => f.kind === "image").map((f) => [f.name, f.url])),
+                ...(op.table_images ?? {}),
+              }}
+            />
+          </div>
+        ))}
     </>
   );
 }
@@ -294,12 +321,12 @@ export interface Places {
 }
 
 /**
- * An evaluation's server, as 새 학습 asks it: picked (never chosen for you), what happens to the version's images,
+ * An evaluation's server, as 새 학습 asks it: the only one there is, else to be picked; what happens to the version's images,
  * its GPU, and what becomes of a copy sent there. ``ready``: a server that fits, with room for the copy.
  */
 export function useEvalPlace(places: Places | null | undefined) {
   const [node, setNode] = useState("");
-  useEffect(() => setNode(""), [places]);
+  useEffect(() => setNode(onlyServer(places?.nodes)), [places]);
   const [gpu, setGpu] = useState<GpuChoice>("auto");
   useEffect(() => setGpu("auto"), [node]);
   const [dataAfter, setDataAfter] = useState<"keep" | "delete">("keep");
@@ -315,6 +342,16 @@ export function useEvalPlace(places: Places | null | undefined) {
     server,
     copied,
     ready: Boolean(server?.fits) && !spaceShort(server, places?.bytes ?? 0),
+    // why not, to say beside the button
+    why: !places
+      ? "서버를 찾는 중입니다"
+      : !server
+        ? places.nodes.some((n) => n.fits)
+          ? "실행할 서버를 고르세요"
+          : "실행할 수 있는 서버가 없습니다"
+        : spaceShort(server, places.bytes)
+          ? "고른 서버에 이미지를 받을 자리가 없습니다"
+          : "",
     body: { node_id: node, ...gpuBody(gpu, server), data_after: copied ? dataAfter : "" },
   };
 }
@@ -546,6 +583,7 @@ function EvalDialog({ model, onClose, onStarted }: DialogProps) {
         )}
         {error && <div className="error">{error}</div>}
         <div className="modal-actions">
+          <WhyNot why={busy ? "" : !release ? (tree ? "평가할 버전이 없습니다" : "") : place.why} />
           <button type="button" onClick={onClose}>
             취소
           </button>

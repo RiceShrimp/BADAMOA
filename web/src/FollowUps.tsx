@@ -1,31 +1,14 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { api } from "./api";
 import type { TreeDataset } from "./catalogTypes";
+import { AS_BEFORE, DEFAULT_ALIAS, type FollowSpec, NO_FOLLOW, type StepKind, followSteps } from "./runForm";
 import { METRIC_LABEL, keyMetrics } from "./trainTypes";
 import { Badge, Icon, Modal, timeAgo, usePolling } from "./ui";
 import "./pipelines.css";
 
-// ---- what the Hub sends about pipelines ----------------------------------------------------
+export { DEFAULT_ALIAS, type FollowSpec, type StepKind, type StepSpec, followOf, followSteps } from "./runForm";
 
-export type StepKind =
-  | "import"
-  | "mix"
-  | "check"
-  | "review"
-  | "sync"
-  | "embed"
-  | "autolabel"
-  | "label"
-  | "confirm"
-  | "train"
-  | "sweep"
-  | "eval"
-  | "promote"
-  | "export";
-export interface StepSpec {
-  kind: StepKind;
-  config: Record<string, unknown>;
-}
+// ---- what the Hub sends about pipelines ----------------------------------------------------
 
 /** The new-run dialog opened for a pipeline's training or search step: it gives back the settings, starts nothing. */
 export interface StepSettings {
@@ -48,7 +31,6 @@ export interface PipelineTemplate {
   steps: { kind: StepKind; label: string; summary: string; gate: boolean; config: Record<string, unknown> }[];
 }
 
-export const DEFAULT_ALIAS = "SOTA";
 
 /** 와/과 after a word: by its last sound (Hangul by its final consonant; a Latin word ending in l, m, n or ng too). */
 export function wa(word: string): string {
@@ -204,20 +186,7 @@ export function StepChain({
 
 // ---- "학습 끝나면": the steps after a training --------------------------------------------
 
-export interface FollowSpec {
-  template?: string; // a template's steps after its training, instead of the choices below
-  templateSteps?: StepSpec[];
-  eval: boolean;
-  release: string; // "" = the version it trained on
-  split: string; // auto | val | test | train
-  review: boolean;
-  promote: boolean;
-  alias: string;
-  export: boolean;
-}
-
 const FOLLOW_KEY = "badamoa.follow-ups"; // the last choice, offered again next time (this browser only)
-const NO_FOLLOW: FollowSpec = { eval: false, release: "", split: "auto", review: true, promote: false, alias: DEFAULT_ALIAS, export: false };
 
 export function rememberedFollow(): FollowSpec {
   try {
@@ -235,16 +204,6 @@ export function rememberFollow(spec: FollowSpec) {
   } catch {
     /* not kept */
   }
-}
-
-/** The steps a choice makes, in the Hub's order (evaluate → promote → export). */
-export function followSteps(spec: FollowSpec): StepSpec[] {
-  if (spec.template && spec.templateSteps) return spec.templateSteps;
-  const steps: StepSpec[] = [];
-  if (spec.eval) steps.push({ kind: "eval", config: { release_id: spec.release, split: spec.split, review: spec.review } });
-  if (spec.eval && spec.promote) steps.push({ kind: "promote", config: { alias: spec.alias.trim() || DEFAULT_ALIAS } });
-  if (spec.export) steps.push({ kind: "export", config: { format: "onnx" } });
-  return steps;
 }
 
 export const SPLIT_CHOICES: [string, string][] = [
@@ -282,8 +241,11 @@ export function FollowFields({
       .then((list) => setTemplates(list.filter((t) => t.starts_with_train && t.steps.length > 1)))
       .catch(() => setTemplates([]));
   }, []);
-  const chosen = spec.template ? templates.find((t) => t.id === spec.template) : undefined;
+  const [before] = useState(spec.template === AS_BEFORE ? spec.templateSteps : undefined);
+  const asBefore = { description: "다시 실행하는 학습에 붙어 있던 단계 그대로입니다.", steps: [{ kind: "train", label: "학습" }, ...(before ?? [])] };
+  const chosen = spec.template === AS_BEFORE ? asBefore : spec.template ? templates.find((t) => t.id === spec.template) : undefined;
   const pick = (id: string) => {
+    if (id === AS_BEFORE) return set({ template: AS_BEFORE, templateSteps: before });
     const t = templates.find((x) => x.id === id);
     set({ template: t?.id, templateSteps: t?.steps.slice(1).map((step) => ({ kind: step.kind, config: step.config })) });
   };
@@ -293,11 +255,12 @@ export function FollowFields({
         {legend} <span className="muted">— Hub가 이어서 합니다{optional ? " (선택)" : ""}</span>
       </legend>
       {hint}
-      {templates.length > 0 && (
+      {(templates.length > 0 || before) && (
         <div className="pl-check">
           <label htmlFor="fu-template">무엇을</label>
           <select id="fu-template" value={spec.template ?? ""} onChange={(e) => pick(e.target.value)}>
             <option value="">직접 고르기</option>
+            {before && <option value={AS_BEFORE}>그때 붙였던 것 그대로</option>}
             {templates.map((t) => (
               <option key={t.id} value={t.id}>
                 템플릿: {t.name}
@@ -308,7 +271,7 @@ export function FollowFields({
       )}
       {chosen ? (
         <div className="pl-sub pl-template-pick">
-          <StepChain steps={chosen.steps.slice(1)} plain />
+          <StepChain steps={chosen.steps.slice(1) as Parameters<typeof StepChain>[0]["steps"]} plain />
           <span className="pl-hint">{chosen.description}</span>
         </div>
       ) : (

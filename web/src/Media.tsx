@@ -7,7 +7,22 @@ export interface MediaFile {
   kind: "image" | "table" | "file";
   caption: string;
   url: string;
+  split?: string; // of an evaluation of several, the one it is of
 }
+
+// The per-image results every built-in kind records, as people read them (``headsOf``: only a table that has both the
+// labels and the predictions; anyone's own table keeps the names it was given)
+const HEADS: Record<string, string> = {
+  image: "이미지",
+  truth: "정답",
+  predicted: "예측",
+  found: "맞음",
+  missed: "놓침",
+  extra: "잘못 찾음",
+  confidence: "확신도",
+  correct: "맞음",
+};
+const headsOf = (columns: string[]) => (columns.includes("truth") && columns.includes("predicted") ? columns.map((c) => HEADS[c] ?? c) : columns);
 
 export interface RunMedia {
   key: string;
@@ -351,9 +366,10 @@ function TableView({
       .then((data: Table) => setTable(data))
       .catch((e) => setFailure(e instanceof Error ? e.message : String(e)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [file.name]);
+  }, [file.name, file.split]);
 
   const names = table?.classes ?? [];
+  const heads = headsOf(table?.columns ?? []);
   const overlayColumn = table ? table.columns.findIndex((_, i) => table.rows.some((r) => isOverlay(r[i]))) : -1;
   const drawing: Drawing = { truth, minScore, names };
 
@@ -389,7 +405,10 @@ function TableView({
   if (failure) return <div className="error">표를 읽지 못했습니다: {failure}</div>;
   if (!table) return <p className="muted small">표를 불러오는 중…</p>;
   const gallery = overlayColumn >= 0 && !asTable;
-  const numeric = table.columns.map((c, i) => [c, i] as const).filter(([, i]) => table.rows.some((r) => typeof r[i] === "number"));
+  const numeric = heads.map((c, i) => [c, i] as const).filter(([, i]) => table.rows.some((r) => typeof r[i] === "number"));
+  // a classification's: the class it is and the one it got, by name (recorded by number)
+  const isClass = (i: number) => table.columns.includes("correct") && ["truth", "predicted"].includes(table.columns[i]);
+  const isNumeric = (i: number) => !isClass(i) && numeric.some(([, at]) => at === i);
   return (
     <div className="logged-table">
       <div className="table-tools">
@@ -465,7 +484,7 @@ function TableView({
                 ) : (
                   <div className="muted small">이미지 없음</div>
                 )}
-                <figcaption>{summary(row, overlayColumn, table.columns)}</figcaption>
+                <figcaption>{summary(row, overlayColumn, heads)}</figcaption>
               </figure>
             );
           })}
@@ -478,10 +497,10 @@ function TableView({
                 {table.columns.map((c, i) => (
                   <th
                     key={c}
-                    className="sortable"
+                    className={`sortable${isNumeric(i) ? " right" : ""}`}
                     onClick={() => setSort(sort?.col === i ? { col: i, dir: sort.dir === 1 ? -1 : 1 } : { col: i, dir: 1 })}
                   >
-                    {c}
+                    {heads[i]}
                     {sort?.col === i ? (sort.dir === 1 ? " ↑" : " ↓") : ""}
                   </th>
                 ))}
@@ -491,9 +510,9 @@ function TableView({
               {rows.slice(0, SHOWN_ROWS).map((row, r) => (
                 <tr key={r}>
                   {table.columns.map((c, i) => {
-                    const value = row[i];
+                    const value = isClass(i) ? (names[row[i] as number] ?? row[i]) : row[i];
                     return (
-                      <td key={c} className={typeof value === "number" ? "num right" : ""}>
+                      <td key={c} className={typeof value === "number" && isNumeric(i) ? "num right" : ""}>
                         {isOverlay(value) ? (
                           images[value.image] ? (
                             <div className="cell-overlay">
@@ -527,7 +546,7 @@ function TableView({
         <Lightbox
           rows={rows.slice(0, SHOWN_ROWS)}
           column={overlayColumn}
-          columns={table.columns}
+          columns={heads}
           at={opened}
           onAt={setOpened}
           images={images}

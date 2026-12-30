@@ -118,23 +118,18 @@ ENDED = {"failed": "failed", "stopped": "stopped", "held": "held"}  # a step's e
 MAX_NAME = 160
 MAX_STEPS = 20
 MAX_RUNS_SHOWN = 50
-# What a training step may carry: the new-run dialog's settings, without the version (the run's own)
+# What a training step may carry: the new-run dialog's settings, without the version (the run's own). ``ONCE``: of the
+# training started now, not of a pipeline kept from it (which makes the vectors in a step of its own)
 TRAIN_KEYS = (
     "template", "environment", "params", "name", "model_name", "classes", "unlabelled", "val_fraction", "gpus",
     "gpu_indices", "min_vram_mb", "base_model_id", "tags", "note", "nodes", "data_after", "preset",
+    *(ONCE := ("embed", "source_run_id")),
 )  # fmt: skip
 SWEEP_KEYS = (
     "template", "environment", "params", "space", "method", "metric", "goal", "max_runs", "parallel", "classes",
     "gpus", "nodes",
 )  # fmt: skip
-METRIC_LABEL = {
-    "map50_95": "mAP50-95",
-    "map50": "mAP50",
-    "mask_map50_95": "mask mAP50-95",
-    "pose_map50_95": "pose mAP50-95",
-    "top1": "Top-1",
-    "top5": "Top-5",
-}
+METRIC_LABEL = training.METRIC_NAME
 
 # The ways to start from. Blanks (the training's model kind, the model a SOTA check looks at, the settings a search
 # tries) are filled in when a pipeline is made from one.
@@ -871,6 +866,9 @@ def create_pipeline(
     cleaned = clean_steps(db, dataset, steps)
     if any(s["config"].get("attached") for s in cleaned):
         raise ServiceError(400, "저장하는 파이프라인의 학습 단계에는 설정이 있어야 합니다.")
+    for step in cleaned:
+        if step["kind"] == "train":
+            step["config"] = {k: v for k, v in step["config"].items() if k not in ONCE}
     _check_code(db, dataset, cleaned)
     if trigger not in TRIGGERS:
         raise ServiceError(400, "trigger는 manual(직접 실행) 또는 new_version(새 버전이 생기면)입니다.")
@@ -946,7 +944,8 @@ def _for_template(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for step in out:
         if step["kind"] in MAKES_MODEL:
             step["config"].pop("classes", None)
-            step["config"].pop("name", None)  # a run name is the run's own
+            for own in ("name", *ONCE):  # a run name is the run's own
+                step["config"].pop(own, None)
     return out
 
 
@@ -989,7 +988,7 @@ def delete_template(db: Session, user: User, template_id: str, via: str = "api")
     services.audit(db, user.id, via, "pipeline.template.delete", row.id, name=row.name)
 
 
-def _steps_view(db: Session, project: Project | None, dataset: Dataset | None, steps: list[dict[str, Any]]) -> list[dict]:
+def steps_view(db: Session, project: Project | None, dataset: Dataset | None, steps: list[dict[str, Any]]) -> list[dict]:
     return [
         {
             "kind": s["kind"],
@@ -1006,7 +1005,7 @@ def list_templates(db: Session) -> list[dict[str, Any]]:
     """The built-in templates, then the saved ones (newest first)."""
     users = dict(db.execute(select(User.id, User.username)).all())
     out = [
-        {**t, "builtin": True, "created_by": None, "created_at": None, "steps": _steps_view(db, None, None, t["steps"])}
+        {**t, "builtin": True, "created_by": None, "created_at": None, "steps": steps_view(db, None, None, t["steps"])}
         for t in BUILTIN_TEMPLATES
     ]
     rows = db.scalars(
@@ -1023,7 +1022,7 @@ def list_templates(db: Session) -> list[dict[str, Any]]:
                 "created_by": users.get(row.created_by or ""),
                 "created_by_id": row.created_by,
                 "created_at": iso(row.created_at),
-                "steps": _steps_view(db, None, None, row.steps),
+                "steps": steps_view(db, None, None, row.steps),
             }
         )
     for t in out:
@@ -2196,7 +2195,7 @@ def pipeline_view(db: Session, settings: HubSettings, pipeline: Pipeline, detail
         "project_id": pipeline.project_id,
         "project": {"id": project.id, "name": project.name} if project else None,
         "dataset": {"id": dataset.id, "name": dataset.name, "task": catalog.dataset_task(dataset)} if dataset else None,
-        "steps": _steps_view(db, project, dataset, pipeline.steps),
+        "steps": steps_view(db, project, dataset, pipeline.steps),
         "trigger": pipeline.trigger,
         "watch_since": iso(pipeline.watch_since),
         "note": pipeline.note,

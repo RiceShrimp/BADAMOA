@@ -4,7 +4,7 @@ import type { NodeGpu } from "./trainTypes";
 
 /**
  * Where a job over a version's images runs, as every start dialog asks it (새 학습 · 새 임베딩 · 새 오토라벨 ·
- * 모델로 검사하기): the server (picked, never chosen for you), what happens to the images (there, or received
+ * 모델로 검사하기): the server (the one there is, else to be picked), what happens to the images (there, or received
  * first: how much, where to and the room there), the GPU by number, and what becomes of a copy sent there.
  * Laid out as rows of a label on the left and the choice on the right.
  */
@@ -27,6 +27,20 @@ export interface PlaceServer {
 
 /** 자동 (a free one) · CPU only · GPUs by number. */
 export type GpuChoice = "auto" | "cpu" | number[];
+
+/** The server to begin with: the only one that can take it now ("" none, or several to pick from). */
+export function onlyServer(servers: { id: string; status: string; fits: boolean }[] | undefined): string {
+  const usable = (servers ?? []).filter((s) => s.fits && s.status === "online");
+  return usable.length === 1 ? usable[0].id : "";
+}
+
+/** Beside a button that cannot be pressed: why ("" it can be). */
+export const WhyNot = ({ why }: { why: string }) =>
+  why ? (
+    <span className="why-not small" role="status">
+      {why}
+    </span>
+  ) : null;
 
 const GB = 1024 ** 3;
 
@@ -57,7 +71,7 @@ export function PlaceRow({ label, children }: { label: string; children: ReactNo
   );
 }
 
-/** One server, nothing chosen until someone picks; each with its GPUs and whether it has the images. */
+/** One server, picked from those there are; each with its GPUs and whether it has the images. */
 export function ServerSelect({
   servers,
   value,

@@ -9,7 +9,7 @@ from typing import Any
 
 import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -244,6 +244,7 @@ async def put_file(
     caption: str = "",
     key: str = "",
     step: int | None = None,
+    split: str = "",
     hub: Hub = Depends(get_hub),
 ) -> dict[str, Any]:
     """A result file (an exported model, an annotated image), streamed to disk and stored by content hash."""
@@ -268,7 +269,7 @@ async def put_file(
             node = services.authenticate_node(db, token)
             if node is None:
                 raise HTTPException(status_code=401, detail="노드 인증 실패")
-            return modelops.add_file(db, node, job_id, name, blob, size, media, caption, storage=_storage(hub))
+            return modelops.add_file(db, node, job_id, name, blob, size, media, caption, storage=_storage(hub), split=split)
 
     return await anyio.to_thread.run_sync(record)
 
@@ -289,6 +290,8 @@ def finish(
 def op_file(key: str, exp: int, sig: str, hub: Hub = Depends(get_hub), db: Session = Depends(db_session)) -> Response:
     if not catalog.verify_media(hub.settings, "op", key, exp, sig):
         raise HTTPException(status_code=403, detail="링크가 만료되었거나 올바르지 않습니다.")
+    if len(parts := key.split("-")) == 3 and parts[1] == "images":  # made from the predictions that were kept
+        return JSONResponse(modelops.per_image(db, parts[0], parts[2]))
     entry = modelops.file_of(db, key)
     storage = _storage(hub)
     if not storage.has_blob(entry["blob"]):

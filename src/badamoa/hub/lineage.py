@@ -26,7 +26,6 @@ from .train_models import ModelJob, ModelVersion, Run, Sweep
 DEPTH = 4  # how far back and forward to follow
 MAX_OPS = 12
 MAX_CHILDREN = 10
-SPLIT = {"val": "val", "test": "test", "train": "train"}
 
 
 class _Graph:
@@ -91,8 +90,12 @@ class _Graph:
             dataset = self.db.get(Dataset, release.dataset_id) if release else None
             where = f"{dataset.name} {release.version}" if release and dataset else "삭제된 버전"
             value = (op.result or {}).get("metrics", {}).get(metric)
-            label = f"{where} {SPLIT.get(str(op.params.get('split')), op.params.get('split', ''))}"
-            sub = f"{metric} {value:.3f}" if isinstance(value, int | float) else _status_text(status)
+            splits = [str(s) for s in op.params.get("splits") or [op.params.get("split", "")]]
+            label = f"{where} {' · '.join(splits)}"
+            # the number is the first split's: said, when it measured several
+            of = f"{splits[0]} " if len(splits) > 1 else ""
+            said = training.METRIC_NAME.get(metric, metric)
+            sub = f"{of}{said} {value:.3f}" if isinstance(value, int | float) else _status_text(status)
         elif op.kind == "export":
             label, sub = str(op.params.get("format", "")).upper(), _status_text(status)
         else:

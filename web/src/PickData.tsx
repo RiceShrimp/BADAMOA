@@ -168,7 +168,7 @@ export function SeedBar({ seed, onChange, idle, moves }: { seed: string; onChang
         <span>시드</span>
         <input type="number" min={0} step={1} value={seed} onChange={(e) => onChange(e.target.value)} aria-label="시드" />
       </label>
-      <button type="button" className="small" disabled={idle} onClick={() => onChange(String(1 + Math.floor(Math.random() * 9999)))} title="시드를 바꿔 다른 이미지를 뽑습니다">
+      <button type="button" className="small" data-edits disabled={idle} onClick={() => onChange(String(1 + Math.floor(Math.random() * 9999)))} title="시드를 바꿔 다른 이미지를 뽑습니다">
         <Icon name="refresh" size={13} /> 다시 뽑기
       </button>
       <span className="muted small">
@@ -550,6 +550,7 @@ export function PickRows({
                       <button
                         type="button"
                         className="link small"
+                        data-edits
                         title="test 이미지를 어느 split에 넣을지 직접 정합니다"
                         onClick={() => {
                           set(d, turnOn(d, { takes: { test: "test" } }));
@@ -648,7 +649,7 @@ function Every({ count, groups, onSet }: { count: number; groups: PickGroups[]; 
         <span>배경 최대</span>
         <Most value={every.background} unit="%" onChange={(background) => setEvery({ ...every, background })} label="모두: 배경 최대 %" />
       </label>
-      <button type="button" className="small" onClick={() => onSet({ ...every, how })}>
+      <button type="button" className="small" data-edits onClick={() => onSet({ ...every, how })}>
         모두 이 값으로
       </button>
     </div>
