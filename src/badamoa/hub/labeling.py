@@ -18,7 +18,7 @@ from typing import Any
 from sqlalchemy import delete, exists, false, func, insert, select
 from sqlalchemy.orm import Session
 
-from . import catalog, checks, drafts, findings, qa, services
+from . import catalog, checks, drafts, findings, fit, qa, services
 from .catalog_models import (
     Dataset,
     ItemPrediction,
@@ -77,6 +77,10 @@ def _chosen(db: Session, release: Release, wanted: dict[str, Any]) -> Any:
         counting=checks.rule(
             **{key: number(key) for key in ("conf", "min_area", "reclass_conf", "missed_iou", "box_iou")},
             box_inside=wanted.get("box_inside") not in (False, "false"),
+            **{key: number(key) for key in ("fit_conf", "fit_same", "fit_off")},
+            fit_levels=str(wanted.get("fit_levels") or ""),
+            fit_apart=wanted.get("fit_apart") in (True, "true"),
+            others=str(wanted.get("others") or ""),
         ),
         at=qa.limits(str(wanted.get("rules") or "")),
         least=findings.floors(str(wanted.get("least") or "")),
@@ -86,7 +90,7 @@ def _chosen(db: Session, release: Release, wanted: dict[str, Any]) -> Any:
     if query is None:  # only what the work in progress changed, and there is none
         return select(ReleaseItem.item_id).where(false())
     by_run = bool(suspect) and findings.is_run(db, suspect)
-    if suspect and not by_run and not picks and mistake not in checks.MISTAKES:  # an evaluation's: those it got wrong
+    if suspect and not by_run and not picks and mistake not in (*checks.MISTAKES, fit.CHECK):  # those it got wrong
         query = query.where(ItemPrediction.wrong > 0)
     return query.with_only_columns(ReleaseItem.item_id)
 

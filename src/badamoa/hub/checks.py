@@ -101,6 +101,9 @@ def ingest(db: Session, op: ModelJob, raw: bytes) -> int:
             db.execute(insert(ItemPrediction), rows)
             matched += len(rows)
     if replaced:  # images it had counted before: the curve again from all of them
+        from . import fit  # noqa: PLC0415  (it reads this)
+
+        fit.forget(db, [op.id])
         recount(db, op)
     else:
         _keep_curve(db, op.id, curve)
@@ -128,6 +131,7 @@ def _offered(db: Session, release: Release, kinds: tuple[str, ...] = ("eval",)) 
 
 # What an evaluation finds (``judge``), judged like a rule check's finding
 MISTAKES = ("extra", "missed", "reclass", "shifted")
+FOUND = (*MISTAKES, "fit")  # ... and what several models together find (``fit``), kept apart from an evaluation's counts
 
 
 def _iou(a: list[float], b: list[float]) -> float:
@@ -163,6 +167,13 @@ DEFAULT_RULE = {
     "box_iou": 0.7,
     "box_inside": 1.0,
 }
+# 모델 박스가 더 맞는 라벨 (``fit``). ``fit_conf``: how sure one model must be when no other kind of model says the same;
+# ``fit_same`` · ``fit_off``: how far a side may be from the middle one, as a share of the object's width or height, for
+# opinions to agree and before a label is off; ``fit_levels``: the levels listed, e.g. "32" ("": by itself);
+# ``fit_apart``: also what is set apart; ``others``: whose opinions beside the basis's ("": chosen by itself)
+FIT_RULE = {
+    "fit_conf": 0.9, "fit_same": 0.05, "fit_off": 0.06, "fit_levels": "", "fit_apart": False, "others": "",
+}  # fmt: skip
 MATCH_IOU = 0.5  # a prediction and a label are one object (FiftyOne's _DETECTION_IOU)
 # Boxes that overlap less than that may still be one object, drawn off. Measured on labelled scenes of parked cars:
 # boxes of cars side by side overlap up to about 0.4 of each other, so under it a prediction may as well be of the
@@ -188,7 +199,13 @@ def rule(
     missed_iou: float | None = None,
     box_iou: float | None = None,
     box_inside: bool | None = None,
-) -> dict[str, float]:
+    fit_conf: float | None = None,
+    fit_same: float | None = None,
+    fit_off: float | None = None,
+    fit_levels: str = "",
+    fit_apart: bool = False,
+    others: str = "",
+) -> dict[str, Any]:
     """How sure the model must be of an object no label has (``conf``) and of another class on a label
     (``reclass_conf``), and how big a label must be (``min_area``, a share of the image): FiftyOne's by default; a
     screen may ask for others (predictions are kept from 0.25 up)."""
@@ -203,6 +220,12 @@ def rule(
         "min_area": DEFAULT_RULE["min_area"] if min_area is None else min(0.1, max(0.0, float(min_area))),
         "box_iou": DEFAULT_RULE["box_iou"] if box_iou is None else min(BOX_IOU_MAX, max(0.1, float(box_iou))),
         "box_inside": 0.0 if box_inside is False else 1.0,
+        "fit_conf": FIT_RULE["fit_conf"] if fit_conf is None else min(0.99, max(0.5, float(fit_conf))),
+        "fit_same": FIT_RULE["fit_same"] if fit_same is None else min(0.1, max(0.01, float(fit_same))),
+        "fit_off": FIT_RULE["fit_off"] if fit_off is None else min(0.3, max(0.04, float(fit_off))),
+        "fit_levels": "".join(n for n in "321" if n in str(fit_levels or "")),
+        "fit_apart": bool(fit_apart),
+        "others": str(others or ""),
     }
     return picked
 
@@ -399,7 +422,7 @@ def judge(
     predicted: list[list[float]],
     scores: list[float],
     truth: list[list[float]],
-    counting: dict[str, float] | None = None,
+    counting: dict[str, Any] | None = None,
     known: set[int] | None = None,
     hidden: list[list[float]] | None = None,
     size: tuple[int, int] | None = None,
@@ -431,7 +454,7 @@ def judge(
     }
 
 
-def _is_off(row: tuple[int, int, float, int], counting: dict[str, float]) -> bool:
+def _is_off(row: tuple[int, int, float, int], counting: dict[str, Any]) -> bool:
     _, _, overlap, inside = row
     return overlap < counting.get("box_iou", DEFAULT_RULE["box_iou"]) and (
         not inside or bool(counting.get("box_inside", 1.0))
@@ -465,7 +488,7 @@ def _stored(paired: dict[str, list[Any]]) -> dict[str, Any]:
     }
 
 
-def over(kind: str, counting: dict[str, float]) -> Any:
+def over(kind: str, counting: dict[str, Any]) -> Any:
     """SQL: an image an evaluation found ``kind`` on, at these thresholds."""
     if kind == "extra":
         return ItemPrediction.extra_top > counting["conf"]
@@ -482,13 +505,13 @@ def over(kind: str, counting: dict[str, float]) -> Any:
     return near
 
 
-def only_inside(counting: dict[str, float]) -> Any:
+def only_inside(counting: dict[str, Any]) -> Any:
     """SQL: an image whose boxes that are off at this threshold all lie one in the other."""
     limit = counting.get("box_iou", DEFAULT_RULE["box_iou"])
     return and_(ItemPrediction.box_near >= limit, ItemPrediction.box_inside < limit)
 
 
-def order_of(kind: str, counting: dict[str, float] | None = None) -> Any:
+def order_of(kind: str, counting: dict[str, Any] | None = None) -> Any:
     """SQL (descending): the surest (or, for labels nothing touches, the biggest; for boxes that are off, the
     farthest off) first, as FiftyOne sorts by mistakenness."""
     if kind == "shifted":
@@ -503,7 +526,7 @@ def levels(kind: str) -> tuple[float, ...]:
     return {"missed": MISSED_IOU_LEVELS, "shifted": BOX_IOU_LEVELS}.get(kind, CONF_LEVELS)
 
 
-def at_level(kind: str, counting: dict[str, float], value: float) -> dict[str, float]:
+def at_level(kind: str, counting: dict[str, Any], value: float) -> dict[str, float]:
     """``counting`` with ``kind``'s own threshold at ``value`` (the counts at each level beside the chosen one)."""
     key = {"extra": "conf", "reclass": "reclass_conf", "missed": "missed_iou", "shifted": "box_iou"}[kind]
     return {**counting, key: value, "min_area": 0.0}
@@ -611,7 +634,7 @@ def recount_if_needed(db: Session) -> int:
 
 
 def page_counts(
-    db: Session, release: Release, op_id: str, item_ids: list[int], counting: dict[str, float]
+    db: Session, release: Release, op_id: str, item_ids: list[int], counting: dict[str, Any]
 ) -> dict[int, dict[str, int]]:
     """For a page of images: an evaluation's findings at these thresholds against this version's labels."""
     op = db.get(ModelJob, op_id)
@@ -630,7 +653,7 @@ def page_counts(
 
 
 def flagged(
-    db: Session, release: Release, op_id: str, mistake: str, item_ids: list[int], counting: dict[str, float] | None = None
+    db: Session, release: Release, op_id: str, mistake: str, item_ids: list[int], counting: dict[str, Any] | None = None
 ) -> dict[int, dict[str, Any]]:
     """For a page of images: the labels an evaluation's ``mistake`` (missed or reclass) is on, against this
     version's labels, and what the model said of them — 검수 frames them as it frames a rule check's. For
@@ -709,7 +732,7 @@ def _off_note(pairs: list[tuple[float, int]]) -> str:
 
 
 def mistakes_of_classes(
-    db: Session, release: Release, op_id: str, mistake: str, classes: set[int], counting: dict[str, float] | None = None
+    db: Session, release: Release, op_id: str, mistake: str, classes: set[int], counting: dict[str, Any] | None = None
 ) -> set[int]:
     """The images an evaluation found ``mistake`` (extra, missed or reclass) on for one of ``classes``: its
     predictions against each image's labels in this release (``judge``)."""

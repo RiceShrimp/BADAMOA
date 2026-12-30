@@ -27,6 +27,7 @@ from . import (
     docker_registry_api,
     embeddings_api,
     exports_api,
+    fit,
     frames,
     hub_storage,
     infer,
@@ -101,6 +102,10 @@ async def _sweeper(hub: Hub) -> None:
         with hub.db.session() as db:
             return qa.fill_runs(db)
 
+    def fit_checks() -> bool:
+        with hub.db.session() as db:
+            return fit.fill_runs(db)
+
     def version_changes() -> int:
         with hub.db.session() as db:
             return versions.fill(db)
@@ -130,6 +135,10 @@ async def _sweeper(hub: Hub) -> None:
             await anyio.to_thread.run_sync(label_checks)
         except Exception:
             log.exception("version label checks failed")
+        try:  # and what several models say of their boxes
+            await anyio.to_thread.run_sync(fit_checks)
+        except Exception:
+            log.exception("comparing the models' boxes failed")
         if ticks % int(cleanup.EVERY_S // _SWEEP_INTERVAL_S) == 0:
             try:
                 await anyio.to_thread.run_sync(cleanup.scheduled, hub.db, hub.settings)
@@ -192,6 +201,7 @@ def create_app(settings: HubSettings) -> FastAPI:
     with db.session() as session:
         registry.sync_builtin(session)
         template_checks.mark_legacy(session)
+        fit.start(session)
         checks.recount_if_needed(session)  # model checks counted the way and with the settings the Hub has now
         admin.load_gpu_busy(session, settings)
         address.load(session, settings)

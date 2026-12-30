@@ -27,7 +27,7 @@ from typing import Any
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from . import catalog, cleanup, node_data, services, trash
+from . import catalog, cleanup, fit, node_data, services, trash
 from . import frames as video_frames
 from .catalog_models import CheckCurve, Dataset, Item, ItemPrediction, Project, Release, ReleaseItem
 from .config import HubSettings
@@ -126,6 +126,7 @@ def _drop_project(db: Session, project: Project) -> None:
         ops = select(ModelJob.id).where(ModelJob.model_id.in_(chunk))
         db.execute(delete(ItemPrediction).where(ItemPrediction.op_id.in_(ops)))
         db.execute(delete(CheckCurve).where(CheckCurve.op_id.in_(ops)))
+        fit.forget(db, ops)
         db.execute(delete(ModelJob).where(ModelJob.model_id.in_(chunk)))
     # Everything else hangs off the project and goes with it (ON DELETE CASCADE).
     db.execute(delete(Project).where(Project.id == project.id))
@@ -157,6 +158,7 @@ def _drop_model(db: Session, model: ModelVersion) -> set[str]:
         blobs.update(i["blob"] for i in (op.params or {}).get("images") or [] if i.get("blob"))
         db.execute(delete(ItemPrediction).where(ItemPrediction.op_id == op.id))
         db.execute(delete(CheckCurve).where(CheckCurve.op_id == op.id))
+        fit.forget(db, [op.id])
     db.execute(delete(ModelJob).where(ModelJob.model_id == model.id))
     db.execute(delete(Tag).where(Tag.kind == "model", Tag.object_id == model.id))
     db.execute(delete(ModelVersion).where(ModelVersion.id == model.id))

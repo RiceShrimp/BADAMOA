@@ -22,6 +22,7 @@ from . import (
     division,
     drafts,
     findings,
+    fit,
     frames,
     image_infos,
     item_lists,
@@ -477,6 +478,12 @@ def item_filters(
     missed_iou: float | None = None,
     box_iou: float | None = None,  # 박스가 어긋난 라벨: a label and a prediction of one object overlapping less
     box_inside: bool = True,  # ... also where one box lies nearly inside the other (the whole against its visible part)
+    fit_conf: float | None = None,  # 모델 박스가 더 맞는 라벨: how sure one model must be (``checks.FIT_RULE``)
+    fit_same: float | None = None,  # ... how near the sides opinions draw must be
+    fit_off: float | None = None,  # ... how far a label's side must be from them
+    fit_levels: str = "",  # ... 3 확실, 2 유력, 1 참고, e.g. 32
+    fit_apart: bool = False,  # ... also what is set apart
+    others: str = "",  # ... whose opinions beside the evaluation's: ids, none, or by itself
     rules: str = "",  # 검수: the box checks' thresholds, e.g. duplicate:0.9,tiny:5 (the defaults when left out)
     picks: str = "",  # 검수: several checks at once, e.g. rule:duplicate,model:extra (with suspect for a model's)
     ids: str = "",  # only these images, in this order (comma separated): 이미지 탐색's results
@@ -504,7 +511,10 @@ def item_filters(
         "versus": versus,
         "let_be": let_be,
         "classes": [int(c) for c in classes.split(",") if c.strip().lstrip("-").isdigit()],
-        "counting": checks.rule(conf, min_area, reclass_conf, missed_iou, box_iou, box_inside),
+        "counting": checks.rule(
+            conf, min_area, reclass_conf, missed_iou, box_iou, box_inside,
+            fit_conf, fit_same, fit_off, fit_levels, fit_apart, others,
+        ),
         "at": qa.limits(rules),
         "picks": [p for p in picks.split(",") if p.strip()],
         "ids": [int(i) for i in ids.split(",") if i.strip().isdigit()],
@@ -949,22 +959,29 @@ def take_back(
 
 
 class Tidy(BaseModel):
-    keep: str = "large"  # which of the boxes on one object stays: large | small
+    kind: str = "duplicate"  # what is put right: duplicate | fit
+    keep: str = "large"  # duplicate: which of the boxes on one object stays: large | small
+    level: str = "3"  # fit: 3 (확실), 32 (유력 as well)
+    apart: bool = False  # fit: also what the check sets apart
     skip: list[int] = Field(default_factory=list)  # images to leave as they are
 
 
 @router.get("/releases/{release_id}/tidy")
 def preview_tidy(
     release_id: str,
+    kind: str = "duplicate",
     keep: str = "large",
+    level: str = "3",
+    apart: bool = False,
     filters: dict[str, Any] = Depends(item_filters),
     _: User = Depends(current_user),
     db: Session = Depends(db_session),
     hub: Hub = Depends(get_hub),
 ) -> dict[str, Any]:
     """검수's 한 번에 정리, before it is done: of the boxes on one object (the check ``duplicate`` at the threshold and
-    filters of the list) all but one deleted: how many, and the images to look at first."""
-    return tidy.preview(db, hub.settings, release_id, filters, keep)
+    filters of the list) all but one deleted: how many, and the images to look at first. ``kind=fit``: 한 번에 바꾸기,
+    the labels ``suspect`` and the other opinions draw another box for take that box."""
+    return tidy.preview(db, hub.settings, release_id, filters, keep, kind=kind, level=level, apart=apart)
 
 
 @router.post("/releases/{release_id}/tidy")
@@ -976,8 +993,9 @@ def run_tidy(
     db: Session = Depends(db_session),
     hub: Hub = Depends(get_hub),
 ) -> dict[str, Any]:
-    """Delete them, into the dataset's work in progress."""
-    return tidy.run(db, hub.settings, user, release_id, filters, body.keep, body.skip)
+    """Do it, into the dataset's work in progress."""
+    of = {"kind": body.kind, "level": body.level, "apart": body.apart}
+    return tidy.run(db, hub.settings, user, release_id, filters, body.keep, body.skip, **of)
 
 
 @router.get("/releases/{release_id}/tidied")
@@ -1047,6 +1065,21 @@ def label_checks(
     counting = checks.rule(conf, min_area, reclass_conf, missed_iou, box_iou, box_inside)
     release = catalog.get_release(db, release_id)
     result = qa.summary(db, release, counting, qa.limits(rules), basis, findings.floors(least), only_run)
+    db.commit()
+    return result
+
+
+@router.get("/releases/{release_id}/qa/fit")
+def box_fit(
+    release_id: str,
+    suspect: str,
+    filters: dict[str, Any] = Depends(item_filters),
+    _: User = Depends(current_user),
+    db: Session = Depends(db_session),
+) -> dict:
+    """검수's 모델 박스가 더 맞는 라벨 by the evaluation ``suspect`` and the other opinions on its images: how many images
+    and labels at each level (``sure``) and threshold, and whose opinions they are. ``judging``: still being looked at."""
+    result = fit.summary(db, catalog.get_release(db, release_id), suspect, filters["counting"])
     db.commit()
     return result
 

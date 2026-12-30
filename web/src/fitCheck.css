@@ -1,0 +1,60 @@
+/* 모델 박스가 더 맞는 라벨: how sure it is, the line above its images, the gear's dialog */
+.tag.fit-level {
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.tag.fit-level.level-3 {
+  background: color-mix(in srgb, var(--ok) 18%, transparent);
+  color: color-mix(in srgb, var(--ok) 72%, var(--text));
+}
+.tag.fit-level.level-2 {
+  background: var(--accent-soft);
+  color: var(--accent-text, var(--accent));
+}
+.fit-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin: 2px 0 10px;
+}
+.fit-bar .fit-who {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fit-levels {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.fit-head {
+  margin: 14px 0 6px;
+}
+.fit-opinions {
+  display: grid;
+  gap: 6px;
+  max-height: 32vh;
+  overflow: auto;
+}
+.fit-opinions > * {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.fit-opinions .ellipsis {
+  max-width: 24em;
+}
+.fit-threshold > span:first-child {
+  flex: 0 0 15.5em;
+}
+.fit-threshold input {
+  flex: 1;
+  min-width: 80px;
+}
+.fit-threshold strong {
+  min-width: 5.5em;
+  text-align: right;
+}

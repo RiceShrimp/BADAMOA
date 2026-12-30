@@ -134,6 +134,7 @@ class LabelRevision(Base):
     rev: Mapped[int] = mapped_column(Integer)
     label_space_id: Mapped[str] = mapped_column(String(32))
     # import:<batch> | human:<name> (fixed on screen) | classes:<version> | autolabel:<model> | tidy:<name>:<when>
+    # (modules, screens and undo go by the word before the first colon)
     source: Mapped[str] = mapped_column(String(255), default="")
     # where imported labels came from before that, in the words of whoever made the list (``image_info``)
     origin: Mapped[str] = mapped_column(String(255), default="")
@@ -489,3 +490,50 @@ class QaDismissal(Base):
     note: Mapped[str] = mapped_column(String(255), default="")
     created_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class BoxFitLook(Base):
+    """A set of opinions on a dataset's labels looked at together (``fit``): an evaluation, the basis, with other models'
+    evaluations and runs of 오토라벨, at thresholds that decide who agrees with whom."""
+
+    __tablename__ = "box_fit_looks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    key: Mapped[str] = mapped_column(String(512), unique=True)
+    op_id: Mapped[str] = mapped_column(String(32), index=True)  # the basis
+    opinions: Mapped[list[str]] = mapped_column(JSON, default=list)  # evaluations and runs by id, the basis first
+    counts: Mapped[dict[str, int]] = mapped_column(JSON, default=dict)  # how many images each had seen then
+    made_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class BoxFitImage(Base):
+    """An image, labelled so (``revision_id``), was looked at."""
+
+    __tablename__ = "box_fit_images"
+    __table_args__ = (Index("ix_box_fit_images_item", "item_id"), {"sqlite_with_rowid": False})
+
+    look: Mapped[int] = mapped_column(Integer, primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id", ondelete="CASCADE"), primary_key=True)
+    revision_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    seen: Mapped[int] = mapped_column(Integer, default=0)  # by which of the opinions: bits
+
+
+class BoxFit(Base):
+    """A label whose box fits less than the one the opinions draw alike, before the threshold (``fit.Found``)."""
+
+    __tablename__ = "box_fits"
+    __table_args__ = (Index("ix_box_fits_item", "item_id"), {"sqlite_with_rowid": False})
+
+    look: Mapped[int] = mapped_column(Integer, primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id", ondelete="CASCADE"), primary_key=True)
+    revision_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    label: Mapped[int] = mapped_column(Integer, primary_key=True)  # its index in the revision
+    class_id: Mapped[int] = mapped_column(Integer)
+    level: Mapped[int] = mapped_column(Integer)  # 3 three kinds of model agree, 2 two, 1 one sure model
+    off: Mapped[float] = mapped_column(Float)  # how far its worst side is off, a share of the object's width or height
+    own: Mapped[float] = mapped_column(Float)  # how far it and the basis's box overlap
+    score: Mapped[float] = mapped_column(Float)
+    spread: Mapped[float] = mapped_column(Float)
+    who: Mapped[int] = mapped_column(Integer)
+    apart: Mapped[int] = mapped_column(Integer, default=0)  # why it is no plain correction: bits (``fit.APART``)
+    box: Mapped[list[float]] = mapped_column(JSON, default=list)  # the box they draw: [cx, cy, w, h]
