@@ -131,7 +131,7 @@ export function UsersPanel({ me }: { me: User }) {
                       </label>
                     )}
                   </td>
-                  <td>{u.disabled ? <Badge kind="disabled">중지됨</Badge> : <Badge kind="online">사용 중</Badge>}</td>
+                  <td>{u.disabled ? <Badge kind="disabled">중지됨</Badge> : <Badge kind="succeeded">사용 중</Badge>}</td>
                   <td>
                     {u.online ? (
                       <span title={u.ips?.length ? `접속한 곳: ${u.ips.join(", ")}` : undefined}>

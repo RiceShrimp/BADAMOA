@@ -151,7 +151,7 @@ export function UploadModel({
   const percent = sent && sent.total ? Math.min(100, Math.round((sent.sent / sent.total) * 100)) : 0;
 
   return (
-    <Modal title="모델 올리기" onClose={busy ? () => undefined : onClose}>
+    <Modal title="모델 올리기" onClose={onClose} stay={Boolean(busy)}>
       <form onSubmit={submit} className="model-upload">
         <p className="muted">
           다른 곳에서 학습했거나 공개된 Ultralytics YOLO 가중치(.pt)를 올려, 여기서 학습한 모델처럼 평가 · 검수 · 오토라벨 · 내보내기 ·

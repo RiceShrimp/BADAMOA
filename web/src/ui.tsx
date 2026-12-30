@@ -1,5 +1,7 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { type ReactNode, type RefObject, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { api, hub } from "./api";
+import { composing } from "./keys";
+import { leaving } from "./leave";
 
 /**
  * The Hub's address for commands that run on another machine (an agent, a template push, Prometheus).
@@ -38,19 +40,77 @@ export function usePolling<T>(load: () => Promise<T>, ms: number, deps: unknown[
 
   useEffect(() => {
     let alive = true;
+    let asked = 0; // when the answer still to come was asked for: one at a time, unless it takes too long
     const tick = () => {
-      if (alive) void refresh();
+      if (!alive || (asked && (hub.quiet() || Date.now() - asked < 30000))) return;
+      const mine = (asked = Date.now());
+      void refresh().finally(() => asked === mine && (asked = 0));
     };
     tick();
     const id = ms > 0 ? setInterval(tick, ms) : undefined; // 0: load once, no refreshing
+    const off = ms > 0 ? hub.back(tick) : undefined; // the Hub was away: read again at once
     return () => {
       alive = false;
       clearInterval(id);
+      off?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ms, ...deps]);
 
   return { data, error, refresh };
+}
+
+/** Whether the Hub is out of reach: what the screens show is from before. */
+export function useAway(): boolean {
+  return useSyncExternalStore(hub.watch, hub.get) === "away";
+}
+
+const clock = (ms: number) => {
+  const at = new Date(ms);
+  return [at.getHours(), at.getMinutes(), at.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+};
+
+/** Over every screen while the Hub does not answer. It goes by itself. */
+export function AwayBar() {
+  const away = useAway();
+  const bar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const now = () => void (hub.quiet() && hub.askNow()); // the network is back, or someone looks at the tab again
+    window.addEventListener("online", now);
+    document.addEventListener("visibilitychange", now);
+    return () => {
+      window.removeEventListener("online", now);
+      document.removeEventListener("visibilitychange", now);
+    };
+  }, []);
+  useEffect(() => {
+    if (!away || !bar.current) return;
+    const root = document.documentElement;
+    const el = bar.current;
+    const fit = () => root.style.setProperty("--away-h", `${el.offsetHeight}px`); // the screens move down by it
+    const observer = new ResizeObserver(fit);
+    observer.observe(el);
+    fit();
+    root.classList.add("hub-away");
+    return () => {
+      observer.disconnect();
+      root.classList.remove("hub-away");
+      root.style.removeProperty("--away-h");
+    };
+  }, [away]);
+  if (!away) return null;
+  return (
+    <div className="away-bar" role="alert" ref={bar}>
+      <Icon name="alert" size={16} />
+      <span>
+        <strong>Hub에 연결할 수 없습니다.</strong> 다시 연결하는 중입니다. 저장하지 않은 것은 이 창에 그대로 있습니다.{" "}
+        <span className="away-when">화면은 {clock(hub.answeredAt())}의 상태입니다.</span>
+      </span>
+      <button className="small" onClick={hub.askNow}>
+        지금 다시 연결
+      </button>
+    </div>
+  );
 }
 
 const THEME_KEY = "badamoa.theme";
@@ -243,11 +303,15 @@ export function Logo({ size = 28 }: { size?: number }) {
   );
 }
 
+const LIVE = ["running", "online", "queued"]; // states that hold only as long as someone keeps looking
+
 export function Badge({ kind, children }: { kind: string; children: ReactNode }) {
+  const stale = useAway() && LIVE.includes(kind);
   return (
-    <span className={`badge badge-${kind}`}>
+    <span className={`badge badge-${stale ? "stale" : kind}`} title={stale ? "Hub와 연결이 끊기기 전의 상태입니다" : undefined}>
       <i />
       {children}
+      {stale && " · 끊기기 전"}
     </span>
   );
 }
@@ -265,18 +329,98 @@ export function Stat({ icon, label, value, sub }: { icon: string; label: string;
   );
 }
 
-export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+const escapes: RefObject<() => void>[] = [];
+function onEscape(e: KeyboardEvent) {
+  if (e.key !== "Escape" || composing(e) || e.defaultPrevented || escapes.length === 0) return;
+  e.preventDefault();
+  escapes[escapes.length - 1].current();
+}
+
+/** Esc closes one thing at a time: the one opened last. */
+export function useEscape(close: () => void, open = true) {
+  const latest = useRef(close);
+  latest.current = close;
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+    if (!open) return;
+    if (escapes.length === 0) window.addEventListener("keydown", onEscape);
+    escapes.push(latest);
+    return () => {
+      escapes.splice(escapes.indexOf(latest), 1);
+      if (escapes.length === 0) window.removeEventListener("keydown", onEscape);
+    };
+  }, [open]);
+}
+
+const DISCARD = "적은 내용이 있습니다. 버리고 닫을까요?";
+const DISCARD_LEAVE = "저장하지 않은 내용이 있습니다. 버리고 나갈까요?";
+
+/** While ``dirty`` says so, every way out of this screen asks first. ``left``: it was agreed to give it up. */
+export function useUnsaved(dirty: () => boolean, ask = DISCARD_LEAVE, left?: () => void) {
+  const latest = useRef({ dirty, ask, left });
+  latest.current = { dirty, ask, left };
+  useEffect(
+    () => leaving.guard({ dirty: () => latest.current.dirty(), ask: () => latest.current.ask, left: () => latest.current.left?.() }),
+    [],
+  );
+}
+
+const CHOICES = "[aria-pressed],[role=option],[role=radio],[role=checkbox],[role=switch],[data-edits]";
+
+/**
+ * Whether anything was typed or chosen in a form: put ``form`` on the element around it. Fields tell by themselves;
+ * a button that changes the form is known by its role or by ``data-edits``. What only finds or shows things has
+ * ``data-free``.
+ */
+export function useTyped() {
+  const typed = useRef(false);
+  const note = (e: { target: EventTarget }) => {
+    const at = e.target as Element;
+    if (!at.closest("[data-free]") && at.getAttribute("type") !== "search") typed.current = true;
+  };
+  return {
+    typed: () => typed.current,
+    reset: () => void (typed.current = false),
+    form: {
+      onChangeCapture: note,
+      onClickCapture: (e: { target: EventTarget }) => (e.target as Element).closest(CHOICES) && note(e),
+    },
+  };
+}
+
+const FIELDS = ["input:not([type=hidden],[hidden])", "select", "textarea"].map((f) => `${f}:not(:disabled)`).join();
+
+/**
+ * A dialog. With something typed in it, Esc, the ×, a click outside and leaving the page ask first; untouched it
+ * closes at once. One without fields any more (it shows how the work goes) has nothing to lose. ``plain``: only shows
+ * or picks things, never asks. ``stay``: at work, it cannot be closed now.
+ */
+export function Modal({
+  title,
+  onClose,
+  plain = false,
+  stay = false,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  plain?: boolean;
+  stay?: boolean;
+  children: ReactNode;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const { typed, form } = useTyped();
+  const unsaved = () => !plain && typed() && Boolean(box.current?.querySelector(FIELDS));
+  const close = () => {
+    if (!stay && (!unsaved() || window.confirm(DISCARD))) onClose();
+  };
+  useEscape(close);
+  useUnsaved(unsaved, DISCARD_LEAVE, onClose);
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label={title}>
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={title} ref={box} {...form}>
         <header>
           <h2>{title}</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="닫기">
+          <button className="icon-btn" onClick={close} aria-label="닫기">
             <Icon name="x" />
           </button>
         </header>
@@ -419,7 +563,7 @@ export function duration(seconds: number | null): string {
 export const STATUS_LABEL: Record<string, string> = {
   online: "온라인",
   offline: "오프라인",
-  disabled: "비활성",
+  disabled: "쉬는 중",
   queued: "대기",
   running: "실행 중",
   succeeded: "성공",

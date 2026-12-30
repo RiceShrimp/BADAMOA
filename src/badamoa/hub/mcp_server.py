@@ -188,7 +188,8 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
     @mcp.tool(title="GPU 자리표", annotations=READ_ONLY)
     @guarded
     def get_gpu_board(ctx: Context) -> dict[str, Any]:
-        """모든 서버의 GPU를 한 번에: GPU마다 state(free · job · busy · reserved · offline)와 주인
+        """모든 서버의 GPU를 한 번에: GPU마다 state(free · job · busy · reserved · offline,
+        비활성화해 새 작업을 받지 않는 서버의 빈 GPU는 resting)와 주인
         (BADAMOA 실행의 이름 · epoch · 남은 초 eta_s / 사람의 사용자 · 프로그램), 메모리 · 사용률.
         대기 중인 작업과 그 이유, 가장 먼저 끝날 학습(next_free)도 함께. "지금 어디서 돌릴 수 있나"를 볼 때 씁니다.
         """

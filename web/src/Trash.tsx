@@ -58,7 +58,7 @@ function FramesDialog({
 }) {
   const [too, setToo] = useState(false);
   return (
-    <Modal title="완전히 지우기" onClose={onClose}>
+    <Modal title="완전히 지우기" onClose={onClose} plain>
       <p>{question}</p>
       <p className="muted small">{too ? goes.replace(" 노드에 등록한 이미지 파일은 그대로 남습니다.", "") : goes} 되돌릴 수 없습니다.</p>
       <label className="check">

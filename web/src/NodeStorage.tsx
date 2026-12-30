@@ -240,7 +240,7 @@ function EmptyDialog({ k, onClose, onRemove }: { k: StorageKind; onClose: () => 
   // what happens after, without the "remove all?" question the old confirm asked
   const after = KIND[k.kind].empty.replace(/^모두 지울까요\?\s*/, "");
   return (
-    <Modal title={`${KIND[k.kind].name} 비우기`} onClose={onClose}>
+    <Modal title={`${KIND[k.kind].name} 비우기`} onClose={onClose} plain>
       <p className="muted small empty-pick-about">
         지울 것을 고르세요. {after}
         {free.length < items.length ? " 작업이 쓰는 것은 고를 수 없습니다." : ""}

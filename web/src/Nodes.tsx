@@ -38,7 +38,7 @@ interface BoardGpu {
   utilization_pct: number | null;
   temperature_c: number | null;
   power_w: number | null;
-  state: "free" | "job" | "busy" | "reserved" | "offline";
+  state: "free" | "job" | "busy" | "reserved" | "resting" | "offline"; // resting: idle, on a server that takes no new jobs
   reserved: boolean;
   occupant: Occupant | null;
 }
@@ -48,6 +48,8 @@ export interface BoardNode {
   name: string;
   status: "online" | "offline" | "disabled";
   enabled: boolean;
+  connected: boolean; // it answers, whether or not it takes new jobs
+  running: number; // jobs on it now, with a GPU or without
   is_local: boolean;
   agent_version: string;
   roles: string[];
@@ -94,7 +96,7 @@ export const HUB_WITHOUT_SUDO_HINT =
 interface Board {
   hub_version: string;
   nodes: BoardNode[];
-  counts: { free: number; job: number; busy: number; reserved: number; offline: number; waiting: number };
+  counts: { free: number; job: number; busy: number; reserved: number; resting: number; offline: number; waiting: number };
   waiting: { job_id: string; label: string; href: string; gpus: number; min_vram_mb: number; reason: string }[];
   next_free: { node: string; label: string; eta_s: number; gpus: number[] } | null;
 }
@@ -113,6 +115,9 @@ function left(seconds: number): string {
   const hours = seconds / 3600;
   return hours < 24 ? `${hours.toFixed(hours < 10 ? 1 : 0)}시간 남음` : `${Math.round(hours / 24)}일 남음`;
 }
+
+/** A server switched off for new jobs (비활성화). */
+export const RESTING = "쉬는 중 · 새 작업 안 받음";
 
 const nodeId = (node: { id: string }) => node.id;
 
@@ -169,6 +174,12 @@ export function Nodes({ isAdmin }: { isAdmin: boolean }) {
             <span className="board-count">
               <i className="swatch reserved" />
               사람 전용 {c.reserved}
+            </span>
+          )}
+          {c.resting > 0 && (
+            <span className="board-count" title="비활성화한 서버의 GPU입니다. 새 작업을 보내지 않습니다">
+              <i className="swatch resting" />
+              쉬는 중 {c.resting}
             </span>
           )}
           {c.offline > 0 && <span className="board-count">연결 끊김 {c.offline}</span>}
@@ -298,7 +309,7 @@ function ServerRow({
     await api(`/nodes/${node.id}`, { method: "PATCH", body: { enabled: !stop } });
     onChanged();
   };
-  const online = node.status === "online";
+  const online = node.connected;
   const sys = systemBars(node);
   return (
     <div className={`board-row ${online ? "" : "away"}`}>
@@ -306,7 +317,7 @@ function ServerRow({
         <span className="with-grip">
           <SortHandle />
           <a className="board-name" href={`#/nodes/${node.id}`}>
-            <i className={`dot ${node.status}`} />
+            <i className={`dot ${online && !node.enabled ? "resting" : online ? "online" : "offline"}`} />
             {node.name}
           </a>
         </span>
@@ -327,10 +338,13 @@ function ServerRow({
           ))}
         {sys.length > 0 && <SysBars bars={sys} />}
         {online && <DiskAlertLine alerts={node.disk_alerts} />}
-        {!online && (
-          <div className="small bad-text">{node.status === "disabled" ? "작업 받지 않음" : `응답 없음 · ${timeAgo(node.last_seen_at)}`}</div>
+        {!online && <div className="small bad-text">응답 없음 · {timeAgo(node.last_seen_at)}</div>}
+        {!node.enabled && (
+          <div className="small rest-text">
+            {RESTING}
+            {online && node.running > 0 && <div>실행 중인 작업 {node.running}개는 끝까지 갑니다</div>}
+          </div>
         )}
-        {online && !node.enabled && <div className="small warn-text">작업 받지 않음</div>}
         {behind && (
           <div className="small warn-text">
             노드 {node.agent_version} · Hub {hubVersion}
@@ -459,7 +473,7 @@ function GpuTile({ gpu }: { gpu: BoardGpu }) {
   const used = gpu.memory_used_mb ?? 0;
   const level = gpu.memory_total_mb ? Math.min(100, (used / gpu.memory_total_mb) * 100) : 0;
   const o = gpu.occupant;
-  const kind = gpu.state === "job" ? "job" : gpu.state === "busy" ? "busy" : gpu.state === "reserved" ? "reserved" : gpu.state === "offline" ? "offline" : "free";
+  const kind = gpu.state === "job" ? "job" : gpu.state === "busy" ? "busy" : gpu.state === "reserved" || gpu.state === "resting" || gpu.state === "offline" ? gpu.state : "free";
   const temp = gpu.temperature_c;
   // always shown; amber from 75 °C, red from 83 °C (where GPUs start slowing themselves down)
   const heat = temp == null ? "" : temp >= 83 ? "bad-text" : temp >= 75 ? "warn-text" : "";
@@ -503,9 +517,10 @@ function GpuTile({ gpu }: { gpu: BoardGpu }) {
             <div className="gpu-what">{o?.programs || "다른 프로세스"}</div>
           </>
         )}
-        {(kind === "free" || kind === "reserved") && (
+        {(kind === "free" || kind === "reserved" || kind === "resting") && (
           <>
-            <div className="gpu-who quiet">{kind === "reserved" ? "사람 전용" : "비어 있음"}</div>
+            <div className="gpu-who quiet">{kind === "reserved" ? "사람 전용" : kind === "resting" ? "쉬는 중" : "비어 있음"}</div>
+            {kind === "resting" && <div className="gpu-what quiet">새 작업 안 받음</div>}
             {o?.light && <div className="gpu-what">{`${o.who || "누군가"} 사용 중`}</div>}
           </>
         )}
@@ -911,7 +926,7 @@ function DeleteNode({ node, onBack, onDone }: { node: BoardNode; onBack: () => v
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [left, setLeft] = useState<Deleted | null>(null); // deleted, but BADAMOA is still on the server
-  const online = node.status !== "offline";
+  const online = node.connected;
 
   useEffect(() => {
     if (!online) return;

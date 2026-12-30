@@ -70,6 +70,10 @@
 .swatch.free {
   border: 1px dashed var(--border-strong);
 }
+.swatch.resting {
+  border: 1px dashed var(--warn);
+  background: var(--warn-soft);
+}
 .swatch.reserved {
   border: 1px dashed var(--muted);
   background: var(--surface-2);
@@ -145,6 +149,12 @@
 .dot.online {
   background: var(--ok);
 }
+.board-server .rest-text {
+  color: var(--warn);
+}
+.dot.resting {
+  background: var(--warn);
+}
 .dot.offline {
   background: var(--bad);
 }
@@ -173,10 +183,12 @@
   background: var(--surface);
 }
 .gpu-tile.free,
+.gpu-tile.resting,
 .gpu-tile.reserved {
   border-style: dashed;
 }
 .gpu-tile.reserved,
+.gpu-tile.resting,
 .gpu-tile.offline {
   background: var(--surface-2);
 }

@@ -6,6 +6,7 @@ import { Copy, canPlay } from "./inferCopy";
 import { Shapes, Stage, type View } from "./InferPicture";
 import { type InferInput, type InferModel, type InferResult, type InferTask, type LookModel, type Shown, type VideoNow, nameOf, title, visible } from "./inferTypes";
 import { Icon, usePolling } from "./ui";
+import { keyOf } from "./keys";
 
 const ROWS = 100; // samples in one answer of the Hub's
 const EVERY = [0, 15, 10, 5, 2, 1];
@@ -215,7 +216,7 @@ export function VideoStage({
   };
   const keys = (e: KeyboardEvent) => {
     if ((e.target as HTMLElement).tagName === "SELECT") return;
-    if (e.key === " ") toggle();
+    if (keyOf(e.nativeEvent) === " ") toggle();
     else if (e.key === "ArrowRight") step(e.shiftKey ? (info?.tick ?? 10) : 1);
     else if (e.key === "ArrowLeft") step(e.shiftKey ? -(info?.tick ?? 10) : -1);
     else return;

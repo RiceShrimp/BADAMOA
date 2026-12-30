@@ -264,13 +264,16 @@ def authenticate_node(db: Session, token: str) -> Node | None:
     return db.scalar(select(Node).where(Node.token_hash == hash_token(token)))
 
 
+def node_answers(node: Node, settings: HubSettings, now: datetime | None = None) -> bool:
+    """Whether the node was heard from lately, also while it is switched off for new jobs (비활성화)."""
+    now = now or utcnow()
+    return bool(node.last_seen_at and (now - node.last_seen_at).total_seconds() <= settings.node_offline_after_s)
+
+
 def node_status(node: Node, settings: HubSettings, now: datetime | None = None) -> str:
     if not node.enabled:
         return "disabled"
-    now = now or utcnow()
-    if node.last_seen_at and (now - node.last_seen_at).total_seconds() <= settings.node_offline_after_s:
-        return "online"
-    return "offline"
+    return "online" if node_answers(node, settings, now) else "offline"
 
 
 def heartbeat(db: Session, node: Node, req: HeartbeatRequest, seen_from: str = "") -> list[str]:
@@ -311,16 +314,17 @@ def serialize_node(
     node: Node, settings: HubSettings, assigned: dict[int, str] | None = None
 ) -> dict[str, Any]:
     info = node.info or {}
-    status = node_status(node, settings)
+    connected = node_answers(node, settings)
     return {
         "id": node.id,
         "name": node.name,
-        "status": status,
+        "status": node_status(node, settings),
         "os": node.os,
         "roles": node.roles,
         "labels": node.labels,
         "is_local": node.is_local,
         "enabled": node.enabled,
+        "connected": connected,  # it answers, also while switched off for new jobs (status "disabled")
         "agent_version": node.agent_version,
         "created_at": iso(node.created_at),
         "last_seen_at": iso(node.last_seen_at),
@@ -344,7 +348,7 @@ def serialize_node(
         "data_dir": node.data_dir or "",  # as an admin set it; metrics.data has the folder in use
         "work_dir": node.work_dir or "",  # as an admin set it; metrics.work has the folder in use
         # disks BADAMOA writes to there that are nearly full (none while the node is away: its numbers are old)
-        "disk_alerts": disk_space.alerts(node.metrics or {}, node.storage) if status == "online" else [],
+        "disk_alerts": disk_space.alerts(node.metrics or {}, node.storage) if connected else [],
         "docker_target": _docker_target(node),
         "gpu_states": resources.gpu_states(node, settings, assigned),
     }
