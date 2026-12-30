@@ -2,8 +2,7 @@ import { AllProjects, useInProject } from "./ProjectPicker";
 import { useState } from "react";
 import { FileList } from "./Files";
 import { OrderReset, SortHandle, SortItem, Sortable, useOrder } from "./Order";
-import { LoggedTable } from "./Media";
-import { PlacePicker, usePlaces } from "./ModelOps";
+import { OpTables, PlacePicker, usePlaces } from "./ModelOps";
 import { ClassTable, LogTail } from "./Training";
 import { api } from "./api";
 import { SPLIT_LABEL } from "./catalogTypes";
@@ -28,6 +27,7 @@ interface OpDetail extends ModelOp {
   splits: string[];
   split_metrics: Record<string, Record<string, number>>;
   class_metrics: ClassMetric[];
+  split_classes: Record<string, ClassMetric[]>; // each split's, from nodes that send them (else the first's only)
   node_id: string | null;
   node_name: string | null;
   started_at: string | null;
@@ -68,6 +68,7 @@ export function EvalView({ opId }: { opId: string }) {
   // The splits in the order this person dragged them into, the same on every evaluation: the first one's numbers
   // are the cards on top (val above train: val's)
   const splitOrder = useOrder("eval-splits", op ? Object.keys(op.split_metrics) : null, (s: string) => s);
+  const [picked, setPicked] = useState(""); // the split looked at ("": the first in that order)
   const [again, setAgain] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -90,8 +91,9 @@ export function EvalView({ opId }: { opId: string }) {
   const where = op.release ? `${op.release.dataset} ${op.release.version}` : "삭제된 버전";
   const splits = op.splits.map(splitName).join(" · ");
   // the cards on top: the split first in this person's order (the evaluation's own first split by default)
-  const topSplit = splitOrder.ordered[0] ?? op.splits[0] ?? "";
+  const topSplit = op.splits.includes(picked) ? picked : (splitOrder.ordered[0] ?? op.splits[0] ?? "");
   const topMetrics = (splitOrder.ordered.length > 1 ? op.split_metrics[topSplit] : null) ?? op.result.metrics ?? {};
+  const classRows = op.split_classes[topSplit] ?? (topSplit === op.splits[0] ? op.class_metrics : []);
 
   const stop = async () => {
     if (!op.job_id || !window.confirm(`이 ${what}를 중단할까요? 지금까지 한 것은 남지 않습니다.`)) return;
@@ -156,6 +158,19 @@ export function EvalView({ opId }: { opId: string }) {
       {op.status === "canceled" && <div className="notice">중단했습니다. "다시 실행"으로 같은 설정으로 다시 돌립니다.</div>}
       {failed && <div className="error">{failed}</div>}
 
+      {op.kind === "eval" && op.result.metrics && op.splits.length > 1 && (
+        <div className="split-choice">
+          <span className="muted small">보고 있는 split</span>
+          <div className="segmented" role="group" aria-label="보고 있는 split">
+            {splitOrder.ordered.map((s) => (
+              <button key={s} type="button" className={s === topSplit ? "active" : ""} aria-pressed={s === topSplit} onClick={() => setPicked(s)}>
+                {splitName(s)}
+              </button>
+            ))}
+          </div>
+          <span className="muted small">아래 지표 · 클래스별 · 이미지별 결과가 이 split의 것입니다</span>
+        </div>
+      )}
       {op.kind === "eval" && op.result.metrics && (
         <div className="stats metrics">
           {keyMetrics(task).map((k) => (
@@ -167,7 +182,7 @@ export function EvalView({ opId }: { opId: string }) {
         <section className="card">
           <div className="card-head">
             <h3>split별</h3>
-            <span className="muted small">행을 끌어 순서를 바꿉니다 · 맨 위 split이 위 카드에 보입니다</span>
+            <span className="muted small">행을 끌어 순서를 바꿉니다 · 평가를 열면 맨 위 split부터 보입니다</span>
             <span className="spacer" />
             <OrderReset order={splitOrder} />
           </div>
@@ -202,9 +217,15 @@ export function EvalView({ opId }: { opId: string }) {
       {op.class_metrics.length > 0 && (
         <section className="card">
           <h3>
-            클래스별 <span className="muted small">{op.splits.length > 1 ? `${splitName(op.splits[0])} 기준` : ""}</span>
+            클래스별 <span className="muted small">{splitName(topSplit)}</span>
           </h3>
-          <ClassTable rows={op.class_metrics} />
+          {classRows.length > 0 ? (
+            <ClassTable rows={classRows} />
+          ) : (
+            <p className="muted small">
+              이 평가는 {splitName(op.splits[0])}의 클래스별 지표만 남겼습니다. 다시 실행하면 split마다 남습니다.
+            </p>
+          )}
         </section>
       )}
       {(op.tables?.length ?? 0) + op.files.length > 0 && (
@@ -217,28 +238,13 @@ export function EvalView({ opId }: { opId: string }) {
               </a>
             )}
           </h3>
-          {[...(op.tables ?? [])]
-            .sort((a, b) => (a.name.startsWith("failures") ? -1 : 1) - (b.name.startsWith("failures") ? -1 : 1))
-            .map((t) => (
-              <div key={t.name} className="op-table">
-                <div className="eyebrow">
-                  {t.name.startsWith("failures") ? "틀린 것이 많은 이미지" : t.name.startsWith("per_image") ? "이미지별 결과 (틀린 것 먼저)" : t.name}
-                </div>
-                <LoggedTable
-                  file={t}
-                  images={{
-                    ...Object.fromEntries(op.files.filter((f) => f.kind === "image").map((f) => [f.name, f.url])),
-                    ...(op.table_images ?? {}),
-                  }}
-                />
-              </div>
-            ))}
+          <OpTables op={op} splits={op.splits.length ? op.splits : [""]} split={topSplit} />
           {op.files.length > 0 && <FileList files={op.files} />}
         </section>
       )}
       {op.job_id && <LogTail jobId={op.job_id} live={active || op.status === "failed"} />}
       {op.kind === "eval" && op.release && (
-        <EvalBoard releaseId={op.release.id} splits={op.splits} highlight={op.id} />
+        <EvalBoard releaseId={op.release.id} splits={[topSplit, ...op.splits]} highlight={op.id} />
       )}
       {again && <RerunDialog op={op} onClose={() => setAgain(false)} />}
     </>

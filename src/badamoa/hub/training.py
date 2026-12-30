@@ -45,6 +45,14 @@ STAGES = ("data", "env", "train", "upload")
 MANIFEST_MAX = 5000
 # The number a run is judged by: decides which step counts as "best so far".
 PRIMARY_METRIC = {"detect": "map50_95", "segment": "mask_map50_95", "classify": "top1", "pose": "pose_map50_95"}
+METRIC_NAME = {  # as people read them
+    "map50_95": "mAP50-95",
+    "map50": "mAP50",
+    "mask_map50_95": "mask mAP50-95",
+    "pose_map50_95": "pose mAP50-95",
+    "top1": "Top-1",
+    "top5": "Top-5",
+}
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg")
 MAX_FILES_PER_RUN = 5000  # per-step images add up: 16 pictures × 100 epochs
 HISTORY_POINTS = 600  # more steps than this are thinned out when read
@@ -367,7 +375,7 @@ def start_run(
     gpus: int | None = None,
     gpu_indices: list[int] | None = None,
     min_vram_mb: int = 0,
-    source_run_id: str | None = None,
+    source_run_id: str = "",
     base_model_id: str = "",
     resume_run_id: str = "",
     tags: list[str] | None = None,
@@ -393,7 +401,8 @@ def start_run(
     template and the template's default environment are used. ``base_model_id``
     starts from the weights of a registered model instead of pretrained ones
     (training on with new data). ``gpu_indices`` are the GPUs it takes on the one server it trains on
-    (none: as many free ones as ``gpus`` asks, whichever they are). ``preset``: a kept set of the kind's settings
+    (none: as many free ones as ``gpus`` asks, whichever they are). ``source_run_id``: the run it does again, as it was
+    or with something changed (its name goes on from that one's). ``preset``: a kept set of the kind's settings
     (``presets``, its id or name) to start from; ``params`` go over it. ``preset_of``: what a run started again says of
     the preset it came from (which may be gone since).
     """
@@ -440,6 +449,7 @@ def start_run(
     if env.get("path"):  # a registered environment is a folder on one server
         candidates = [node]
     interrupted = get_run(db, resume_run_id) if resume_run_id else None
+    source = get_run(db, source_run_id) if source_run_id else None
     base = None
     if base_model_id:
         base = get_model(db, base_model_id)
@@ -453,9 +463,14 @@ def start_run(
     variant = Path(str(settings.get(manifest.variant, ""))).stem if manifest.variant else ""
     variant = _slug(variant) or row.name
     epochs = settings.get("epochs")
+    # started again from another run and not named: called as that one, unless it learns from other data or another model
+    alike = source is not None and source.release_id == release.id and (source.template or {}).get("variant") == variant
+    given = name.strip() or (source.name if alike else "")
     run = Run(
         project_id=project.id,
-        name=run_name(db, name, f"{dataset.name}-{release.version}-{variant}", again=bool(source_run_id or resume_run_id)),
+        name=run_name(
+            db, given, f"{dataset.name}-{release.version}-{variant}", again=source is not None and given == source.name
+        ),
         release_id=release.id,
         trainer=row.name,
         template={
@@ -486,7 +501,7 @@ def start_run(
             **({"from_preset": from_preset} if from_preset else {}),
         },
         epochs=int(epochs) if isinstance(epochs, int | float) else 0,
-        source_run_id=source_run_id,
+        source_run_id=source.id if source else None,
         note=note.strip()[:MAX_NOTE],
         sweep_id=(sweep or {}).get("id"),
         created_by=user.id,

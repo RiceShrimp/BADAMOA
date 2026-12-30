@@ -20,7 +20,7 @@ from starlette.background import BackgroundTask
 
 from badamoa.core.protocol import TrainFinish, TrainReport
 
-from . import catalog, lineage, model_upload, modelops, node_data, presets, services, sweeps, training, transfers
+from . import catalog, lineage, model_upload, modelops, node_data, presets, services, start_from, sweeps, training, transfers
 from .deps import Hub, admin_user, bearer_token, current_node, current_user, db_session, get_hub
 from .models import Node, User
 
@@ -56,6 +56,7 @@ class NewRun(BaseModel):
     data_after: str = ""  # keep | delete: the copy a server received for it, once the run succeeded
     embed: bool = False  # the server it trains on also makes the version's image vectors (이미지 탐색)
     preset: str = ""  # the preset the settings come from (id or name); ``params`` go over it
+    source_run_id: str = ""  # the run it does again, as it was or with something changed (``GET /runs/{id}/again``)
 
 
 class RunUpdate(BaseModel):
@@ -306,6 +307,20 @@ def update_run(
     run = training.update_run(db, user, run_id, **body.model_dump(), via="ui")
     db.commit()
     return training.run_view(db, hub.settings, run)
+
+
+@router.get("/runs/{run_id}/again")
+def run_again_form(run_id: str, _: User = Depends(current_user), db: Session = Depends(db_session)) -> dict[str, Any]:
+    """A run's data, settings and what followed it, as 새 학습 opens with them to do it again (nothing starts), and what
+    of them is not there any more."""
+    return start_from.of_run(db, training.get_run(db, run_id))
+
+
+@router.get("/projects/{project_id}/training-start")
+def training_start(project_id: str, _: User = Depends(current_user), db: Session = Depends(db_session)) -> dict[str, Any]:
+    """The data a new training of the project begins with: what it trained on last, else its newest version that has
+    something to train on."""
+    return start_from.of_project(db, project_id)
 
 
 @router.get("/runs/{run_id}/lineage")

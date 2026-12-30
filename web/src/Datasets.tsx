@@ -1007,7 +1007,7 @@ function RenameDialog({ release, onClose, onDone }: { release: ReleaseInfo; onCl
   );
 }
 
-function NewProject({
+export function NewProject({
   folder: initialFolder = "",
   folders,
   onClose,
@@ -1071,7 +1071,7 @@ function nextVersion(d: TreeDataset): string {
 /** A server datasets are imported on (노드 설정의 역할 '데이터 서버용'). */
 export const isDataServer = (n: { enabled: boolean; roles?: string[] }) => n.enabled && (n.roles ?? []).includes("storage");
 
-function ImportDialog({ projectId, onClose }: { projectId: string; onClose: () => void }) {
+export function ImportDialog({ projectId, onClose }: { projectId: string; onClose: () => void }) {
   const [nodes, setNodes] = useState<NodeInfo[]>([]);
   const [form, setForm] = useState({
     node_id: "",

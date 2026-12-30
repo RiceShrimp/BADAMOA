@@ -1,3 +1,7 @@
+import { useState } from "react";
+import { ImportDialog, NewProject } from "./Datasets";
+import { AddNode } from "./Nodes";
+import { NewRun } from "./Training";
 import { useChosenProject } from "./ProjectPicker";
 import { projectHref } from "./projectRoute";
 import { LayoutSwitch, layoutClass, useCardLayout } from "./CardLayout";
@@ -21,6 +25,7 @@ interface Activity {
 interface HomeInfo {
   totals: Record<"projects" | "folders" | "datasets" | "releases" | "items" | "boxes" | "runs" | "models", number>;
   projects: ProjectCardInfo[];
+  start: StartInfo;
   runs: {
     id: string;
     name: string;
@@ -34,6 +39,14 @@ interface HomeInfo {
   }[];
 }
 
+interface StartInfo {
+  data: boolean; // someone brought in a dataset of their own (the samples are not)
+  train: boolean; // … and trained on one
+  tried: boolean; // a trained model was tried on pictures
+  project: { id: string; name: string; template: string } | null; // where the next step is taken (none: one is made first)
+  model: string | null; // the newest there is to try
+}
+
 interface StorageInfo {
   bytes: number;
   free: number;
@@ -41,6 +54,132 @@ interface StorageInfo {
 }
 
 const n = (value?: number) => (value ?? 0).toLocaleString();
+
+const CLOSED = "badamoa.first-steps-closed"; // this browser's
+
+/** 시작하기: a dataset of one's own, a training on it, the model tried; each opens where it is done. Out of the way once
+ * the three are done, or closed by hand. What may come later stands under them. */
+function FirstSteps({ start, isAdmin, agents, servers }: { start: StartInfo; isAdmin: boolean; agents: number; servers: number }) {
+  const [closed, setClosed] = useState(() => {
+    try {
+      return localStorage.getItem(CLOSED) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [open, setOpen] = useState<"project" | "import" | "train" | "node" | null>(null);
+  const [made, setMade] = useState(""); // the project made on the way to the first dataset
+  const [folders, setFolders] = useState<string[]>([]);
+  const project = made || start.project?.id || "";
+  const steps = [
+    {
+      done: start.data,
+      title: "내 데이터 가져오기",
+      text: "서버에 있는 이미지 폴더를 데이터셋으로 등록합니다. 복사하지 않습니다. 딸려 온 샘플은 연습용입니다.",
+      button: "가져오기",
+      go: () => {
+        if (project) return setOpen("import");
+        void api<{ name: string }[]>("/folders")
+          .then((list) => setFolders(list.map((f) => f.name)))
+          .catch(() => setFolders([]));
+        setOpen("project");
+      },
+    },
+    { done: start.train, title: "첫 학습", text: "가져온 데이터셋으로 모델을 학습합니다. 끝나면 모델이 저절로 등록됩니다.", button: "학습 시작", go: () => setOpen("train"), wait: start.data ? "" : "데이터를 먼저 가져오세요" },
+    {
+      done: start.tried,
+      title: "모델 써 보기",
+      text: "학습한 모델에 이미지나 영상을 넣어 무엇을 찾는지 봅니다.",
+      button: "써 보기",
+      go: () => (window.location.hash = `#/infer/model/${start.model ?? ""}`),
+      wait: start.model ? "" : start.train ? "학습이 끝나면 할 수 있습니다" : "학습을 먼저 하세요",
+    },
+  ];
+  const shown = !closed && steps.some((s) => !s.done);
+  const close = () => {
+    setClosed(true);
+    try {
+      localStorage.setItem(CLOSED, "1");
+    } catch {
+      /* closed until the page is opened again */
+    }
+  };
+  const next = steps.findIndex((s) => !s.done);
+  return (
+    <>
+      {shown && (
+        <section className="card first-steps">
+          <div className="card-head">
+            <h3>시작하기</h3>
+            <span className="muted small">
+              {steps.filter((s) => s.done).length} / {steps.length} 완료
+            </span>
+            <span className="spacer" />
+            <button type="button" className="icon-btn" onClick={close} title="시작하기 닫기" aria-label="시작하기 닫기">
+              <Icon name="x" size={14} />
+            </button>
+          </div>
+          <ol className="steps">
+            {steps.map((s, i) => (
+              <li key={s.title} className={s.done ? "done" : ""}>
+                <span className="step-mark">{s.done && <Icon name="check" size={14} />}</span>
+                <div>
+                  <strong>{s.title}</strong>
+                  <p>{s.text}</p>
+                </div>
+                {!s.done && s.wait ? (
+                  <span className="muted small">{s.wait}</span>
+                ) : (
+                  <button type="button" className={i === next ? "primary" : ""} onClick={s.go}>
+                    {s.done ? "하나 더" : s.button}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ol>
+          {(agents === 0 || (isAdmin && servers < 2)) && (
+            <p className="muted small first-steps-more">
+              나중에 해도 되는 것:{" "}
+              {agents === 0 && (
+                <a className="link small" href="#/agents" title="Claude Code 같은 에이전트가 MCP로 Hub를 조작할 수 있습니다">
+                  에이전트 연결
+                </a>
+              )}
+              {agents === 0 && isAdmin && servers < 2 && " · "}
+              {isAdmin && servers < 2 && (
+                <button type="button" className="link small" onClick={() => setOpen("node")} title="다른 서버의 GPU나 데이터를 쓰려면 한 줄 명령으로 연결합니다. 서버 한 대로도 모두 할 수 있습니다">
+                  서버 추가 (선택)
+                </button>
+              )}
+            </p>
+          )}
+        </section>
+      )}
+      {open === "project" && (
+        <NewProject
+          folders={folders}
+          onClose={() => setOpen(null)}
+          onCreated={(id) => {
+            setMade(id);
+            setOpen("import");
+          }}
+        />
+      )}
+      {open === "import" && project && <ImportDialog projectId={project} onClose={() => setOpen(null)} />}
+      {open === "train" && project && (
+        <NewRun
+          projectId={project}
+          task=""
+          defaultTemplate={start.project?.template || undefined}
+          onClose={() => setOpen(null)}
+          onStarted={(id) => (window.location.hash = `#/training/${id}`)}
+          onSweep={(id) => (window.location.hash = `#/training/sweep/${id}`)}
+        />
+      )}
+      {open === "node" && <AddNode onClose={() => setOpen(null)} />}
+    </>
+  );
+}
 
 export function Home({ user, nodes }: { user: User; nodes: NodeInfo[] | null }) {
   const { data: home } = usePolling(() => api<HomeInfo>("/home"), 15000);
@@ -55,15 +194,6 @@ export function Home({ user, nodes }: { user: User; nodes: NodeInfo[] | null }) 
   const online = nodes?.filter((node) => node.status === "online") ?? [];
   const gpus = online.flatMap((node) => node.info.gpus);
   const vram = gpus.reduce((sum, g) => sum + (g.memory_total_mb ?? 0), 0);
-
-  // Shown until everything is done, then out of the way.
-  const steps = [
-    { done: (nodes?.length ?? 0) > 1, title: "원격 서버를 노드로 추가", text: "학습·데이터 서버에서 한 줄 명령을 실행하면 연결됩니다.", href: "#/nodes" },
-    { done: (totals?.datasets ?? 0) > 0, title: "첫 데이터셋 가져오기", text: "노드에 있는 YOLO · COCO 데이터셋을 복사 없이 등록합니다.", href: "#/datasets" },
-    { done: (totals?.runs ?? 0) > 0, title: "첫 학습", text: "데이터셋 버전을 골라 YOLO로 학습하고 모델을 남깁니다.", href: "#/training" },
-    { done: (tokens?.length ?? 0) > 0, title: "에이전트 연결", text: "Claude Code 같은 에이전트가 MCP로 Hub를 조작할 수 있습니다.", href: "#/agents" },
-  ];
-  const showSteps = home != null && tokens != null && steps.some((s) => !s.done);
 
   return (
     <>
@@ -108,31 +238,7 @@ export function Home({ user, nodes }: { user: User; nodes: NodeInfo[] | null }) 
         />
       </div>
 
-      {showSteps && (
-        <section className="card">
-          <div className="card-head">
-            <h3>시작하기</h3>
-            <span className="muted small">
-              {steps.filter((s) => s.done).length} / {steps.length} 완료
-            </span>
-          </div>
-          <ol className="steps">
-            {steps.map((s) => (
-              <li key={s.title} className={s.done ? "done" : ""}>
-                <span className="step-mark">{s.done && <Icon name="check" size={14} />}</span>
-                <div>
-                  <strong>{s.title}</strong>
-                  <p>{s.text}</p>
-                </div>
-                <a className="btn" href={s.href}>
-                  {s.done ? "보기" : "시작"}
-                  <Icon name="arrow" size={14} />
-                </a>
-              </li>
-            ))}
-          </ol>
-        </section>
-      )}
+      {home && <FirstSteps start={home.start} isAdmin={user.role === "admin"} agents={tokens?.length ?? 0} servers={nodes?.length ?? 0} />}
 
       <section className="home-block">
         <div className="card-head">

@@ -1072,7 +1072,7 @@ def offered(db: Session, project_id: str) -> list[dict[str, Any]]:
         releases = list(db.scalars(ready.order_by(Release.created_at.desc())))
         if not releases:
             continue
-        said = [{"id": r.id, "splits": _usable(db, r)} for r in releases]
+        said = [{"id": r.id, "splits": usable(db, r)} for r in releases]
         out.append({"dataset": dataset.id, "copy": False, "releases": said})
         newest.append((dataset, releases[0], out[-1]))
     alike: dict[tuple[str, str], list[tuple[Dataset, Release, dict[str, Any]]]] = {}
@@ -1089,7 +1089,7 @@ def offered(db: Session, project_id: str) -> list[dict[str, Any]]:
     return out
 
 
-def _usable(db: Session, release: Release) -> dict[str, int]:
+def usable(db: Session, release: Release) -> dict[str, int]:
     stats = release.stats or {}
     if not (stats.get("states") or {}).get("unlabelled"):
         return {split: said["items"] for split, said in (stats.get("splits") or {}).items() if said.get("items")}
@@ -1119,7 +1119,7 @@ def groups(db: Session, release_id: str) -> dict[str, Any]:
         .join(LabelRevision, LabelRevision.id == ReleaseItem.revision_id)
         .where(ReleaseItem.release_id == release.id, ReleaseItem.state != "unlabelled")
     )
-    if any(_usable(db, release).get(split) for split in ("train", "")):
+    if any(usable(db, release).get(split) for split in ("train", "")):
         query = query.where(ReleaseItem.split.in_(("train", "")))
     images = 0
     found: dict[str, Counter[str]] = {by: Counter() for by in PICKS[1:]}

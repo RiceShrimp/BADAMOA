@@ -205,8 +205,8 @@ export function StepChain({
 // ---- "학습 끝나면": the steps after a training --------------------------------------------
 
 export interface FollowSpec {
-  template?: string; // a template's steps after its training, instead of the choices below
-  templateSteps?: StepSpec[];
+  template?: string; // a template's steps after its training (or AS_BEFORE), instead of the choices below
+  templateSteps?: (StepSpec & { label?: string; summary?: string; gate?: boolean })[];
   eval: boolean;
   release: string; // "" = the version it trained on
   split: string; // auto | val | test | train
@@ -237,9 +237,28 @@ export function rememberFollow(spec: FollowSpec) {
   }
 }
 
+const AS_BEFORE = "before"; // the steps that followed the run done again, where the choices below cannot say them
+
+/** The choice that makes the steps a run had after it: the same ticks, else those steps as they were. */
+export function followOf(after: NonNullable<FollowSpec["templateSteps"]>): FollowSpec {
+  const of = (kind: string) => after.find((s) => s.kind === kind)?.config ?? {};
+  const spec: FollowSpec = {
+    ...NO_FOLLOW,
+    eval: after.some((s) => s.kind === "eval"),
+    release: String(of("eval").release_id ?? ""),
+    split: String(of("eval").split ?? "auto"),
+    review: Boolean(of("eval").review ?? true),
+    promote: after.some((s) => s.kind === "promote"),
+    alias: String(of("promote").alias ?? DEFAULT_ALIAS),
+    export: after.some((s) => s.kind === "export"),
+  };
+  const said = (steps: StepSpec[]) => JSON.stringify(steps.map((s) => [s.kind, Object.entries(s.config).filter(([, v]) => v !== "" && v != null).sort()]));
+  return said(followSteps(spec)) === said(after) ? spec : { ...spec, template: AS_BEFORE, templateSteps: after };
+}
+
 /** The steps a choice makes, in the Hub's order (evaluate → promote → export). */
 export function followSteps(spec: FollowSpec): StepSpec[] {
-  if (spec.template && spec.templateSteps) return spec.templateSteps;
+  if (spec.template && spec.templateSteps) return spec.templateSteps.map(({ kind, config }) => ({ kind, config }));
   const steps: StepSpec[] = [];
   if (spec.eval) steps.push({ kind: "eval", config: { release_id: spec.release, split: spec.split, review: spec.review } });
   if (spec.eval && spec.promote) steps.push({ kind: "promote", config: { alias: spec.alias.trim() || DEFAULT_ALIAS } });
@@ -282,8 +301,11 @@ export function FollowFields({
       .then((list) => setTemplates(list.filter((t) => t.starts_with_train && t.steps.length > 1)))
       .catch(() => setTemplates([]));
   }, []);
-  const chosen = spec.template ? templates.find((t) => t.id === spec.template) : undefined;
+  const [before] = useState(spec.template === AS_BEFORE ? spec.templateSteps : undefined);
+  const asBefore = { description: "다시 실행하는 학습에 붙어 있던 단계 그대로입니다.", steps: [{ kind: "train", label: "학습" }, ...(before ?? [])] };
+  const chosen = spec.template === AS_BEFORE ? asBefore : spec.template ? templates.find((t) => t.id === spec.template) : undefined;
   const pick = (id: string) => {
+    if (id === AS_BEFORE) return set({ template: AS_BEFORE, templateSteps: before });
     const t = templates.find((x) => x.id === id);
     set({ template: t?.id, templateSteps: t?.steps.slice(1).map((step) => ({ kind: step.kind, config: step.config })) });
   };
@@ -293,11 +315,12 @@ export function FollowFields({
         {legend} <span className="muted">— Hub가 이어서 합니다{optional ? " (선택)" : ""}</span>
       </legend>
       {hint}
-      {templates.length > 0 && (
+      {(templates.length > 0 || before) && (
         <div className="pl-check">
           <label htmlFor="fu-template">무엇을</label>
           <select id="fu-template" value={spec.template ?? ""} onChange={(e) => pick(e.target.value)}>
             <option value="">직접 고르기</option>
+            {before && <option value={AS_BEFORE}>그때 붙였던 것 그대로</option>}
             {templates.map((t) => (
               <option key={t.id} value={t.id}>
                 템플릿: {t.name}
@@ -308,7 +331,7 @@ export function FollowFields({
       )}
       {chosen ? (
         <div className="pl-sub pl-template-pick">
-          <StepChain steps={chosen.steps.slice(1)} plain />
+          <StepChain steps={chosen.steps.slice(1) as Parameters<typeof StepChain>[0]["steps"]} plain />
           <span className="pl-hint">{chosen.description}</span>
         </div>
       ) : (

@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useDebounced } from "./Annotate";
 import { api } from "./api";
 import { type MixOutcome, type TreeDataset, taskLabel } from "./catalogTypes";
-import { PickRows, PickSummary, type Row, SeedBar, fresh, isDrawn, isWhole, n, readyOf, ruleOf, splitWords, usePickFrom } from "./PickData";
+import type { StartData } from "./trainTypes";
+import { PickRows, PickSummary, type Row, SeedBar, fresh, isDrawn, isWhole, n, readyOf, rowOf, ruleOf, splitWords, usePickFrom } from "./PickData";
 import { Icon } from "./ui";
 
 /**
@@ -21,6 +22,8 @@ export interface PickedData extends Partial<Omit<MixOutcome, "items">> {
   version?: string;
 }
 export const wholeVersion = (dataset: string, release: string): DataPick => ({ ...fresh(release), on: true, dataset });
+/** The choice someone made before, as the Hub tells it. */
+export const picksOf = (data: StartData | null): DataPick[] => (data?.picks ?? []).map((rule) => ({ ...rowOf(rule), dataset: rule.dataset }));
 /** Anything but one whole version: the Hub puts it together. */
 export const isCombined = (picks: DataPick[]) => picks.length > 1 || picks.some((p) => !isWhole(p));
 const bodyOf = (picks: DataPick[], seed: string) => ({ picks: picks.map((p) => ruleOf(p.dataset, p)), seed: Number(seed) || 0 });
@@ -63,6 +66,7 @@ export function TrainData({
   seed,
   onSeed,
   data,
+  hint,
 }: {
   projectId: string;
   tree: TreeDataset[];
@@ -71,6 +75,7 @@ export function TrainData({
   seed: string;
   onSeed: (seed: string) => void;
   data: ReturnType<typeof usePickedData>;
+  hint?: ReactNode; // why this one is picked already
 }) {
   const usable = useMemo(() => tree.filter((d) => readyOf(d).length > 0), [tree]);
   const [several, setSeveral] = useState(isCombined(picks));
@@ -88,6 +93,7 @@ export function TrainData({
             }}
             required
           >
+            {picks.length === 0 && <option value="">버전을 고르세요</option>}
             {usable.map((d) => (
               <optgroup key={d.id} label={`${d.name} · ${taskLabel(d.task)}`}>
                 {readyOf(d).map((r) => (
@@ -98,13 +104,14 @@ export function TrainData({
               </optgroup>
             ))}
           </select>
+          {hint && <span className="muted small train-data-hint">{hint}</span>}
         </label>
         <button type="button" className="link small" onClick={() => setSeveral(true)}>
           <Icon name="plus" size={12} /> 여러 데이터셋을 함께, 또는 일부만 학습
         </button>
       </div>
     );
-  return <Several {...{ projectId, picks, onChange, seed, onSeed, data }} tree={usable} onOne={() => setSeveral(false)} />;
+  return <Several {...{ projectId, picks, onChange, seed, onSeed, data, hint }} tree={usable} onOne={() => setSeveral(false)} />;
 }
 
 function Several({
@@ -115,6 +122,7 @@ function Several({
   seed,
   onSeed,
   data,
+  hint,
   onOne,
 }: Parameters<typeof TrainData>[0] & { onOne: () => void }) {
   const offers = usePickFrom(projectId);
@@ -142,6 +150,7 @@ function Several({
           버전 하나만 고르기
         </button>
       </div>
+      {hint && <p className="muted small train-data-hint">{hint}</p>}
       <SeedBar seed={seed} onChange={onSeed} idle={picks.length > 0 && !picks.some(isDrawn)} />
       <PickRows tree={tree} offers={offers} rows={rows} onChange={put} preview={combined ? found : null} counting={data.counting} pinned />
       <div className="pick-result small" aria-live="polite">

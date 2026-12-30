@@ -1831,3 +1831,44 @@ label.check {
     grid-column: 1 / -1;
   }
 }
+
+/* 다시 실행: where the settings come from, and what of them is not there any more */
+.again-note > p {
+  margin: 0 0 8px;
+}
+.again-note .notice {
+  margin-bottom: 12px;
+}
+.again-note ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.train-data-hint {
+  display: block;
+  margin: 5px 0 0;
+  font-weight: 400;
+}
+/* an evaluation of several splits: the one looked at */
+.split-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.op-split {
+  margin-bottom: 8px;
+}
+.logged-table th.right {
+  text-align: right;
+}
+/* a name inside a heading in capitals: as it is written */
+.eyebrow .as-is {
+  letter-spacing: 0;
+  text-transform: none;
+}
+.card-head > select.as-wide {
+  width: auto;
+  max-width: 60%;
+  margin: 0;
+}

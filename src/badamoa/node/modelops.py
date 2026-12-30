@@ -149,8 +149,9 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
         code = trainer.template_dir(client, base + "/blob", node_home, template)
         python, _, _ = trainer.ready_environment(node_home, spec, client=client)
         mounts = [(Path(root), True) for root in roots] if os.name != "nt" else []
-        def run_once(config: dict[str, Any]) -> dict[str, Any]:
-            """The template's entry point with ``config``; what it reported (``finish``)."""
+        def run_once(config: dict[str, Any], split: str = "") -> dict[str, Any]:
+            """The template's entry point with ``config``; what it reported (``finish``). ``split``: of several, the
+            one its files are of."""
             command, env, where = trainer.launch(  # without the node's credentials, as for training
                 job_id=job_id,
                 home=node_home,
@@ -188,6 +189,8 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
                         query = {"name": str(event.get("name") or path.name)}
                         fields = ("key", "step", "caption", "media")
                         query.update({k: event[k] for k in fields if event.get(k) not in (None, "")})
+                        if split:
+                            query["split"] = split
                         sent = client.put(f"{base}/file", params=query, content=path.read_bytes(), timeout=3600)
                         if sent.status_code != 200:
                             raise RuntimeError(f"결과 파일을 올리지 못했습니다 ({path.name}): {sent.text[:200]}")
@@ -206,10 +209,11 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
                 (work / f"out-{split}").mkdir(parents=True, exist_ok=True)
                 config.update(split=split, out=str(work / f"out-{split}"))
                 print(f"--- {split} 평가 ---", flush=True)
-            outcomes[split or ""] = run_once(dict(config))
+            outcomes[split or ""] = run_once(dict(config), split if split and len(splits) > 1 else "")
         outcome = next(iter(outcomes.values()))
         if len(outcomes) > 1:  # several splits: the first's numbers in front, each split's beside them
             outcome = {**outcome, "splits": {s: o.get("metrics") or {} for s, o in outcomes.items()}}
+            outcome["split_classes"] = {s: o["classes"] for s, o in outcomes.items() if o.get("classes")}
         outcome.pop("weights", None)
 
         def put(path: Path, name: str) -> bool:

@@ -83,7 +83,7 @@ export function ModelCompare({ ids }: { ids: string[] }) {
         <div>
           <h1>모델 비교</h1>
           <p className="muted">
-            어느 프로젝트의 모델이든 {MAX}개까지 나란히 봅니다. 공정한 비교는 같은 버전 · 같은 split으로 평가한 결과입니다. 학습 때 검증
+            어느 프로젝트의 모델이든 {MAX}개까지 나란히 봅니다. 공정한 비교는 같은 버전 · 같은 split으로 평가한 결과입니다. 학습할 때 val
             지표는 모델마다 검증 데이터가 다를 수 있습니다.
           </p>
         </div>
@@ -128,7 +128,9 @@ export function ModelCompare({ ids }: { ids: string[] }) {
               return (
                 <div key={`${g.release.id}:${g.split}`} className="compare-group">
                   <div className="eyebrow">
-                    {g.release.project.name} · {g.release.dataset} {g.release.version} · {splitName(g.split)}{" "}
+                    <span className="as-is">
+                      {g.release.project.name} · {g.release.dataset} {g.release.version} · {splitName(g.split)}
+                    </span>{" "}
                     <a className="link small" href={`#/models/evals/${g.release.id}`}>
                       이 버전의 평가 전체
                     </a>
@@ -180,8 +182,8 @@ export function ModelCompare({ ids }: { ids: string[] }) {
       {models.length > 0 && (
         <section className="card">
           <h3>
-            학습 때 검증 지표{" "}
-            <span className="muted small">{sameValidation ? "모두 같은 버전으로 검증" : "모델마다 검증 데이터가 다를 수 있음"}</span>
+            학습할 때 val 지표{" "}
+            <span className="muted small">{sameValidation ? "모두 같은 버전의 val" : "모델마다 val이 다를 수 있음"}</span>
           </h3>
           <div className="table-wrap">
             <table className="plain">
@@ -191,7 +193,7 @@ export function ModelCompare({ ids }: { ids: string[] }) {
                   {models.map((m) => (
                     <th key={m.id} className="right">
                       {label(m)}
-                      <div className="muted small">{m.release ? `${m.release.dataset} ${m.release.version}` : "검증 데이터 모름"}</div>
+                      <div className="muted small">{m.release ? `${m.release.dataset} ${m.release.version} · val` : "val 모름"}</div>
                     </th>
                   ))}
                 </tr>
@@ -221,8 +223,8 @@ export function ModelCompare({ ids }: { ids: string[] }) {
           <div className="card-head">
             <h3>클래스별</h3>
             <span className="spacer" />
-            <select value={basis} onChange={(e) => setBasis(e.target.value)} aria-label="클래스별 기준">
-              <option value="own">학습 때 검증</option>
+            <select className="as-wide" value={basis} onChange={(e) => setBasis(e.target.value)} aria-label="클래스별 기준">
+              <option value="own">학습할 때 val</option>
               {data?.evaluations.map((g) => (
                 <option key={`${g.release.id}:${g.split}`} value={`${g.release.id}:${g.split}`}>
                   {g.release.dataset} {g.release.version} · {splitName(g.split)} 평가

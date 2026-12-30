@@ -1,4 +1,5 @@
 import type { RunMedia } from "./Media";
+import type { MixRule } from "./catalogTypes";
 
 export type RunStatus = "queued" | "running" | "succeeded" | "failed" | "canceled";
 
@@ -319,6 +320,26 @@ export interface ModelUploadInfo {
   renamed?: number;
 }
 
+/** What a run's own numbers were measured on: its version's val, or what stood in for it (``ExportSummary.val_source``). */
+export const valName = (source?: string) => ({ holdout: "떼어 둔 train", video: "떼어 둔 train", "video-end": "떼어 둔 train", train: "train", test: "test" })[source ?? ""] ?? "val";
+
+/** What a new training begins with (``/projects/{id}/training-start``): versions, and why those. */
+export interface StartData {
+  picks: MixRule[];
+  seed: number;
+}
+
+/** A run as 새 학습 opens with it, to do it again (``/runs/{id}/again``). */
+export interface RunAgainForm {
+  run: { id: string; name: string };
+  task: string;
+  data: StartData | null;
+  config: Record<string, unknown> & { carried: Record<string, unknown>; params?: Record<string, unknown> };
+  after: { kind: string; label: string; summary: string; gate: boolean; config: Record<string, unknown> }[];
+  lost: string[]; // what could not be taken over
+  told: string[];
+}
+
 /** An evaluation, an export or a test run of a model. */
 export interface ModelOp {
   id: string;
@@ -336,11 +357,12 @@ export interface ModelOp {
   result: {
     metrics?: Record<string, number>;
     classes?: ClassMetric[];
+    splits?: Record<string, Record<string, number>>; // of several: each one's numbers (``metrics``: the first's)
     file?: string;
     predictions?: { image: string; boxes?: number[][]; top?: [number, number][] }[];
   };
   files: { name: string; kind: "image" | "file"; bytes: number; url: string }[];
-  tables?: { name: string; kind: "table"; caption: string; url: string }[]; // per-image results the code recorded
+  tables?: { name: string; kind: "table"; caption: string; url: string; split?: string }[]; // per-image results the code recorded
   table_images?: Record<string, string>; // pictures those tables draw on, by name
   predicted?: number; // images whose predictions an evaluation kept (검수 draws them)
 }

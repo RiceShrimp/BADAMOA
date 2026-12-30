@@ -3,7 +3,7 @@ import { AliasChip, AliasEditor, Annotations, ListFilter, TagList, useDebounced 
 import { type FormEvent, useEffect, useState } from "react";
 import { EvalBoardPage, EvalView } from "./EvalView";
 import { ModelCompare } from "./ModelCompare";
-import { ModelOps } from "./ModelOps";
+import { ModelOps, splitsOf } from "./ModelOps";
 import { UploadModel } from "./ModelUpload";
 import { ModelsBoard } from "./Boards";
 import { AllProjects, useInProject, useProject } from "./ProjectPicker";
@@ -20,6 +20,7 @@ import {
   delta,
   keyMetrics,
   metric,
+  valName,
 } from "./trainTypes";
 import { Icon, Modal, Stat, timeAgo, usePolling } from "./ui";
 
@@ -109,7 +110,7 @@ function ModelList({
           icon="chart"
           label={`최고 ${METRIC_LABEL[primary]}`}
           value={best ? metric(best.metrics[primary]) : "–"}
-          sub={best ? `${best.name} v${best.version}` : "등록된 모델 없음"}
+          sub={best ? `학습할 때 val · ${best.name} v${best.version}` : "등록된 모델 없음"}
         />
         <Stat
           icon="check"
@@ -150,7 +151,7 @@ function ModelList({
               <th aria-label="비교" />
               <th>모델</th>
               {metricKeys.map((k) => (
-                <th key={k} className="right">
+                <th key={k} className="right" title="학습할 때 그 버전의 val로 잰 값입니다. 평가 화면의 값과 다를 수 있습니다">
                   {METRIC_LABEL[k]}
                 </th>
               ))}
@@ -271,7 +272,9 @@ function CompareModels({ ids, onClose }: { ids: string[]; onClose: () => void })
       <table>
         <thead>
           <tr>
-            <th>지표</th>
+            <th>
+              지표 <span className="muted small">학습할 때 val</span>
+            </th>
             <th className="right">{label(a)}</th>
             <th className="right">{label(b)}</th>
             <th className="right">차이</th>
@@ -340,15 +343,20 @@ function CompareModels({ ids, onClose }: { ids: string[]; onClose: () => void })
 
 /** Evaluations both models have on the same release and split: the fair comparison. */
 function SharedEvaluations({ a, b, metricKeys }: { a: ModelDetail; b: ModelDetail; metricKeys: string[] }) {
-  const [rows, setRows] = useState<{ key: string; title: string; a: ModelOp; b: ModelOp }[] | null>(null);
+  const [rows, setRows] = useState<{ key: string; title: string; a: Record<string, number>; b: Record<string, number> }[] | null>(null);
   useEffect(() => {
     let alive = true;
     const latest = (ops: ModelOp[]) => {
-      const found = new Map<string, ModelOp>();
+      const found = new Map<string, { title: string; metrics: Record<string, number> }>();
       for (const op of ops) {
         if (op.kind !== "eval" || op.status !== "succeeded" || !op.release) continue;
-        const key = `${op.release.id}:${String(op.params.split)}`;
-        if (!found.has(key)) found.set(key, op); // newest first
+        const splits = splitsOf(op);
+        for (const split of splits) {
+          const key = `${op.release.id}:${split}`;
+          const metrics = splits.length > 1 ? op.result.splits?.[split] : op.result.metrics;
+          // newest first
+          if (metrics && !found.has(key)) found.set(key, { title: `${op.release.dataset} ${op.release.version} · ${split}`, metrics });
+        }
       }
       return found;
     };
@@ -360,9 +368,8 @@ function SharedEvaluations({ a, b, metricKeys }: { a: ModelDetail; b: ModelDetai
         [...ours.keys()]
           .filter((key) => theirs.has(key))
           .map((key) => {
-            const op = ours.get(key)!;
-            const title = `${op.release!.dataset} ${op.release!.version} · ${String(op.params.split)}`;
-            return { key, title, a: op, b: theirs.get(key)! };
+            const { title, metrics } = ours.get(key)!;
+            return { key, title, a: metrics, b: theirs.get(key)!.metrics };
           }),
       );
     });
@@ -403,10 +410,10 @@ function SharedEvaluations({ a, b, metricKeys }: { a: ModelDetail; b: ModelDetai
                 <td>
                   {i === 0 && <strong>{row.title}</strong>} <span className="muted">{METRIC_LABEL[k] ?? k}</span>
                 </td>
-                <td className="num right">{metric(row.a.result.metrics?.[k])}</td>
-                <td className="num right">{metric(row.b.result.metrics?.[k])}</td>
-                <td className={`num right ${sign(row.b.result.metrics?.[k], row.a.result.metrics?.[k])}`}>
-                  {delta(row.b.result.metrics?.[k], row.a.result.metrics?.[k])}
+                <td className="num right">{metric(row.a[k])}</td>
+                <td className="num right">{metric(row.b[k])}</td>
+                <td className={`num right ${sign(row.b[k], row.a[k])}`}>
+                  {delta(row.b[k], row.a[k])}
                 </td>
               </tr>
             )),
@@ -531,7 +538,7 @@ function ModelView({ modelId, isAdmin }: { modelId: string; isAdmin: boolean }) 
       ) : (
         <div className="stats metrics">
           {metricKeys.map((k) => (
-            <Stat key={k} icon="chart" label={METRIC_LABEL[k]} value={metric(model.metrics[k])} sub="검증 데이터 기준" />
+            <Stat key={k} icon="chart" label={METRIC_LABEL[k]} value={metric(model.metrics[k])} sub={`${valName(model.export?.val_source)} · 학습할 때`} />
           ))}
         </div>
       )}
@@ -587,7 +594,10 @@ function ModelView({ modelId, isAdmin }: { modelId: string; isAdmin: boolean }) 
       {classRows.length > 0 && (
         <details className="card fold" open={classRows.length <= 12}>
           <summary>
-            클래스별 지표 <span className="muted">({classRows.length})</span>
+            클래스별 지표{" "}
+            <span className="muted">
+              ({classRows.length}) · {valName(model.export?.val_source)} · 학습할 때
+            </span>
           </summary>
           <ClassTable rows={classRows} />
         </details>

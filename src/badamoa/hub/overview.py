@@ -16,16 +16,17 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
-from . import catalog, drafts, training
+from . import catalog, drafts, samples, training
 from .catalog_models import Dataset, Item, LabelRevision, LabelSpace, Project, Release, ReleaseItem
 from .config import HubSettings
 from .db import iso
+from .infer_models import InferLook
 from .models import Job
 from .services import ServiceError
-from .train_models import ModelVersion, Run, Sweep
+from .train_models import ModelJob, ModelVersion, Run, Sweep
 
 COLLAGE = 4
 COLLAGE_BOXES = 12
@@ -360,7 +361,38 @@ def home(db: Session, settings: HubSettings) -> dict[str, Any]:
                 "created_at": iso(run.created_at),
             }
         )
-    return {"totals": totals, "projects": cards[:RECENT_PROJECTS], "runs": runs}
+    return {"totals": totals, "projects": cards[:RECENT_PROJECTS], "runs": runs, "start": _start(db, cards)}
+
+
+def _start(db: Session, cards: list[dict[str, Any]]) -> dict[str, Any]:
+    """How far the Hub's people are with its first steps: data of their own, a training on it, a model tried. The
+    samples it came with (``samples``: imported by the setup) are none of theirs. ``project``: where the next step is
+    taken, the last one touched that is not of samples only; ``model``: the newest to try."""
+    live = [c["id"] for c in cards]
+    sample = select(Release.dataset_id).outerjoin(Job, Job.id == Release.job_id)
+    sample = sample.where(or_(Job.created_via == "setup", Release.note.startswith(samples.NOTE)))
+    own = (
+        select(Dataset.id, Dataset.project_id)
+        .join(Release, Release.dataset_id == Dataset.id)
+        .where(Dataset.project_id.in_(live), Dataset.id.not_in(sample))
+        .where(Release.status == "ready", Release.deleted_at.is_(None))
+    )
+    theirs = {project_id for _, project_id in db.execute(own.distinct())}
+    begun = set(db.scalars(select(Dataset.project_id).where(Dataset.id.in_(sample))))
+    project = next((c for c in cards if c["id"] in theirs), None) or next((c for c in cards if c["id"] not in begun), None)
+    template = (db.get(Project, project["id"]).settings or {}).get("template", "") if project else ""
+    trained = select(Run.id).join(Release, Release.id == Run.release_id)
+    trained = trained.where(Release.dataset_id.not_in(sample), Run.project_id.in_(live)).limit(1)
+    models = select(ModelVersion.id).where(ModelVersion.project_id.in_(live), ModelVersion.deleted_at.is_(None))
+    looks = db.scalars(select(InferLook.models).order_by(InferLook.created_at.desc()).limit(200))
+    tried = any(str(m.get("what", "")).startswith("model:") for look in looks for m in look or [])
+    return {
+        "data": bool(theirs),
+        "train": db.scalar(trained) is not None,
+        "tried": tried or db.scalar(select(ModelJob.id).where(ModelJob.kind == "predict").limit(1)) is not None,
+        "project": {"id": project["id"], "name": project["name"], "template": template} if project else None,
+        "model": db.scalar(models.order_by(ModelVersion.created_at.desc()).limit(1)),
+    }
 
 
 def release_models(db: Session, settings: HubSettings, release_id: str) -> list[dict[str, Any]]:
