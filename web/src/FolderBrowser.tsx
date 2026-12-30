@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
-import { Icon } from "./ui";
+import { Icon, useEscape } from "./ui";
 
 /** A node's folder, as the node itself lists it: names and counts only. */
 interface Listing {
@@ -56,6 +56,7 @@ export function FolderBrowser({
     };
   }, [nodeId, path, hidden, start]);
 
+  useEscape(onCancel); // back to the form, not out of it
   const atStart = (listing?.path ?? path) === "";
   return (
     <div className="folder-browser">
@@ -74,7 +75,7 @@ export function FolderBrowser({
         {listing && !atStart && listing.images > 0 && <span className="muted small">이 폴더에 이미지 {listing.images.toLocaleString()}장</span>}
         {listing && !atStart && (listing.videos ?? 0) > 0 && <span className="muted small">영상 {listing.videos?.toLocaleString()}개</span>}
         <span className="spacer" />
-        <label className="check inline-check">
+        <label className="check inline-check" data-free>
           <input type="checkbox" checked={hidden} onChange={(e) => setHidden(e.target.checked)} /> 숨긴 폴더
         </label>
       </div>
@@ -97,7 +98,7 @@ export function FolderBrowser({
         <button type="button" onClick={onCancel}>
           취소
         </button>
-        <button type="button" className="primary" disabled={atStart || !listing} onClick={() => listing && onPick(listing.path, listing.guess)}>
+        <button type="button" className="primary" data-edits disabled={atStart || !listing} onClick={() => listing && onPick(listing.path, listing.guess)}>
           이 폴더 선택
         </button>
       </div>

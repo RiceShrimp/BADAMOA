@@ -1562,6 +1562,81 @@ button.legend-item:hover {
   background: var(--surface-2, rgba(127, 127, 127, 0.15));
   color: var(--text);
 }
+/* the Hub does not answer: a bar over everything, dialogs and the image viewer too; the screens move down by it */
+.away-bar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 20px;
+  background: var(--bad-soft);
+  background: color-mix(in srgb, var(--bad) 16%, var(--surface));
+  border-bottom: 1px solid var(--bad);
+  color: var(--text);
+  font-size: 13px;
+}
+.away-bar > .icon {
+  flex: none;
+  color: var(--bad);
+}
+.away-bar > span {
+  min-width: 0;
+}
+.away-bar .away-when {
+  color: var(--muted);
+}
+.away-bar button {
+  flex: none;
+  margin-left: auto;
+}
+.hub-away body {
+  padding-top: var(--away-h);
+}
+.hub-away .shell {
+  min-height: calc(100vh - var(--away-h));
+}
+.hub-away .topbar,
+.hub-away .modal-backdrop {
+  top: var(--away-h);
+}
+.hub-away .modal {
+  max-height: calc(100vh - var(--away-h) - 32px);
+}
+.hub-away .viewer {
+  top: var(--away-h);
+  height: calc(100vh - var(--away-h));
+}
+@media (min-width: 861px) {
+  .hub-away .sidebar {
+    top: var(--away-h);
+    height: calc(100vh - var(--away-h));
+  }
+  :root.hub-away:is([data-look="glass"], [data-look="liquid"]) .sidebar {
+    top: calc(var(--away-h) + 12px);
+    height: calc(100vh - var(--away-h) - 24px);
+  }
+}
+/* what it showed as going on is from before: no colour, nothing moving */
+.badge-stale {
+  background: transparent;
+  color: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.hub-away :is(.pill, .dot, .occupant) i,
+.hub-away i.dot,
+.hub-away i.dot.online {
+  background: var(--idle);
+}
+.hub-away :is(.stats, .board-counts, .board-gpus, .sys-bars) {
+  filter: grayscale(1);
+  opacity: 0.65;
+}
+.hub-away .content :not(.viewer, .viewer *) {
+  animation: none !important;
+}
+
 /* the Hub runs a newer version than these screens */
 .update-bar {
   display: flex;

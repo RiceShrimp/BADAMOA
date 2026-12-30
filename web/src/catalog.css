@@ -403,6 +403,34 @@ button.mini {
 .viewer.editing .viewer-stage {
   box-shadow: inset 0 0 0 2px var(--accent);
 }
+/* two people's labels of one image, laid over each other, and which one stays */
+.both-panel {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 10px;
+  padding: 12px;
+  border: 1px solid var(--warn);
+  border-radius: 10px;
+  background: var(--warn-soft);
+}
+.both-panel p {
+  margin: 0;
+}
+.both-key {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.both-key li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.both-panel .row-actions {
+  margin: 0;
+}
 .edit-entry .edit-start {
   width: 100%;
   justify-content: center;

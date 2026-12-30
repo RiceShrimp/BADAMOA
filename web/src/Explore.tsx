@@ -15,6 +15,7 @@ import { ListDownload } from "./ListDownload";
 import { Badge, Icon, Modal, STATUS_LABEL, Stat, duration, timeAgo, usePolling } from "./ui";
 import "./autolabel.css";
 import "./explore.css";
+import { leaving } from "./leave";
 
 /** How much of a project 이미지 탐색 can find (``/projects/{id}/explore``). */
 interface ExploreStatus {
@@ -1111,7 +1112,7 @@ function ExploreProject({ projectId, like = 0 }: { projectId: string; like?: num
                 className="link small"
                 onClick={() => {
                   setQuery(words.trim() ? { text: words.trim() } : null);
-                  if (like) window.history.replaceState(null, "", `#/explore/project/${projectId}`); // the address forgets it too
+                  if (like) leaving.setAddress(`#/explore/project/${projectId}`); // the address forgets it too
                 }}
               >
                 지우기

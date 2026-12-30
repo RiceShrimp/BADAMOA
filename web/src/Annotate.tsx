@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useState } from "react";
-import { Icon } from "./ui";
+import { Icon, useTyped, useUnsaved } from "./ui";
 
 /** A value that follows ``value`` once it has stopped changing for ``ms`` (search boxes). */
 export function useDebounced<T>(value: T, ms = 300): T {
@@ -89,7 +89,11 @@ export function Annotations({
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const { typed: written, reset, form } = useTyped();
+  useUnsaved(() => editing && written(), undefined, reset);
+
   const open = () => {
+    reset();
     setDraft({ name: name ?? "", note, tags: tags.join(", ") });
     setFailure(null);
     setEditing(true);
@@ -126,7 +130,7 @@ export function Annotations({
   const typed = splitTags(draft.tags).map((t) => t.toLowerCase());
   const offered = known.filter((t) => !typed.includes(t.toLowerCase())).slice(0, 12);
   return (
-    <form className="annotations editing card" onSubmit={save}>
+    <form className="annotations editing card" onSubmit={save} {...form}>
       {name !== undefined && (
         <label>
           이름

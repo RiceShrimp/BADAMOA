@@ -4,6 +4,7 @@ import { DiskAlertBox } from "./DiskAlerts";
 import { GpuTimeline } from "./GpuTimeline";
 import { NodeCopies } from "./NodeCopies";
 import { NodeStorage } from "./NodeStorage";
+import { RESTING } from "./Nodes";
 import { type MetricHistory, type NodeDetailInfo, api } from "./api";
 import { Badge, Icon, Meter, RefreshButton, STATUS_LABEL, Stat, duration, gb, timeAgo, usePolling, useUpdatedAt } from "./ui";
 
@@ -42,7 +43,8 @@ function size(gbValue?: number | null): string {
   return gbValue >= 1000 ? `${(gbValue / 1024).toFixed(1)} TB` : `${Math.round(gbValue)} GB`;
 }
 
-function occupant(state: NodeDetailInfo["gpu_states"][number] | undefined): string {
+function occupant(state: NodeDetailInfo["gpu_states"][number] | undefined, resting: boolean): string {
+  if (resting && (!state || state.state === "free" || state.state === "reserved")) return RESTING;
   if (!state || state.state === "free") return "비어 있음";
   if (state.state === "reserved") return "사람 전용 (비어 있음)";
   if (state.state === "job") return "MOA 작업";
@@ -141,7 +143,10 @@ export function NodeDetail({ nodeId, isAdmin }: { nodeId: string; isAdmin: boole
       <div className="page-head">
         <div>
           <h1 className="with-badge">
-            {node.name} <Badge kind={node.status}>{STATUS_LABEL[node.status]}</Badge>
+            {node.name} {node.enabled || !node.connected ? (
+              <Badge kind={node.connected ? "online" : "offline"}>{STATUS_LABEL[node.connected ? "online" : "offline"]}</Badge>
+            ) : null}
+            {!node.enabled && <Badge kind="disabled">{RESTING}</Badge>}
           </h1>
           <p className="muted">
             {node.info.hostname} · {node.info.os_release ?? node.os} · 버전 v{node.agent_version} · 업타임{" "}
@@ -386,7 +391,7 @@ export function NodeDetail({ nodeId, isAdmin }: { nodeId: string; isAdmin: boole
                     <td>
                       <span className={`occupant ${state?.state ?? "free"}`}>
                         <i />
-                        {state?.state === "job" && state.job_id ? "MOA 작업" : occupant(state)}
+                        {state?.state === "job" && state.job_id ? "MOA 작업" : occupant(state, !node.enabled)}
                       </span>
                     </td>
                   </tr>

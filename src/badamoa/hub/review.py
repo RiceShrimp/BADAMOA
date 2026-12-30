@@ -16,7 +16,7 @@ from typing import Any
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from . import checks, drafts, qa
+from . import checks, drafts, labeling, qa
 from .catalog_models import ItemPrediction, LabelRevision, QaDismissal, QaResult, Release, ReleaseItem
 from .db import iso, utcnow
 from .models import User
@@ -116,8 +116,9 @@ def record(db: Session, draft: Release) -> dict[str, Any]:
             "fixed": sum(1 for item, _ in rows if item in fixed_ids),
             "let_be": sum(1 for item, revision in rows if item not in fixed_ids and (item, revision) in judged),
         }
-    # the people: who fixed labels in it and who judged flagged labels right
-    people = set(
+    # the people, by what they did: who fixed labels in it, who approved them in a labeling set (확인), and who judged
+    # flagged labels right (검수). Labelling is not checking: nobody is named for what they did not do
+    fixers = set(
         db.scalars(
             select(func.distinct(LabelRevision.created_by))
             .join(ReleaseItem, ReleaseItem.revision_id == LabelRevision.id)
@@ -128,7 +129,7 @@ def record(db: Session, draft: Release) -> dict[str, Any]:
             )
         )
     )
-    people |= set(
+    judges = set(
         db.scalars(
             select(func.distinct(QaDismissal.created_by))
             .join(
@@ -138,7 +139,13 @@ def record(db: Session, draft: Release) -> dict[str, Any]:
             .where(ReleaseItem.release_id == draft.id, QaDismissal.created_by.is_not(None))
         )
     )
-    names = sorted(db.scalars(select(User.username).where(User.id.in_(people)))) if people else []
+    approvers = labeling.approvers(db, draft)
+    everyone = fixers | judges | approvers
+    called = dict(db.execute(select(User.id, User.username).where(User.id.in_(everyone))).all()) if everyone else {}
+
+    def names(ids: set[str]) -> list[str]:
+        return sorted(called[i] for i in ids if i in called)
+
     return {
         "base": {"id": base.id, "version": base.version} if base else None,
         "before": before,
@@ -149,7 +156,11 @@ def record(db: Session, draft: Release) -> dict[str, Any]:
         "fixed_flagged": fixed_flagged,  # of the images flagged in the base version
         "let_be": let_be,  # images whose flagged labels someone judged right
         "model": model,
-        "people": names,
+        "people": names(fixers | judges),  # records before 0.130 have only these, together
+        "fixed_by": names(fixers),
+        "approved_by": names(approvers),
+        "judged_by": names(judges),
+        "unapproved": labeling.unapproved(db, draft),  # went in with their set's 확인 not done
         "at": iso(utcnow()),
     }
 

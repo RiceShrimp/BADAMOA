@@ -2,9 +2,10 @@ import { type FormEvent, useState } from "react";
 import { api } from "./api";
 import type { ChangeFilter, ChangeKind, DraftChanges, DraftInfo, ReleaseInfo } from "./catalogTypes";
 import { CHANGE_LABEL } from "./labelDiff";
-import { type ReviewRecord, ReviewSummary } from "./ReviewRecord";
+import { type ReviewRecord, ReviewSummary, unapprovedWords } from "./ReviewRecord";
 import { freeVersion, useTakenVersions } from "./ReleaseMaker";
 import { Icon, Modal, timeAgo, usePolling } from "./ui";
+import "./cameIn.css";
 
 const KINDS: ChangeKind[] = ["added", "removed", "moved", "reclassed"];
 const STATE_WORD: Record<string, string> = { labelled: "라벨 있음", background: "배경", unlabelled: "아직 안 함" };
@@ -239,6 +240,19 @@ function ConfirmDraft({ release, onClose, onDone }: { release: ReleaseInfo; onCl
           {draft.base ? `${draft.base.version}에 ` : ""}고친 이미지 {draft.edited.toLocaleString()}장의 라벨{draft.added_classes?.length ? `과 새 클래스 ${draft.added_classes.join(", ")}` : ""}을 얹어 {release.dataset.name}의 새 버전으로
           만듭니다. 확정한 버전은 바뀌지 않고, 학습 · 내려받기에 쓸 수 있습니다.
         </p>
+        {(review?.unapproved?.images ?? 0) > 0 && (
+          <div className="notice warn unapproved">
+            라벨링 묶음에서 아직 확인이 끝나지 않은 이미지 <strong>{review?.unapproved?.images.toLocaleString()}장</strong>의 라벨도 이 버전에
+            들어갑니다. 먼저 확인하려면 묶음을 여세요.
+            <ul className="unapproved-sets">
+              {review?.unapproved?.sets.map((s) => (
+                <li key={s.id}>
+                  <a href={`#/labeling/${s.id}`}>{s.name}</a> <span className="muted">{unapprovedWords(s)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <label>
           버전 이름
           <input value={version} onChange={(e) => setVersion(e.target.value)} autoFocus required />

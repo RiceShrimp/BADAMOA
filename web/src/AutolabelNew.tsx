@@ -26,7 +26,7 @@ import {
   useEngines,
 } from "./engine";
 import { type Label, type Old, askedLabels, familiesOf, fromClasses, fromRequest, linkModels, oldMap, picksFrom, picksOf, wantedLabels } from "./engineLabels";
-import { Icon, usePolling } from "./ui";
+import { Icon, usePolling, useTyped, useUnsaved } from "./ui";
 import "./engine.css";
 
 /** What starting one with a registered model asks the Hub: its models that fit, and the servers. */
@@ -76,6 +76,8 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
   const { engines, refresh: refreshEngines } = useEngines(15000);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const { typed, reset, form } = useTyped();
+  useUnsaved(typed, undefined, reset);
 
   // ---- 1. data
   const [target, setTarget] = useState<Target | null>(null);
@@ -364,6 +366,7 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
         };
         id = (await api<{ id: string }>("/autolabel", { body })).id;
       }
+      reset();
       window.location.hash = `#/autolabel/run/${id}`;
     } catch (e) {
       setError(message(e));
@@ -396,7 +399,7 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
   });
 
   return (
-    <div className="al-new">
+    <div className="al-new" {...form}>
       <nav className="page-crumbs">
         <AllProjects page="autolabel">오토라벨</AllProjects>
         {projectId && <a href={`#/autolabel/project/${projectId}`}>{projects?.find((p) => p.id === projectId)?.name}</a>}

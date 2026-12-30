@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import "./mixes.css";
+import { useEscape } from "./ui";
 
 export interface NameOption {
   name: string; // "" the images nothing is known of
@@ -59,19 +60,13 @@ export function NameFilter({
       .then((got) => live && (setLoaded(got), setError("")))
       .catch((e) => live && setError(e instanceof Error ? e.message : String(e)));
     const away = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopPropagation(); // only this list, not the window it is in
-      setOpen(false);
-    };
     document.addEventListener("mousedown", away);
-    document.addEventListener("keydown", esc);
     return () => {
       live = false;
       document.removeEventListener("mousedown", away);
-      document.removeEventListener("keydown", esc);
     };
   }, [open]);
+  useEscape(() => setOpen(false), open); // only this list, not the window it is in
   const list = (load ? loaded : options) ?? [];
   const valueOf = (o: NameOption) => o.name || NONE;
   const needle = find.trim().toLowerCase();

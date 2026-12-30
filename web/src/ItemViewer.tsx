@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, api } from "./api";
+import { ApiError, api, hub } from "./api";
 import { postClasses } from "./AddClasses";
 import {
   type Flagged,
@@ -33,7 +33,9 @@ import {
 import { followLabels, foundState, iou, nowLabelled } from "./foundLabels";
 import { NO_CLASS, PLACE_COLOR, PLACE_NAME, Places, isPlace, labelsOf, placeChanges, placeClass, placesOf, toPlace, together } from "./Hidden";
 import { CHANGE_LABEL, diffLabels } from "./labelDiff";
-import { Icon } from "./ui";
+import { heldBy, keyOf, typingIn } from "./keys";
+import { leaving } from "./leave";
+import { Icon, useUnsaved } from "./ui";
 
 interface Props {
   releaseId: string;
@@ -142,6 +144,34 @@ function rememberedScore(): number {
   } catch {
     return 0.25;
   }
+}
+
+const UNSAVED = "저장하지 않은 고친 내용이 있습니다. 버리고 닫을까요?";
+
+/** Someone else saved this image while it was being fixed here: their labels, laid over one's own to choose. */
+interface Theirs {
+  item: ItemDetail; // the image as it is now
+  boxes: Box[]; // their labels and places, as the editor holds them
+  who: string;
+}
+
+const lacks = (places: number[][], b: number[]) => placeChanges(places, [b]).added > 0;
+
+/** Two sets of labels and places against each other: what only one's own has, what only theirs has. */
+function versus(mine: Box[], other: Box[]) {
+  const [a, b] = [labelsOf(mine), labelsOf(other)];
+  const [p, q] = [mine.filter(isPlace), other.filter(isPlace)];
+  const d = diffLabels(a, b);
+  const [ownPlaces, theirPlaces] = [p.filter((x) => lacks(q, x)), q.filter((x) => lacks(p, x))];
+  return {
+    mine: [...[...d.removed, ...d.moved.map(([i]) => i), ...d.reclassed.map(([i]) => i)].map((i) => a[i]), ...ownPlaces],
+    theirs: [...[...d.added, ...d.moved.map(([, j]) => j), ...d.reclassed.map(([, j]) => j)].map((j) => b[j]), ...theirPlaces],
+    onlyMine: d.removed.length + ownPlaces.length,
+    onlyTheirs: d.added.length + theirPlaces.length,
+    moved: d.moved.length,
+    reclassed: d.reclassed.length,
+    same: a.length - d.removed.length - d.moved.length - d.reclassed.length + (p.length - ownPlaces.length),
+  };
 }
 
 const copy = (boxes: Box[]) => boxes.map((b) => [...b]);
@@ -269,9 +299,20 @@ export function ItemViewer({
   const [placing, setPlacing] = useState<number | null>(null); // pose: the keypoint the next click places
   const [drawClass, setDrawClass] = useState<number>(classes[0]?.id ?? 0);
   const [saving, setSaving] = useState(false);
-  const [note, setNote] = useState<{ kind: "saved" | "error" | "conflict"; text: string } | null>(null);
+  const [note, setNote] = useState<{ kind: "saved" | "error" | "away"; text: string } | null>(null);
+  const [theirs, setTheirs] = useState<Theirs | null>(null);
+  const bothPanel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    bothPanel.current?.scrollIntoView({ block: "nearest" }); // (newer browsers answer with a promise: not a clean-up)
+  }, [theirs]);
   const clip = useRef<Box | null>(null);
   const dirty = editing && JSON.stringify(boxes) !== baseline;
+  const unsaved = dirty || (editing && sketch.length > 0); // an outline half drawn is work too
+  // Back closes only this view (the list behind it stays as it is); every way out asks while something is unsaved.
+  const closing = useRef(onClose);
+  closing.current = onClose;
+  useEffect(() => leaving.layer(() => closing.current()), []);
+  useUnsaved(() => unsaved, UNSAVED);
   // classes added since someone last looked at this image: whether they are in it nobody has said
   const startRevision = item?.revisions.find((r) => r.id === item.edit.revision_id);
   const looked = startRevision?.labelled_classes ?? [];
@@ -338,6 +379,7 @@ export function ItemViewer({
     setPoint(null);
     setSketch([]);
     setPlacing(null);
+    setTheirs(null);
     if (rev) setRevisionId(rev.id);
     setCompareId(null);
   };
@@ -575,8 +617,9 @@ export function ItemViewer({
     setEditing(true);
   };
   const stopEdit = () => {
-    if (dirty && !window.confirm("저장하지 않은 고친 내용이 있습니다. 버리고 그만 고칠까요?")) return;
+    if (unsaved && !window.confirm("저장하지 않은 고친 내용이 있습니다. 버리고 그만 고칠까요?")) return;
     setEditing(false);
+    setTheirs(null);
     toggleDrawing(false);
     select(null);
     setFocusBox(null); // picked by its number before the fixes
@@ -588,6 +631,7 @@ export function ItemViewer({
     if (!item) return false;
     setSaving(true);
     setNote(null);
+    const [before, after, outline] = [undo, redo, sketch];
     try {
       const body = { boxes: labels, hidden: placesOf(boxes), parent_revision_id: item.edit.revision_id, force, label_set: labeling?.setId ?? "" };
       const saved = await api<Saved>(`/releases/${releaseId}/items/${item.id}/labels`, { method: "PUT", body });
@@ -595,13 +639,19 @@ export function ItemViewer({
       if (labeling) void refreshProgress();
       const detail = await load(item.id);
       startFrom(detail);
+      setUndo(before); // saved is not the end of it: a step back is still one
+      setRedo(after);
+      setSketch(outline);
       setRevisionId(saved.revision_id);
       setNote({ kind: "saved", text: `작업 중에 저장했습니다 · 고친 이미지 ${saved.edited.toLocaleString()}장` });
       onSaved?.();
       return true;
     } catch (e) {
       const text = e instanceof Error ? e.message : String(e);
-      setNote({ kind: e instanceof ApiError && e.status === 412 ? "conflict" : "error", text });
+      const status = e instanceof ApiError ? e.status : -1;
+      if (status === 412) return await compareWithTheirs(item, text);
+      if (status === 0) setNote({ kind: "away", text: "저장하지 못했습니다. Hub에 연결할 수 없습니다. 그린 것은 이 창에 그대로 있습니다." });
+      else setNote({ kind: "error", text });
       return false;
     } finally {
       setSaving(false);
@@ -611,17 +661,50 @@ export function ItemViewer({
   const addClasses = async (names: string[]) => {
     if (!item) return;
     const made = await postClasses(releaseId, names);
-    await load(item.id);
+    const detail = await api<ItemDetail>(`/releases/${releaseId}/items/${item.id}`);
+    const now = detail.revisions.find((r) => r.id === detail.edit.revision_id);
+    const { mine: own, theirs: other } = versus(JSON.parse(baseline) as Box[], together(now?.boxes ?? [], now?.hidden ?? []));
+    // someone else's fix since then is not taken for the start of this one: the save finds out and asks
+    if (own.length + other.length > 0) detail.edit.revision_id = item.edit.revision_id;
+    setItem(detail);
     const id = made.classes.find((c) => c.name === made.added[0])?.id;
     if (id != null) setDrawClass(id);
     setNote({ kind: "saved", text: `작업 중에 클래스를 더했습니다: ${made.added.join(", ")}` });
     onSaved?.();
   };
-  const lookAtTheirs = async () => {
-    if (!item) return;
-    startFrom(await load(item.id));
-    setNote(null);
+  /** The save was refused, for someone else saved first: their labels are laid over one's own, which stay as they
+   * are. When both say the same (or it was this very save, whose answer was lost) there is nothing to choose. */
+  const compareWithTheirs = async (mine: ItemDetail, why: string): Promise<boolean> => {
+    try {
+      const detail = await api<ItemDetail>(`/releases/${releaseId}/items/${mine.id}`);
+      const rev = detail.revisions.find((r) => r.id === detail.edit.revision_id);
+      const found = together(copy(rev?.boxes ?? []), rev?.hidden ?? []);
+      const [kind, who] = (rev?.source ?? "").split(":");
+      const { mine: own, theirs: other } = versus(boxes, found);
+      if (own.length + other.length === 0) return await save(true);
+      setTheirs({ item: detail, boxes: found, who: kind === "human" && who ? who : "다른 사람" });
+      select(null);
+    } catch (e) {
+      setNote({ kind: "error", text: `${why} ${e instanceof Error ? e.message : ""}`.trim() });
+    }
+    return false;
   };
+  /** Theirs in place of one's own; one step of undo brings one's own back. */
+  const takeTheirs = () => {
+    if (!theirs) return;
+    setItem(theirs.item);
+    startFrom(theirs.item);
+    setUndo([...undo, boxes]);
+    setNote({ kind: "saved", text: `${theirs.who}의 라벨로 바꿨습니다. 되돌리기를 누르면 내 라벨이 돌아옵니다.` });
+  };
+  // a save that found no Hub: say when it is worth another try
+  useEffect(
+    () =>
+      hub.back(() =>
+        setNote((n) => (n?.kind === "away" ? { kind: "away", text: "Hub에 다시 연결됐습니다. 그린 것은 아직 저장되지 않았습니다." } : n)),
+      ),
+    [],
+  );
   const revertImage = async () => {
     if (!item?.edit.draft_id) return;
     if (!window.confirm("이 이미지의 라벨을 작업 중의 바탕 버전 라벨로 되돌릴까요?")) return;
@@ -687,6 +770,7 @@ export function ItemViewer({
   const go = async (to: number) => {
     const changed = mayHaveLeft || (dirty && item?.edit.draft_id === releaseId);
     if (to < 0 || to === index || (to >= total && !changed)) return;
+    if (editing && sketch.length > 0 && !window.confirm("그리던 윤곽을 닫지 않았습니다. 버리고 넘어갈까요?")) return;
     if (dirty && !(await save())) return;
     if (to > index && changed) {
       try {
@@ -706,9 +790,15 @@ export function ItemViewer({
     setIndex(to);
   };
   const close = (): boolean => {
-    if (dirty && !window.confirm("저장하지 않은 고친 내용이 있습니다. 버리고 닫을까요?")) return false;
+    if (unsaved && !window.confirm(UNSAVED)) return false;
     onClose();
     return true;
+  };
+  /** A link to the very screen behind this view: it only closes. Any other link asks and leads on by itself. */
+  const closeIfHere = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.currentTarget.hash !== window.location.hash) return;
+    e.preventDefault();
+    close();
   };
 
   // ---- zoom and pan
@@ -787,17 +877,17 @@ export function ItemViewer({
   // One listener; it always calls the newest handler (the editor's state changes on every step).
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
   keyRef.current = (e: KeyboardEvent) => {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
-    const key = e.key.toLowerCase();
+    const key = keyOf(e); // by the place on the keyboard when Korean is on
+    if (typingIn(e.target) || heldBy(e.target, key)) return;
     const mod = e.ctrlKey || e.metaKey;
-    if (e.key === " ") {
+    if (key === " ") {
       e.preventDefault();
       setSpace(true);
       return;
     }
-    if (!mod && (e.key === "0" || e.key === "+" || e.key === "=" || e.key === "-")) {
-      if (e.key === "0") fit();
-      else zoomAt(e.key === "-" ? 1 / 1.4 : 1.4);
+    if (!mod && (key === "0" || key === "+" || key === "=" || key === "-")) {
+      if (key === "0") fit();
+      else zoomAt(key === "-" ? 1 / 1.4 : 1.4);
       return;
     }
     if (editing) {
@@ -821,17 +911,17 @@ export function ItemViewer({
         paste();
         return;
       }
-      if (e.key === "Enter" && sketch.length) {
+      if (key === "Enter" && sketch.length) {
         e.preventDefault();
         closeSketch();
         return;
       }
-      if (e.key === "Enter" && labeling?.mode === "label") {
+      if (key === "Enter" && labeling?.mode === "label") {
         e.preventDefault();
         void finishAndNext();
         return;
       }
-      if (e.key === "Delete" || e.key === "Backspace") {
+      if (key === "Delete" || key === "Backspace") {
         e.preventDefault();
         if (sketch.length) setSketch(sketch.slice(0, -1));
         else if (point != null) removePoint();
@@ -852,12 +942,12 @@ export function ItemViewer({
         toggleDrawing(false);
         return;
       }
-      if (/^[1-9]$/.test(e.key)) {
-        const c = classes[Number(e.key) - 1];
+      if (/^[1-9]$/.test(key)) {
+        const c = classes[Number(key) - 1];
         if (c) pickClass(c.id);
         return;
       }
-      if (e.key === "Escape") {
+      if (key === "Escape") {
         e.preventDefault();
         if (sketch.length) setSketch([]);
         else if (placing != null) setPlacing(null);
@@ -873,13 +963,13 @@ export function ItemViewer({
       void reviewItem(key === "a");
       return;
     }
-    if (labeling?.mode === "label" && e.key === "Enter") {
+    if (labeling?.mode === "label" && key === "Enter") {
       void finishAndNext();
       return;
     }
-    if (e.key === "Escape") close();
-    else if (e.key === "ArrowRight") void go(index + 1);
-    else if (e.key === "ArrowLeft") void go(index - 1);
+    if (key === "Escape") close();
+    else if (key === "ArrowRight") void go(index + 1);
+    else if (key === "ArrowLeft") void go(index - 1);
     else if (key === "e" && !editing) beginEdit();
     else if (key === "l") setShowLabels((v) => !v);
     else if (key === "n") setShowNames((v) => !v);
@@ -892,7 +982,7 @@ export function ItemViewer({
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => keyRef.current(e);
-    const onKeyUp = (e: KeyboardEvent) => e.key === " " && setSpace(false);
+    const onKeyUp = (e: KeyboardEvent) => keyOf(e) === " " && setSpace(false);
     const onBlur = () => setSpace(false);
     window.addEventListener("keydown", onKey);
     window.addEventListener("keyup", onKeyUp);
@@ -903,14 +993,6 @@ export function ItemViewer({
       window.removeEventListener("blur", onBlur);
     };
   }, []);
-  // Leaving the page with unsaved fixes asks first.
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
-
   const currentRev = item?.revisions.find((r) => r.id === item.revision_id)?.rev ?? null;
   // A label revision goes by the versions that carry it; the bare revision number means nothing to people.
   const versionsOf = (rev: number) => {
@@ -1335,6 +1417,70 @@ export function ItemViewer({
       </svg>
     );
   };
+  // ---- two people's labels of one image, one over the other: one's own as always (solid), theirs dashed, and a tag
+  // on each that only one of them has
+  const both = theirs && editing ? versus(boxes, theirs.boxes) : null;
+  const theirClasses = theirs?.item.edit.classes ?? classes;
+  const nameIn = (list: LabelClass[], b: number[]) => (isPlace(b) ? PLACE_NAME : (list.find((c) => c.id === b[0])?.name ?? String(b[0])));
+  const drawBoth = () => {
+    if (!both) return null;
+    const rect = (b: number[]) => ({ x: (b[1] - b[3] / 2) * w, y: (b[2] - b[4] / 2) * h, width: b[3] * w, height: b[4] * h });
+    const tag = (x: number, y: number, text: string, color: string, dashed: boolean) => (
+      <>
+        <rect
+          x={x}
+          y={y}
+          width={text.length * font * 0.66 + font * 0.6}
+          height={font * 1.35}
+          fill={color}
+          stroke={dashed ? "#fff" : "none"}
+          strokeWidth={1.5 * px}
+          strokeDasharray={dashed ? dashes("4 3") : undefined}
+        />
+        <text x={x + font * 0.3} y={y + font} fontSize={font * 0.95} fill="#fff" fontWeight="700">
+          {text}
+        </text>
+      </>
+    );
+    return (
+      <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="both">
+        {both.theirs
+          .filter((b) => b.length >= 5)
+          .map((b, i) => {
+            const r = rect(b);
+            const outline = task === "segment" && !isPlace(b) ? b.slice(5) : [];
+            const points = outline.map((v, k) => (k % 2 === 0 ? v * w : v * h)).join(" ");
+            const line = (stroke: string, width: number, dash?: string) =>
+              outline.length >= 6 ? (
+                <polygon points={points} fill="none" stroke={stroke} strokeWidth={width * px} strokeDasharray={dash} />
+              ) : (
+                <rect {...r} fill="none" stroke={stroke} strokeWidth={width * px} strokeDasharray={dash} />
+              );
+            return (
+              <g key={`t${i}`}>
+                {line("rgb(0 0 0 / 0.75)", 5)}
+                {line("#fff", 2.5, dashes("8 6"))}
+                {task === "pose" &&
+                  !isPlace(b) &&
+                  keypointList(b).map(([x, y, v], k) => v > 0 && <circle key={k} cx={x * w} cy={y * h} r={4 * px} fill="#000" stroke="#fff" strokeWidth={1.5 * px} />)}
+                {tag(r.x, tagTop(r.y + r.height), `상대 · ${nameIn(theirClasses, b)}`, "rgb(20 26 34 / 0.92)", true)}
+              </g>
+            );
+          })}
+        {both.mine
+          .filter((b) => b.length >= 5)
+          .map((b, i) => {
+            const r = rect(b);
+            return (
+              <g key={`m${i}`}>
+                {isPlace(b) && <rect {...r} fill="none" stroke="#fff" strokeWidth={2 * px} />}
+                {tag(r.x, Math.max(0, r.y - font * 1.35), `내 것 · ${nameIn(classes, b)}`, colorHere(b[0]), false)}
+              </g>
+            );
+          })}
+      </svg>
+    );
+  };
   /** A model's predictions over the image: dashed (each run its own dash and letter), with how sure it was. */
   const drawPredictions = (labels: number[][], scores: number[], style: RunStyle = RUN_STYLES[0]) => (
     <svg key={style.letter} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="predictions">
@@ -1450,14 +1596,15 @@ export function ItemViewer({
                     )}
                     {(showPlaces || editing) && r && task !== "classify" && drawPlaces(r)}
                     {(showLabels || editing) && r && task !== "classify" && drawBoxes(r)}
-                    {showPred && n === 0 && task !== "classify" && overlays.map(({ run, style }) => drawPredictions(run.labels ?? [], run.scores ?? [], style))}
+                    {showPred && !both && n === 0 && task !== "classify" && overlays.map(({ run, style }) => drawPredictions(run.labels ?? [], run.scores ?? [], style))}
                     {anyFound && showFlagged && !editing && n === 0 && item && drawChecks(r?.boxes ?? null)}
                     {hoverMissing &&
                       !editing &&
                       n === 0 &&
                       task !== "classify" &&
                       drawFrames([{ key: "hover", box: hoverMissing.box, tag: hoverMissing.tag }], "hover")}
-                    {showDiff && changeCount > 0 && n === 0 && baseRevision && afterLabels && drawChanges(baseRevision.boxes, afterLabels)}
+                    {both && n === 0 && shapes && drawBoth()}
+                    {showDiff && !both && changeCount > 0 && n === 0 && baseRevision && afterLabels && drawChanges(baseRevision.boxes, afterLabels)}
                     {editing && shapes && fitWidth > 0 && (
                       <EditLayer
                         width={w}
@@ -1491,7 +1638,13 @@ export function ItemViewer({
                   </div>
                   {/* outside the zoomed canvas: it keeps its size */}
                   {(showLabels || editing) && r && task === "classify" && classBadge(r)}
+                  {both && n === 0 && !shapes && (
+                    <span className="class-badge predicted" style={{ top: "46px" }}>
+                      상대 · {theirs?.boxes.length ? nameIn(theirClasses, theirs.boxes[0]) : "클래스 없음"}
+                    </span>
+                  )}
                   {showPred &&
+                    !both &&
                     n === 0 &&
                     task === "classify" &&
                     overlays.map(
@@ -1560,9 +1713,6 @@ export function ItemViewer({
             <a
               className="btn small"
               href={`#/infer/item/${releaseId}-${item.id}`}
-              onClick={(e) => {
-                if (!close()) e.preventDefault();
-              }}
               title="이 이미지를 모델에 넣어 봅니다"
             >
               추론
@@ -1869,7 +2019,7 @@ export function ItemViewer({
               <p className="muted small">
                 {item.edit.reason}{" "}
                 {item.edit.latest && item.edit.latest.id !== releaseId && (
-                  <a href={`#/datasets/${item.edit.latest.id}`} onClick={onClose}>
+                  <a href={`#/datasets/${item.edit.latest.id}`} onClick={closeIfHere}>
                     {item.edit.latest.version} 열기
                   </a>
                 )}
@@ -1888,7 +2038,7 @@ export function ItemViewer({
               <a
                 className="btn edit-similar"
                 href={`#/explore/project/${item.project_id}?like=${item.id}`}
-                onClick={onClose}
+                onClick={closeIfHere}
                 title="이미지 탐색에서 이 이미지와 비슷한 이미지를 프로젝트의 모든 데이터셋에서 찾습니다"
               >
                 <Icon name="eye" size={14} />
@@ -1904,6 +2054,53 @@ export function ItemViewer({
               <div className="eyebrow">라벨 고치기</div>
               <span className={`edit-state ${dirty ? "dirty" : ""}`}>{editState}</span>
             </div>
+            {theirs && both && (
+              <div className="both-panel" role="group" aria-label="두 사람의 라벨" ref={bothPanel}>
+                <strong>{theirs.who === "다른 사람" ? theirs.who : `${theirs.who}님`}이 이 이미지를 먼저 고쳤습니다</strong>
+                <p className="small">두 라벨을 이미지에 겹쳐 놓았습니다. 내 라벨은 그대로 있습니다. 어느 것을 남길지 고르세요.</p>
+                <ul className="both-key small">
+                  <li>
+                    <svg width="26" height="12" aria-hidden>
+                      <line x1="1" y1="6" x2="25" y2="6" stroke="currentColor" strokeWidth="2.5" />
+                    </svg>
+                    <b>내 것</b> {task === "classify" ? (labels.length ? nameIn(classes, labels[0]) : "클래스 없음") : `라벨 ${labels.length}개 · 실선`}
+                  </li>
+                  <li>
+                    <svg width="26" height="12" aria-hidden>
+                      <line x1="1" y1="6" x2="25" y2="6" stroke="currentColor" strokeWidth="2.5" strokeDasharray="5 3" />
+                    </svg>
+                    <b>상대</b>{" "}
+                    {task === "classify"
+                      ? theirs.boxes.length
+                        ? nameIn(theirClasses, theirs.boxes[0])
+                        : "클래스 없음"
+                      : `라벨 ${labelsOf(theirs.boxes).length}개 · 점선`}
+                  </li>
+                </ul>
+                {shapes && (
+                  <p className="muted small">
+                    {[
+                      both.onlyMine > 0 && `내 것에만 ${both.onlyMine}`,
+                      both.onlyTheirs > 0 && `상대 것에만 ${both.onlyTheirs}`,
+                      both.moved > 0 && `자리가 다름 ${both.moved}`,
+                      both.reclassed > 0 && `클래스가 다름 ${both.reclassed}`,
+                      both.same > 0 && `둘 다 같음 ${both.same}`,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                )}
+                <div className="row-actions">
+                  <button className="primary" onClick={() => void save(true)} disabled={saving}>
+                    내 것으로 저장
+                  </button>
+                  <button onClick={takeTheirs} disabled={saving}>
+                    상대 것 쓰기
+                  </button>
+                </div>
+                <p className="muted small">상대 것을 써도 되돌리기를 누르면 내 라벨이 돌아옵니다.</p>
+              </div>
+            )}
             <p className="muted small">
               {inDraft ? "작업 중에 저장됩니다." : "저장하면 데이터셋의 작업 중에 모입니다. 이 버전은 그대로 남습니다."}
             </p>
@@ -2024,18 +2221,22 @@ export function ItemViewer({
             {note && (
               <div className={note.kind === "saved" ? "notice ok small" : "error small"}>
                 {note.text}
-                {note.kind === "conflict" && (
+                {note.kind === "away" && (
                   <div className="row-actions">
-                    <button onClick={() => void lookAtTheirs()}>그 라벨 보기</button>
-                    <button className="danger" onClick={() => void save(true)}>
-                      내 것으로 저장
+                    <button onClick={() => void save()} disabled={saving}>
+                      다시 저장
                     </button>
                   </div>
                 )}
               </div>
             )}
             <div className="edit-actions">
-              <button className="primary" onClick={() => void save()} disabled={saving || (!dirty && !unseen.length)}>
+              <button
+                className="primary"
+                onClick={() => void save()}
+                disabled={saving || Boolean(both) || (!dirty && !unseen.length)}
+                title={both ? "위에서 어느 라벨을 남길지 먼저 고르세요" : undefined}
+              >
                 저장 <kbd>Ctrl S</kbd>
               </button>
               <button onClick={stopEdit}>그만 고치기</button>
@@ -2382,7 +2583,7 @@ export function ItemViewer({
               <ul className="release-list">
                 {item.releases.map((r) => (
                   <li key={r.id}>
-                    <a href={`#/datasets/${r.id}`} className={r.current ? "current" : ""} onClick={close}>
+                    <a href={`#/datasets/${r.id}`} className={r.current ? "current" : ""} onClick={closeIfHere}>
                       {r.dataset} {r.version}
                     </a>
                     <span className="muted small">

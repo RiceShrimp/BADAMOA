@@ -4,7 +4,7 @@ import { api } from "./api";
 import type { MixAgainst, MixEdits, MixOutcome, Project, ReleaseInfo, TreeDataset } from "./catalogTypes";
 import { PickRows, PickSummary, type Row, SeedBar, emptyWords, groupWord, isDrawn, leftWords, n, readyOf, rowOf, ruleOf, ruleWords, splitWords, trainOf, usePickFrom } from "./PickData";
 import { freeVersion } from "./ReleaseMaker";
-import { Badge, Icon, Modal, usePolling } from "./ui";
+import { Badge, Icon, Modal, usePolling, useTyped, useUnsaved } from "./ui";
 import "./mixes.css";
 
 /**
@@ -136,11 +136,14 @@ export function MixPage({ projectId, query, projects }: { projectId: string; que
     };
   }, [asked, projectId]);
 
+  const { typed: changed, reset, form } = useTyped();
+  useUnsaved(changed, undefined, reset);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
       const got = await api<MixOutcome>(`/projects/${projectId}/mixes`, { body: { recipe, dataset: dataset.trim(), version: version.trim(), note, based_on: from, ...how } });
+      reset();
       window.location.hash = `#/datasets/${got.release_id}`;
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -150,7 +153,7 @@ export function MixPage({ projectId, query, projects }: { projectId: string; que
   if (!tree) return <div className="muted">불러오는 중…</div>;
   const project = projects.find((p) => p.id === projectId);
   return (
-    <form onSubmit={submit}>
+    <form onSubmit={submit} {...form}>
       <nav className="page-crumbs">
         <a href="#/datasets">데이터셋</a>
         <a href={`#/datasets/project/${projectId}`}>{project?.name ?? "프로젝트"}</a>

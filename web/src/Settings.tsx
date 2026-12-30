@@ -613,7 +613,7 @@ function PrepareDialog({
     void onRemove(id).finally(() => setBusy(false));
   };
   return (
-    <Modal title={`${template.title} 환경 관리`} onClose={onClose}>
+    <Modal title={`${template.title} 환경 관리`} onClose={onClose} plain>
       <p className="muted small">
         고른 서버에 이 모델 종류의 학습 환경({what})을 지금 {docker ? "받습니다" : "설치합니다"}. 첫 학습이 기다리지 않습니다.
         학습용 · 오토라벨용 서버만 고를 수 있습니다. 준비된 서버에서는 지울 수 있습니다

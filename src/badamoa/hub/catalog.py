@@ -27,6 +27,7 @@ from badamoa.core.storage import Storage
 
 from . import (  # these import this module too: each uses the other only when called
     asks,
+    came_in,
     checks,
     drafts,
     frames,
@@ -721,6 +722,7 @@ def import_begin(
     release = db.scalar(select(Release).where(Release.job_id == job.id))
     if release is not None:
         return {"release_id": release.id}
+    takes_notes = {"notes": True} if body.told is not None else {}  # the files told of may follow (``came_in.take``)
     if (job.params or {}).get("resume"):  # going on from a paused import: its version, as far as it got
         release = db.get(Release, job.params["resume"])
         if release is None or release.status != "building" or release.deleted_at is not None:
@@ -729,10 +731,11 @@ def import_begin(
         stats = dict(release.stats or {})
         progress = dict(stats.get("import") or {})
         progress["total"] = int(body.total or progress.get("total") or 0)
+        came_in.again(db, release, progress, body.told)
         release.stats = {**stats, "import": progress}
         db.flush()
         # "resume": how many it holds; the node asks which files (``import_known``) and reads only the rest
-        return {"release_id": release.id, "resume": int(progress.get("done") or 0)}
+        return {"release_id": release.id, "resume": int(progress.get("done") or 0), **takes_notes}
     room = hub_storage.check_room(db, settings, int(body.total or 0)) if settings is not None else {}
     # Imports into one project begin one at a time: two at once would both find no dataset or label space
     # with these classes and both make one.
@@ -818,12 +821,13 @@ def import_begin(
                 # the folder's list of places to hide, as the node read it, and what of it is put (``import_items``)
                 **({"hidden": {**body.hidden, "put": 0, "put_images": 0}} if body.hidden is not None else {}),
                 **({"info": body.info} if body.info is not None else {}),
+                **({"told": body.told} if body.told is not None else {}),
             }
         },  # fmt: skip
     )
     db.add(release)
     db.flush()
-    return {"release_id": release.id, **room}
+    return {"release_id": release.id, **takes_notes, **room}
 
 
 def _may_know(db: Session, job: Job) -> bool:
@@ -1061,6 +1065,8 @@ def import_items(
     covers = _Covers(db, release, space, progress, items, members, chunk)
     waiting = {items[sha].id: data for sha, data in incoming.items() if data.state == "unlabelled" and not data.boxes}
     labels, splits = _carried(db, release, space, waiting, batch.name)
+    if labels:
+        came_in.note_carried(progress, waiting, labels)
     for sha, data in incoming.items():
         item = items[sha]
         history = revisions.get(item.id, [])
@@ -1129,6 +1135,7 @@ def import_items(
                 revision_id=rev.id,
                 state=rev.state,
                 box_count=rev.box_count,
+                no_label=data.label_file == "none" and item.id not in labels,
             )
         )
     covers.note(progress)
@@ -1139,6 +1146,7 @@ def import_items(
     done = int(progress.get("done") or 0) + len(chunk.items)
     progress["done"] = min(done, total) if total else done
     progress["skipped"] = int(progress.get("skipped") or 0) + chunk.skipped
+    came_in.keep(db, release, [["broken", *row[:2]] for row in chunk.broken])
     progress["bytes"] = int(progress.get("bytes") or 0) + sum(i.bytes for i in chunk.items)
     if chunk.videos and len(chunk.videos) == 2:
         progress["videos"] = [int(n) for n in chunk.videos]
@@ -1296,6 +1304,8 @@ def _carried(
             if i not in rows and data.frame_ms is not None and len(where.get(data.camera, ())) == 1:
                 splits[i] = next(iter(where[data.camera]))
     known = {i: row for i, row in rows.items() if row.state != "unlabelled"}
+    for i in came_in.assumed(db, known, waiting):  # background nobody ever said it was
+        del known[i]
     if not known:
         return {}, splits
     if base.label_space_id != space.id:
@@ -1395,6 +1405,8 @@ def imports(db: Session) -> list[dict[str, Any]]:
                 "video": films,
                 "hidden": (job.result or {}).get("hidden") if status == "done" else None,  # places to hide: put, not put
                 "info": (job.result or {}).get("info") if status == "done" else None,  # cameras, sites …: put, not put
+                # how the images came in (label states, splits) and what could not be read, as they are now
+                "came_in": came_in.answer(release) if status == "done" and release is not None else None,
                 "step_started_at": since,
                 "bytes": int(progress.get("bytes") or 0),  # of the images read and sent so far
                 "created_at": iso(job.created_at),
@@ -1468,13 +1480,22 @@ def _stats_view(db: Session, release: Release, space: LabelSpace) -> dict[str, A
 
 def compute_stats(db: Session, release: Release) -> dict[str, Any]:
     rows = db.execute(
-        select(ReleaseItem.split, ReleaseItem.state, func.count(), func.sum(Item.bytes), func.sum(ReleaseItem.box_count))
+        select(
+            ReleaseItem.split,
+            ReleaseItem.state,
+            func.count(),
+            func.sum(Item.bytes),
+            func.sum(ReleaseItem.box_count),
+            func.sum(case((ReleaseItem.no_label, 1), else_=0)),
+        )
         .join(Item, Item.id == ReleaseItem.item_id)
         .where(ReleaseItem.release_id == release.id)
         .group_by(ReleaseItem.split, ReleaseItem.state)
     ).all()
     stats: dict[str, Any] = {"items": 0, "bytes": 0, "boxes": 0, "splits": {}, "states": {s: 0 for s in STATES}}
-    for split, state, count, size, boxes in rows:
+    silent: Counter[str] = Counter()  # images whose folder had no label file, by what they were taken for
+    for split, state, count, size, boxes, no_label in rows:
+        silent[state] += no_label or 0
         bucket = stats["splits"].setdefault(split, {"items": 0, "bytes": 0})
         bucket["items"] += count
         bucket["bytes"] += size or 0
@@ -1490,6 +1511,8 @@ def compute_stats(db: Session, release: Release) -> dict[str, Any]:
         .group_by(RevisionClass.class_id)
     ).all()
     stats["classes"] = {str(cid): {"boxes": boxes, "items": images} for cid, boxes, images in class_rows}
+    if silent.total():
+        stats["no_label"] = {state: count for state, count in silent.items() if count}
     images, places = db.execute(
         select(func.count(), func.sum(LabelRevision.hidden_count))
         .join(ReleaseItem, ReleaseItem.revision_id == LabelRevision.id)
@@ -1527,7 +1550,10 @@ def import_finish(db: Session, node: Node, job_id: str, video: dict[str, Any] | 
         info = {**info, "words": image_info.in_words(info)}
     more = {**({"video": video} if video else {}), **({"hidden_list": hidden} if hidden else {})}
     more |= {"info_list": info} if info else {}
-    release.stats = {**compute_stats(db, release), **more}
+    stats = compute_stats(db, release)
+    progress = (release.stats or {}).get("import") or {}
+    more |= {"came_in": came_in.told(db, release, progress, stats, node.agent_version or "?", bool(video))}
+    release.stats = {**stats, **more}
     mixes.join_in(db, release)
     release.status = "ready"
     stamp_digest(db, release)
@@ -1536,6 +1562,7 @@ def import_finish(db: Session, node: Node, job_id: str, video: dict[str, Any] | 
         db, job.created_by, "agent", "release.create", release.id, name=job.params["dataset"], version=release.version
     )
     said = {"release_id": release.id, "version": release.version, "items": release.stats["items"]}
+    said["came_in"] = came_in.answer(release)
     return {**said, **({"hidden": hidden} if hidden else {}), **({"info": info} if info else {})}
 
 

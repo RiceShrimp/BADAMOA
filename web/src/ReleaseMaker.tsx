@@ -455,7 +455,7 @@ export function ExportDialog({ release, task, onClose }: { release: ReleaseInfo;
 
   const size = release.stats.bytes ?? 0;
   return (
-    <Modal title="버전 내려받기" onClose={onClose}>
+    <Modal title="버전 내려받기" onClose={onClose} plain>
       <form onSubmit={start}>
         <p className="muted">
           이미지가 있는 서버가 zip을 만들어 Hub에 올립니다. 라벨은 이 버전에 기록된 것을 그대로 담고, 아직 라벨하지 않은 이미지는

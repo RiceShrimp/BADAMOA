@@ -191,7 +191,7 @@ export function Home({ user, nodes }: { user: User; nodes: NodeInfo[] | null }) 
   const { data: activity } = usePolling(() => api<Activity[]>("/activity/feed?limit=8"), 8000);
 
   const totals = home?.totals;
-  const online = nodes?.filter((node) => node.status === "online") ?? [];
+  const online = nodes?.filter((node) => node.connected) ?? [];
   const gpus = online.flatMap((node) => node.info.gpus);
   const vram = gpus.reduce((sum, g) => sum + (g.memory_total_mb ?? 0), 0);
 

@@ -28,6 +28,7 @@ from badamoa.core.protocol import TERMINAL_STATUSES
 
 from . import (
     autolabel,
+    came_in,
     catalog,
     checks,
     drafts,
@@ -188,7 +189,8 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
     @mcp.tool(title="GPU 자리표", annotations=READ_ONLY)
     @guarded
     def get_gpu_board(ctx: Context) -> dict[str, Any]:
-        """모든 서버의 GPU를 한 번에: GPU마다 state(free · job · busy · reserved · offline)와 주인
+        """모든 서버의 GPU를 한 번에: GPU마다 state(free · job · busy · reserved · offline,
+        비활성화해 새 작업을 받지 않는 서버의 빈 GPU는 resting)와 주인
         (BADAMOA 실행의 이름 · epoch · 남은 초 eta_s / 사람의 사용자 · 프로그램), 메모리 · 사용률.
         대기 중인 작업과 그 이유, 가장 먼저 끝날 학습(next_free)도 함께. "지금 어디서 돌릴 수 있나"를 볼 때 씁니다.
         """
@@ -532,6 +534,11 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         image_info.csv가 있으면 이미지마다의 카메라 · 사이트 · 찍은 때 · 라벨 출처도 넣습니다(result.info).
         그 파일이 잘못되어 가져오기가 멈추는데 폴더를 고칠 수 없으면 skip_info=true로 빼고 가져옵니다.
         작업을 반환하므로 wait_for_job으로 완료를 기다린 뒤 result.release_id를 get_release로 확인하세요.
+        result.came_in에 어떻게 들어왔는지가 있습니다: states(라벨 있음 · 배경 · 아직 안 함), splits,
+        no_label(라벨 파일이 없던 이미지가 무엇으로 들어갔는지),
+        lines(읽지 못한 라벨, 목록에 없는 클래스 번호, 열 수 없는 이미지 … 와 파일 예).
+        파일 전체는 list_import_notes로 봅니다. 라벨 파일이 없어 배경이 된 이미지가 사실은 라벨할 이미지면
+        set_no_label_images를 쓰세요.
         """
         user = user_of(ctx)
         with hub.db.session() as db:
@@ -553,6 +560,32 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
                 via="mcp",
             )
             return services.job_view(db, hub.settings, job)
+
+    @mcp.tool(title="가져오기에서 알릴 파일 목록", annotations=READ_ONLY)
+    @guarded
+    def list_import_notes(
+        release_id: str, ctx: Context, kind: str = "", offset: int = 0, limit: int = 100
+    ) -> dict[str, Any]:
+        """가져온 버전에서 읽지 못했거나 알릴 것이 있는 파일을 페이지로 봅니다: {"total", "files": [{kind, file, detail}]}.
+
+        kind(비우면 모두): unread(라벨 파일을 읽지 못함, 이미지는 "아직 안 함") | lines(일부 라벨만 읽음) |
+        class(목록에 없는 클래스 번호) | broken(열 수 없는 이미지) | missing(라벨 목록에만 있는 이미지) | list(읽지 못한 라벨
+        목록) | outside(클래스 폴더 밖의 이미지). limit은 500까지.
+        """
+        user_of(ctx)
+        with hub.db.session() as db:
+            return came_in.listed(db, catalog.get_release(db, release_id), kind, offset, limit)
+
+    @mcp.tool(title="라벨 파일이 없던 이미지를 라벨할 이미지로", annotations=WRITE)
+    @guarded
+    def set_no_label_images(release_id: str, ctx: Context, to: str = "unlabelled") -> dict[str, Any]:
+        """가져온 폴더에 라벨 파일이 없어 배경이 된 이미지를 모두 "아직 안 함"(라벨할 이미지)으로 바꿉니다. to="background"면
+        되돌립니다. 아무것도 쓰지 않은 버전이면 그 버전에서 바로 바꾸고(where: "here"), 학습 · 라벨링 등에 이미 쓰인 버전이면
+        그 버전은 그대로 두고 데이터셋의 작업 중에 넣습니다(where: "draft", confirm_draft로 새 버전이 됨).
+        """
+        user = user_of(ctx)
+        with hub.db.session() as db:
+            return came_in.turn(db, user, release_id, to, via="mcp")
 
     @mcp.tool(title="릴리스 이미지 목록", annotations=READ_ONLY)
     @guarded
@@ -670,8 +703,10 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
     def get_release_review(release_id: str, ctx: Context) -> dict[str, Any]:
         """버전의 검수 기록: 작업 중을 확정할 때 남은 것 — 바탕 버전과 이 버전의 걸린 이미지 수(미라벨 · 오라벨 ·
         박스 오류, 검사별), 사람이 고친 이미지 수(fixed), 모듈이 라벨을 달고 사람이 정하지 않은 수(modules), 문제 없음으로
-        둔 수, 모델 기준으로 걸린 이미지의 결과, 검수한 사람. 작업 중이면 지금 확정할 때 남을 기록(preview), 가져온
-        버전이면 지금 걸린 수(now)."""
+        둔 수, 모델 기준으로 걸린 이미지의 결과, 사람(fixed_by 고친 사람 · approved_by 라벨링 묶음에서 확인한 사람 ·
+        judged_by 검수에서 문제 없음으로 둔 사람), 확인이 끝나지 않은 채 들어간 이미지(unapproved: images와
+        묶음별 labelled 확인 대기 · rejected 돌려보냄). 작업 중이면 지금 확정할 때 남을 기록(preview),
+        가져온 버전이면 지금 걸린 수(now)."""
         user_of(ctx)
         with hub.db.session() as db:
             return review.view(db, catalog.get_release(db, release_id))
@@ -800,7 +835,8 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         """데이터셋의 "작업 중"(고친 라벨)을 새 버전으로 확정합니다. 확정한 버전은 바뀌지 않고 학습에 쓸 수 있습니다.
 
         draft_id: 작업 중의 id(fix_labels가 반환한 release_id, 또는 get_release의 draft.id). note를 비우면 "이미지 N장의
-        라벨을 고침"이 들어갑니다.
+        라벨을 고침"이 들어갑니다. 라벨링 묶음에서 확인이 끝나지 않은 이미지도 들어갑니다: 몇 장인지는 반환의 unapproved에
+        있고, 확정하기 전에는 get_release_review(draft_id)로 봅니다.
         """
         user = user_of(ctx)
         with hub.db.session() as db:

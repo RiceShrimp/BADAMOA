@@ -1268,7 +1268,7 @@ function RuleThreshold({ rule, onChange, onClose }: { rule: Rule; onChange: (val
   }, [value]);
   if (!range || rule.levels == null) return null;
   return (
-    <Modal title={`${rule.title} · 임계값`} onClose={onClose}>
+    <Modal title={`${rule.title} · 임계값`} onClose={onClose} plain>
       <p className="muted small">{range.what}이면 걸립니다. 바꾸면 카드 · 이미지 목록 · 노란 테두리가 바로 이 값으로 다시 셉니다(이 화면에서만).</p>
       <label className="rule-threshold">
         <input
@@ -1447,7 +1447,7 @@ function ConfThreshold({
   const { best, sparse } = evaluation.precision;
   const now = byScore(kind) ? precisionAt(evaluation.precision, value) : null;
   return (
-    <Modal title={words.title} onClose={onClose}>
+    <Modal title={words.title} onClose={onClose} plain>
       <p className="muted small">{words.what} 바꾸면 카드 · 이미지 목록 · 노란 테두리가 바로 이 값으로 다시 셉니다(이 화면에서만).</p>
       <label className="rule-threshold">
         <input

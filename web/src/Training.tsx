@@ -1921,7 +1921,7 @@ export function NewRun({
         <>
           {" "}
           더 새 버전 {began.newer.version}이 있습니다.{" "}
-          <button type="button" className="link small" onClick={() => began.newer && setPicks([wholeVersion(started.dataset.id, began.newer.id)])}>
+          <button type="button" className="link small" data-edits onClick={() => began.newer && setPicks([wholeVersion(started.dataset.id, began.newer.id)])}>
             {began.newer.version}로 바꾸기
           </button>
         </>
