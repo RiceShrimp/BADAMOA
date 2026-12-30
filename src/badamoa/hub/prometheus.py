@@ -21,7 +21,7 @@ from .models import Job, Node
 
 MB = 1024 * 1024
 GB = 1024**3
-GPU_STATES = ("free", "job", "busy", "reserved", "offline")
+GPU_STATES = ("free", "job", "busy", "reserved", "resting", "offline")
 
 
 def _label(value: Any) -> str:
@@ -56,10 +56,10 @@ def render(db: Session, settings: HubSettings) -> str:
     gpu_util, gpu_mem, gpu_total, gpu_temp, gpu_power, gpu_state = [], [], [], [], [], []
     disk_used, disk_total = [], []
     for node in nodes:
-        status = services.node_status(node, settings)
+        answers = services.node_answers(node, settings)  # also one that takes no new jobs
         base = {"node": node.name}
-        up.append((base, 1 if status == "online" else 0))
-        if status != "online":
+        up.append((base, 1 if answers else 0))
+        if not answers:
             for gpu in (node.info or {}).get("gpus") or []:
                 gpu_state.append(({**base, "gpu": gpu.get("index"), "state": "offline"}, 1))
             continue
@@ -78,7 +78,7 @@ def render(db: Session, settings: HubSettings) -> str:
             gpu_temp.append((labels, gpu.get("temperature_c")))
             gpu_power.append((labels, gpu.get("power_w")))
         for state in resources.gpu_states(node, settings, assigned.get(node.id)):
-            gpu_state.append(({**base, "gpu": state["index"], "state": state["state"]}, 1))
+            gpu_state.append(({**base, "gpu": state["index"], "state": resources.shown_state(node, state)}, 1))
         for disk in m.get("disks") or []:
             labels = {**base, "mount": disk.get("mount")}
             used, total = disk.get("used_gb"), disk.get("total_gb")

@@ -75,18 +75,20 @@ def board(db: Session, settings: HubSettings) -> dict[str, Any]:
     assigned = resources.assignments(db)
     running = {j.id: j for j in db.scalars(select(Job).where(Job.status == "running"))}
     labels = {job_id: _job_label(db, job, now) for job_id, job in running.items()}
-    counts = {"free": 0, "job": 0, "busy": 0, "reserved": 0, "offline": 0}
+    counts = {"free": 0, "job": 0, "busy": 0, "reserved": 0, "resting": 0, "offline": 0}
     shown = []
     for node in nodes:
         status = services.node_status(node, settings)
+        # switched off for new jobs, it still answers and finishes what it has: that is shown until it ends
+        connected = services.node_answers(node, settings)
         metrics = node.metrics or {}
         live = {g.get("index"): g for g in metrics.get("gpus") or []}
         states = {s["index"]: s for s in resources.gpu_states(node, settings, assigned.get(node.id))}
         gpus = []
         for gpu in (node.info or {}).get("gpus") or []:
             index = gpu.get("index")
-            current = live.get(index, {}) if status == "online" else {}
-            state = states.get(index, {}).get("state", "free") if status == "online" else "offline"
+            current = live.get(index, {}) if connected else {}
+            state = resources.shown_state(node, states.get(index)) if connected else "offline"
             counts[state] = counts.get(state, 0) + 1
             processes = current.get("processes") or []
             occupant: dict[str, Any] | None = None
@@ -123,6 +125,8 @@ def board(db: Session, settings: HubSettings) -> dict[str, Any]:
                 "name": node.name,
                 "status": status,
                 "enabled": node.enabled,
+                "connected": connected,
+                "running": sum(1 for job in running.values() if job.node_id == node.id),
                 "is_local": node.is_local,
                 "agent_version": node.agent_version or "",
                 "roles": node.roles,
@@ -161,7 +165,7 @@ def board(db: Session, settings: HubSettings) -> dict[str, Any]:
                 "data_dir": node.data_dir or "",
                 "data": metrics.get("data") or None,
                 # disks BADAMOA writes to there that are nearly full (an away node's numbers are old)
-                "disk_alerts": disk_space.alerts(metrics, node.storage) if status == "online" else [],
+                "disk_alerts": disk_space.alerts(metrics, node.storage) if connected else [],
                 "serve": metrics.get("serve") or None,
                 # the account the node runs as: one without root (installed without sudo) is marked on the board
                 "os": node.os,

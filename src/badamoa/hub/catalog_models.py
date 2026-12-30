@@ -227,6 +227,22 @@ class ReleaseItem(Base):
     revision_id: Mapped[int] = mapped_column(Integer)
     state: Mapped[str] = mapped_column(String(12))
     box_count: Mapped[int] = mapped_column(Integer, default=0)
+    # The imported folder had no label file for it: nobody said it is background, or to be labelled (``came_in``).
+    # Of the version the import made only; versions made from it do not carry it
+    no_label: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class ImportNote(Base):
+    """A file an import tells of: a label file nobody could read, a picture that does not open … (``came_in``)."""
+
+    __tablename__ = "import_notes"
+    __table_args__ = (Index("ix_import_notes_kind", "release_id", "kind", "id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    release_id: Mapped[str] = mapped_column(ForeignKey("releases.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(12))  # ``import_notes.KINDS``
+    file: Mapped[str] = mapped_column(String(1024))  # its path in the folder
+    detail: Mapped[str] = mapped_column(String(400), default="")
 
 
 class MixFix(Base):

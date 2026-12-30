@@ -1,0 +1,100 @@
+/* What came in with an import: on its last page, in the list of imports and on the version. */
+.came-in {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  margin-top: 10px;
+}
+.came-in-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  align-items: stretch;
+}
+.came-in-counts > span {
+  display: grid;
+  gap: 1px;
+}
+.came-in-counts strong {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.came-in-counts .zero strong {
+  color: var(--muted);
+  font-weight: 500;
+}
+.came-in-counts > i {
+  width: 1px;
+  background: var(--border);
+}
+.came-in-empty {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin: 0;
+}
+.came-in-empty > span:first-child {
+  flex: 1 1 300px;
+}
+.came-in-empty button,
+.came-in-actions {
+  flex: none;
+}
+.came-in-actions {
+  display: flex;
+  gap: 8px;
+}
+.came-in-lines {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+.came-in-lines li {
+  overflow-wrap: anywhere;
+}
+.came-in-lines .link {
+  margin-left: 8px;
+}
+.came-in-files {
+  display: grid;
+  gap: 2px;
+  margin-top: 4px;
+  font-size: 12px;
+}
+.came-in-files > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 12px;
+}
+.came-in-files span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.came-in-short {
+  display: grid;
+  gap: 2px;
+}
+.came-in-short summary {
+  cursor: pointer;
+}
+.came-in-short .came-in-lines {
+  max-height: 240px;
+  margin-top: 4px;
+  overflow: auto;
+}
+.notice.unapproved {
+  margin: 12px 0;
+}
+.unapproved-sets {
+  display: grid;
+  gap: 2px;
+  margin: 6px 0 0;
+  padding-left: 18px;
+}

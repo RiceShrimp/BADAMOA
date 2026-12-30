@@ -344,6 +344,57 @@ def review_item(db: Session, user: User, set_id: str, item_id: int, approve: boo
     return {"item_id": item_id, "state": row.state, "note": row.note}
 
 
+def unapproved(db: Session, draft: Release) -> dict[str, Any]:
+    """The images whose labels a work in progress changed and whose labeling set has them still waiting for the 확인
+    step (``labelled``) or sent back (``rejected``): what a version made of it now takes in without anyone's approval.
+    ``images``: how many different ones; ``sets``: of which sets."""
+    rows = db.execute(
+        select(LabelSet.id, LabelSet.name, LabelSetItem.state, func.count())
+        .join(LabelSetItem, LabelSetItem.set_id == LabelSet.id)
+        .where(*_waiting(draft))
+        .group_by(LabelSet.id, LabelSet.name, LabelSetItem.state)
+        .order_by(LabelSet.created_at)
+    ).all()
+    sets: dict[str, dict[str, Any]] = {}
+    for set_id, name, state, count in rows:
+        sets.setdefault(set_id, {"id": set_id, "name": name, "labelled": 0, "rejected": 0})[state] = count
+    images = 0
+    if sets:
+        different = select(func.count(func.distinct(LabelSetItem.item_id)))
+        images = db.scalar(different.join(LabelSet, LabelSet.id == LabelSetItem.set_id).where(*_waiting(draft))) or 0
+    return {
+        "images": images,
+        "labelled": sum(s["labelled"] for s in sets.values()),
+        "rejected": sum(s["rejected"] for s in sets.values()),
+        "sets": list(sets.values()),
+    }
+
+
+def _waiting(draft: Release) -> list[Any]:
+    return [
+        LabelSet.dataset_id == draft.dataset_id,
+        LabelSet.review,
+        LabelSetItem.state.in_(("labelled", "rejected")),
+        LabelSetItem.item_id.in_(drafts.edited_items(draft)),
+    ]
+
+
+def approvers(db: Session, draft: Release) -> set[str]:
+    """Who approved images of the work in progress in a labeling set's 확인 step."""
+    rows = select(func.distinct(LabelSetItem.reviewed_by)).join(LabelSet, LabelSet.id == LabelSetItem.set_id)
+    return set(
+        db.scalars(
+            rows.where(
+                LabelSet.dataset_id == draft.dataset_id,
+                LabelSet.review,
+                LabelSetItem.state == "approved",
+                LabelSetItem.reviewed_by.is_not(None),
+                LabelSetItem.item_id.in_(drafts.edited_items(draft)),
+            )
+        )
+    )
+
+
 def item_states(db: Session, set_id: str, item_ids: list[int]) -> dict[int, dict[str, Any]]:
     """For the image grid and view: each image's state in the set and the note it was sent back with."""
     if not item_ids:

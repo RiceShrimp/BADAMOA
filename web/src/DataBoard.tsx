@@ -19,6 +19,7 @@ import { MoveDatasetDialog } from "./DatasetMove";
 import { ImportProgress, useImports } from "./Imports";
 import { OrderReset, SortHandle, SortItem, Sortable, useOrder } from "./Order";
 import { Icon, Modal, Stat, timeAgo, usePolling } from "./ui";
+import { composing } from "./keys";
 
 // ---- what the Hub sends ---------------------------------------------------------------
 
@@ -816,7 +817,7 @@ function FilterPanel({
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && found[0]) {
+              if (e.key === "Enter" && !composing(e.nativeEvent) && found[0]) {
                 e.preventDefault();
                 toggle(found[0].name);
                 setTyped("");

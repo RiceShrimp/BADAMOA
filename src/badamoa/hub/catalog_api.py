@@ -12,9 +12,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
-from badamoa.core.protocol import ImportBegin, ImportChunk, ImportFinish, ImportProgress, ImportSame
+from badamoa.core.protocol import ImportBegin, ImportChunk, ImportFinish, ImportNotes, ImportProgress, ImportSame
 
 from . import (
+    came_in,
     catalog,
     checks,
     dataset_move,
@@ -391,6 +392,16 @@ def import_begin(
     return result
 
 
+@agent_router.post("/notes")
+def import_notes(
+    job_id: str, body: ImportNotes, node: Node = Depends(current_node), db: Session = Depends(db_session)
+) -> dict[str, int]:
+    """Files the import tells of (labels that cannot be read …), a page at a time, once it has begun."""
+    result = came_in.take(db, node, job_id, body.rows)
+    db.commit()
+    return result
+
+
 @agent_router.get("/known")
 def import_known(
     job_id: str, after: str = "", limit: int = 50_000, node: Node = Depends(current_node), db: Session = Depends(db_session)
@@ -511,6 +522,56 @@ def list_items(
     hub: Hub = Depends(get_hub),
 ) -> dict[str, Any]:
     return catalog.list_items(db, hub.settings, release_id, **filters, offset=offset, limit=limit, pred=pred)
+
+
+@router.get("/releases/{release_id}/came-in")
+def how_it_came_in(
+    release_id: str, _: User = Depends(current_user), db: Session = Depends(db_session)
+) -> dict[str, Any]:
+    """Of an imported version: label states and splits, the images without a label file and where changing what they
+    are goes (``place``: "here" while nothing uses the version, else "draft"), and what could not be read (``lines``,
+    with the first files of each kind)."""
+    return came_in.view(db, catalog.get_release(db, release_id))
+
+
+@router.get("/releases/{release_id}/import-notes")
+def files_told_of(
+    release_id: str,
+    kind: str = "",
+    offset: int = 0,
+    limit: int = 100,
+    format: str = "json",  # noqa: A002  (the query's name)
+    _: User = Depends(current_user),
+    db: Session = Depends(db_session),
+) -> Any:
+    """The files the import tells of (``kind``: one kind only), a page; ``format=csv``: all of them as a file."""
+    release = catalog.get_release(db, release_id)
+    if format != "csv":
+        return came_in.listed(db, release, kind, offset, limit)
+    dataset = db.get(Dataset, release.dataset_id)
+    path, count = item_lists.write(came_in.rows(db, release, kind), "csv", came_in.COLUMNS)
+    return FileResponse(
+        path,
+        media_type="text/csv; charset=utf-8",
+        filename=item_lists.file_name(dataset.name if dataset else "", release.version, "가져오기-알림", fmt="csv"),
+        headers={"X-Files": str(count)},
+        background=BackgroundTask(os.unlink, path),
+    )
+
+
+class NoLabel(BaseModel):
+    to: str = "unlabelled"  # or "background"
+
+
+@router.post("/releases/{release_id}/no-label")
+def images_without_label_file(
+    release_id: str, body: NoLabel, user: User = Depends(current_user), db: Session = Depends(db_session)
+) -> dict[str, Any]:
+    """The images whose folder had no label file are images to label (``unlabelled``) after all, or background. In this
+    version while nothing uses it yet; else in the dataset's work in progress, and the version stays as it is."""
+    result = came_in.turn(db, user, release_id, body.to)
+    db.commit()
+    return result
 
 
 @router.get("/releases/{release_id}/items/list")

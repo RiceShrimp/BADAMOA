@@ -114,7 +114,7 @@ export function PutInfoDialog({ release, onClose, onDone }: { release: ReleaseIn
   };
   const fields = Object.entries(seen?.fields ?? {}).map(([f, count]) => `${FIELD[f] ?? f} ${n(count)}장`);
   return (
-    <Modal title="이미지 정보 넣기" onClose={onClose}>
+    <Modal title="이미지 정보 넣기" onClose={onClose} plain={done}>
       <p className="muted">
         이미지마다의 카메라 · 사이트 · 찍은 때 · 라벨 출처를 CSV 파일로 넣습니다. 라벨과 버전은 바뀌지 않고, 같은 이미지가 있는 다른 버전에도 함께
         보입니다.

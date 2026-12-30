@@ -21,9 +21,40 @@ export interface ReviewRecord {
   fixed_flagged?: number; // of the images the base version had flagged
   let_be?: number; // images whose flagged labels someone judged right
   model?: { evaluation: string; model: CheckModel | null; flagged: number; fixed: number; let_be: number } | null;
-  people?: string[];
+  people?: string[]; // of a record before 0.130: who fixed or judged, together
+  fixed_by?: string[]; // who fixed labels
+  approved_by?: string[]; // who approved images in a labeling set (확인)
+  judged_by?: string[]; // who judged flagged labels right (검수)
+  unapproved?: Unapproved;
   at?: string;
   now?: Problems | null; // a version with no record: its problems now
+}
+
+/** Images whose labels a version takes in though their labeling set has them waiting for 확인, or sent back. */
+export interface Unapproved {
+  images: number;
+  labelled: number;
+  rejected: number;
+  sets: { id: string; name: string; labelled: number; rejected: number }[];
+}
+
+/** 확인 대기 2장 · 돌려보낸 것 1장 */
+export const unapprovedWords = (of: { labelled: number; rejected: number }) =>
+  [of.labelled ? `확인 대기 ${of.labelled.toLocaleString()}장` : "", of.rejected ? `돌려보낸 것 ${of.rejected.toLocaleString()}장` : ""]
+    .filter(Boolean)
+    .join(" · ");
+
+/** Each with what they did: labelling is not checking. */
+function people(record: ReviewRecord): string {
+  if (!record.fixed_by) return record.people?.length ? `고치거나 검수한 사람 ${record.people.join(", ")}` : "";
+  return [
+    ["고친 사람", record.fixed_by],
+    ["확인한 사람", record.approved_by],
+    ["검수한 사람", record.judged_by],
+  ]
+    .filter(([, names]) => names?.length)
+    .map(([what, names]) => `${what} ${(names as string[]).join(", ")}`)
+    .join(" · ");
 }
 
 const GROUPS: { id: keyof Problems["groups"]; title: string }[] = [
@@ -70,9 +101,17 @@ export function ReviewSummary({ record }: { record: ReviewRecord }) {
           남음 {(record.model.flagged - record.model.fixed - record.model.let_be).toLocaleString()}
         </div>
       )}
-      {(record.people?.length ?? 0) > 0 && (
+      {!record.preview && (record.unapproved?.images ?? 0) > 0 && (
+        <div className="small">
+          확인이 끝나지 않은 채 들어간 이미지 <strong>{record.unapproved?.images.toLocaleString()}</strong>{" "}
+          <span className="muted">
+            ({record.unapproved?.sets.map((s) => `${s.name}: ${unapprovedWords(s)}`).join(", ")})
+          </span>
+        </div>
+      )}
+      {people(record) && (
         <div className="muted small">
-          검수한 사람 {record.people?.join(", ")}
+          {people(record)}
           {record.at && !record.preview ? ` · ${timeAgo(record.at)}` : ""}
         </div>
       )}

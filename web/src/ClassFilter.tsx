@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { colorFor } from "./ReleaseTabs";
+import { useEscape } from "./ui";
 
 /** What the class filter reads as: 모든 클래스, one class, or the first and how many more (horse 외 2). */
 export function classFilterLabel(classes: { id: number; name: string }[], picked: number[]): string {
@@ -31,14 +32,10 @@ export function ClassFilter({
   useEffect(() => {
     if (!open) return setFind(""); // opened again, it lists every class
     const away = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
     document.addEventListener("mousedown", away);
-    document.addEventListener("keydown", esc);
-    return () => {
-      document.removeEventListener("mousedown", away);
-      document.removeEventListener("keydown", esc);
-    };
+    return () => document.removeEventListener("mousedown", away);
   }, [open]);
+  useEscape(() => setOpen(false), open); // only this list, not the window it is in
   const label = classFilterLabel(classes, picked);
   const names = classes.filter((c) => picked.includes(c.id)).map((c) => c.name);
   const shown = classes.filter((c) => !find.trim() || c.name.toLowerCase().includes(find.trim().toLowerCase()));

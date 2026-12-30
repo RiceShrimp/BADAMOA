@@ -21,6 +21,7 @@ import {
   type SetState,
 } from "./catalogTypes";
 import { Icon, Modal, Stat, timeAgo, usePolling } from "./ui";
+import { leaving } from "./leave";
 
 const COLUMNS: { id: SetColumn; label: string; hint: string }[] = [
   { id: "unassigned", label: "미배정", hint: "아직 맡은 사람이 없는 일감" },
@@ -297,7 +298,7 @@ function SetBoard({ id, arg }: { id: string; arg?: string }) {
     asked.current = "";
     const part = set.part_list.find((p) => p.part === Number(wanted[2]));
     if (part) setOpen({ part, mode: wanted[1] as LabelingMode["mode"] });
-    window.history.replaceState(null, "", `#/labeling/${id}`);
+    leaving.setAddress(`#/labeling/${id}`);
   }, [set, openId, id]);
 
   if (error && !set) return <div className="error">{error}</div>;

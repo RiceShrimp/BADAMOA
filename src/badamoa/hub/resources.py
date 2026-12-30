@@ -377,6 +377,13 @@ def gpu_states(node: Node, settings: HubSettings, assigned: dict[int, str] | Non
     return states
 
 
+def shown_state(node: Node, state: dict[str, Any] | None) -> str:
+    """What a screen says of one GPU of a node that answers: its state, or ``resting`` when it is idle and the node
+    takes no new jobs (비활성화)."""
+    now = (state or {}).get("state", "free")
+    return "resting" if not node.enabled and now in ("free", "reserved") else now
+
+
 SPAN_GAP_S = 180  # a person's use continues across a missed heartbeat or two
 SPAN_WRITE_S = 20  # how often an open span's end is moved forward
 

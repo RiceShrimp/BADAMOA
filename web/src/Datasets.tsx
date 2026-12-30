@@ -10,6 +10,7 @@ import {
   Shot,
   useFolders,
 } from "./DataBoard";
+import { CameIn } from "./CameIn";
 import { ClassFilter } from "./ClassFilter";
 import { MoveDatasetDialog } from "./DatasetMove";
 import { EmbedHistory, NewEmbedding } from "./Explore";
@@ -427,7 +428,16 @@ function ReleaseView({
           value={(stats.states?.labelled ?? 0).toLocaleString()}
           sub={`${unit} ${(stats.boxes ?? 0).toLocaleString()}개`}
         />
-        <Stat icon="review" label="배경" value={(stats.states?.background ?? 0).toLocaleString()} sub="라벨 없음 · 찾을 물체 없음" />
+        <Stat
+          icon="review"
+          label="배경"
+          value={(stats.states?.background ?? 0).toLocaleString()}
+          sub={
+            (stats.no_label?.background ?? 0) > 0
+              ? `그중 ${stats.no_label?.background?.toLocaleString()}장은 라벨 파일이 없음`
+              : "라벨 없음 · 찾을 물체 없음"
+          }
+        />
         {(stats.states?.unlabelled ?? 0) > 0 && (
           <Stat icon="edit" label="아직 안 함" value={(stats.states?.unlabelled ?? 0).toLocaleString()} sub="라벨할 이미지 · 학습에서 빠짐" />
         )}
@@ -445,6 +455,19 @@ function ReleaseView({
       </div>
 
       {release.status === "building" && <BuildingBar releaseId={release.id} />}
+      {release.status === "ready" && stats.came_in && (
+        <CameIn
+          key={release.id}
+          releaseId={release.id}
+          name={`${release.dataset.name}-${release.version}`}
+          onChanged={() => {
+            void refresh();
+            void refreshItems();
+          }}
+          onClasses={() => setMaking("classes")}
+          onSplit={() => setMaking("items")}
+        />
+      )}
       {release.status === "ready" && <ReleaseCopies releaseId={release.id} />}
       <RecipeCard release={release} />
       {isDraft && <MixNotice release={release} />}
@@ -1438,7 +1461,8 @@ function ImportDialog({ projectId, onClose }: { projectId: string; onClose: () =
           </div>
           {job.wait_reason && job.status === "queued" && <div className="notice">{job.wait_reason}</div>}
           {progress && <ImportProgress info={progress} />}
-          {lastLog && <pre className="json">{lastLog}</pre>}
+          {releaseId && <CameIn releaseId={releaseId} name={`${form.dataset}-${form.version}`} counts />}
+          {lastLog && !releaseId && <pre className="json">{lastLog}</pre>}
           {job.error && <div className="error">{job.error} 자세한 내용은 작업 화면의 로그를 확인하세요.</div>}
           {(job.status === "queued" || job.status === "running") && (
             <p className="muted small">창을 닫아도 등록은 계속됩니다. 진행 상황은 화면 오른쪽 위 "등록 중"에서 볼 수 있습니다.</p>
