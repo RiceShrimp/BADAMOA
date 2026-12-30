@@ -548,7 +548,8 @@ def summary(
         ],
         "evaluations": evaluations,
         "pending": checks.pending(db, release),  # evaluations still going: the model's view comes when they end
-        "rule": {**counting, "defaults": checks.DEFAULT_RULE},  # the thresholds counted at, and FiftyOne's
+        # the thresholds counted at, and FiftyOne's
+        "rule": {**{k: counting[k] for k in checks.DEFAULT_RULE}, "defaults": checks.DEFAULT_RULE},
     }
 
 
@@ -680,7 +681,7 @@ def judgements(db: Session, release_id: str, check: str, item_ids: list[int]) ->
 def let_be(db: Session, user: User, release: Release, item_id: int, check: str, note: str = "", undo: bool = False) -> dict:
     """Judge what a check flagged on this image right ("문제 없음"), or take that back. Kept for the image's labels
     as they are in this release: the next version keeps it while the labels stay the same."""
-    if check not in CHECKS and check not in checks.MISTAKES:
+    if check not in CHECKS and check not in checks.FOUND:
         raise ServiceError(400, "그런 검사가 없습니다.")
     member = db.get(ReleaseItem, (release.id, item_id))
     if member is None:

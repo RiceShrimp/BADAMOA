@@ -20,7 +20,7 @@ from badamoa.core import tasks as task_names
 from badamoa.core.storage import Storage
 from badamoa.core.templates import TemplateManifest, reads_weights
 
-from . import asks, catalog, checks, drafts, registry, services, training, transfers
+from . import asks, catalog, checks, drafts, fit, registry, services, training, transfers
 from .catalog_models import CheckCurve, Dataset, Item, ItemPrediction, LabelRevision, LabelSpace, Release, ReleaseItem
 from .config import HubSettings
 from .db import iso
@@ -948,6 +948,7 @@ def delete_op(db: Session, user: User, op_id: str, via: str = "api") -> None:
     model = db.get(ModelVersion, op.model_id)
     db.execute(delete(ItemPrediction).where(ItemPrediction.op_id == op.id))
     db.execute(delete(CheckCurve).where(CheckCurve.op_id == op.id))
+    fit.forget(db, [op.id])
     services.audit(
         db, user.id, via, f"model.{op.kind}.delete", op.id, model=f"{model.name} v{model.version}" if model else "",
         release=op.release_id or "",

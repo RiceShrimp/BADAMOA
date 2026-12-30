@@ -32,6 +32,7 @@ from . import (
     catalog,
     checks,
     drafts,
+    fit,
     gpus,
     infer,
     labeling,
@@ -611,6 +612,9 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         missed_iou: float | None = None,
         box_iou: float | None = None,
         box_inside: bool = True,
+        fit_levels: str = "",
+        fit_apart: bool = False,
+        others: str = "",
     ) -> dict[str, Any]:
         """릴리스의 이미지와 라벨(박스는 [클래스, cx, cy, w, h] — 이미지 크기에 대한 비율)을 페이지로 반환합니다.
 
@@ -623,6 +627,10 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         missed_iou(missed) · box_iou(shifted), 안 주면 기본값. shifted의 qa에는 라벨 번호(boxes)마다 같은 물체의 예측
         박스(predicted)와 겹친 정도(ious), 한쪽이 다른 쪽 안에 있는지(inside: 1 예측이 라벨 안, 2 라벨이 예측 안)가
         있습니다. inside는 가려진 물체를 그리는 기준이 다른 것일 수 있고, box_inside=false면 빼고 봅니다.
+        mistake=fit(모델 박스가 더 맞는 라벨)은 여러 모델이 같게 그린 박스와 변이 어긋난 라벨이고, 확실한 것부터 나옵니다.
+        fit_levels: 볼 등급 3(확실) · 2(유력) · 1(참고), 예: "32". fit_apart=true면 따로 둔 것(다른 라벨과 겹친 물체 등)도.
+        others: 같이 볼 다른 평가 · 오토라벨 id(쉼표로). qa에는 라벨마다 모델들의 박스(predicted), 등급(level), 가장
+        어긋난 변(off, 물체 크기에 대한 비율), 따로 둔 이유(apart)가 있습니다.
         """
         user_of(ctx)
         with hub.db.session() as db:
@@ -630,7 +638,10 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
                 db, hub.settings, release_id, split=split, state=state, class_id=class_id, q=q, edited=edited,
                 suspect=suspect, label_set=label_set, part=part, check=check, mistake=mistake, let_be=let_be,
                 offset=offset, limit=limit, hidden=hidden,
-                counting=checks.rule(conf, None, reclass_conf, missed_iou, box_iou, box_inside),
+                counting=checks.rule(
+                    conf, None, reclass_conf, missed_iou, box_iou, box_inside,
+                    fit_levels=fit_levels, fit_apart=fit_apart, others=others,
+                ),
             )
 
     @mcp.tool(title="검수: 미라벨 · 오라벨 찾기", annotations=READ_ONLY)
@@ -652,11 +663,18 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         세지 않고 따로 let_be(규칙) · extra_let_be 등(모델)으로 셉니다. 기준은 conf(extra) · reclass_conf · missed_iou ·
         box_iou(shifted)로 바꿉니다. 점수의 뜻은 모델마다 다릅니다: 평가마다 precision.best가 이 모델에 맞는 확신도 추천값
         {conf, precision(그 값 이상인 예측이 라벨과 맞은 비율), recall(찾은 라벨의 비율)}이니 conf · reclass_conf에 쓰세요.
-        라벨이 덜 달린 데이터에서는 precision이 실제보다 낮게 나옵니다(sparse=true면 그럴 가능성이 큼)."""
+        라벨이 덜 달린 데이터에서는 precision이 실제보다 낮게 나옵니다(sparse=true면 그럴 가능성이 큼).
+        fit(모델 박스가 더 맞는 라벨)은 가장 최근 평가를 기준으로, 다른 모델의 평가 · 오토라벨(opinions)과 같게 그린 박스에
+        비해 변이 어긋난 라벨입니다. sure: 등급별 수 — 확실(세 종류의 모델이 같음), 유력(두 종류, 또는 같은 종류 둘이 확신),
+        참고(확신하는 모델 하나). judging이 있으면 아직 세는 중입니다(done/total). 이미지는 suspect=<fit.op> + mistake=fit,
+        한 번에 바꾸기는 refit_boxes."""
         user_of(ctx)
         with hub.db.session() as db:
             counting = checks.rule(conf, None, reclass_conf, missed_iou, box_iou, box_inside)
-            found = qa.summary(db, catalog.get_release(db, release_id), counting)
+            release = catalog.get_release(db, release_id)
+            found = qa.summary(db, release, counting)
+            if found["evaluations"] and fit.offered(db, release):
+                found["fit"] = fit.summary(db, release, found["evaluations"][0]["id"], counting)
             for evaluation in found["evaluations"]:
                 evaluation["precision"].pop("points")  # the whole curve: for the screen's slider
             return found
@@ -667,7 +685,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         release_id: str, item_id: int, check: str, ctx: Context, note: str = "", undo: bool = False
     ) -> dict[str, Any]:
         """검사에 걸린 이미지의 라벨이 맞다고(문제 없음) 남깁니다. check: 규칙 검사 id 또는
-        extra | missed | reclass | shifted(모델).
+        extra | missed | reclass | shifted | fit(모델).
         그 이미지의 라벨이 그대로인 동안 다음 버전에서도 세지 않고, 라벨이 바뀌면 다시 셉니다. undo=true면 되돌립니다."""
         user = user_of(ctx)
         with hub.db.session() as db:
@@ -697,6 +715,36 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
             if dry_run:
                 return tidy.preview(db, hub.settings, release_id, filters, keep)
             return tidy.run(db, hub.settings, user, release_id, filters, keep, skip, via="mcp")
+
+    @mcp.tool(title="검수: 모델 박스로 한 번에 바꾸기", annotations=WRITE)
+    @guarded
+    def refit_boxes(
+        release_id: str,
+        suspect: str,
+        ctx: Context,
+        level: str = "3",
+        others: str = "",
+        apart: bool = False,
+        skip: list[int] | None = None,
+        dry_run: bool = True,
+        undo: str = "",
+    ) -> dict[str, Any]:
+        """여러 모델이 같게 그린 박스와 변이 어긋난 라벨(검사 fit)의 박스를 그 박스(변마다 가운데 값)로 바꿉니다. 클래스는
+        그대로이고, 결과는 데이터셋의 작업 중에 들어갑니다. suspect: 기준 평가 id(get_label_checks의 fit.op). level: 3(확실:
+        세 종류의 모델이 같게 그림) | 32(유력도) | 2. 모델 하나만 본 것(참고)은 바꾸지 않습니다. others: 같이 볼 평가 ·
+        오토라벨 id(쉼표로, 비우면 알아서). apart=true면 따로 둔 것(다른 라벨과 겹친 물체, 가릴 곳, 가장자리)도 바꿉니다.
+        그 사이 사람이 고친 이미지는 두고(fixed), skip의 이미지도 둡니다. 기본은 dry_run=true: 바꾸지 않고 이미지 · 박스
+        수와 덜 확실한 것부터의 예(samples)만 보여 줍니다. 사용자에게 보여 준 뒤 dry_run=false로 하세요.
+        undo: 결과의 run을 주면 그때 바꾼 이미지를 전으로 되돌립니다(그 뒤에 고친 이미지는 그대로)."""
+        user = user_of(ctx)
+        with hub.db.session() as db:
+            if undo:
+                return tidy.undo(db, user, release_id, undo, via="mcp")
+            filters = {"suspect": suspect, "counting": checks.rule(others=others)}
+            of = {"kind": "fit", "level": level, "apart": apart}
+            if dry_run:
+                return tidy.preview(db, hub.settings, release_id, filters, **of)
+            return tidy.run(db, hub.settings, user, release_id, filters, skip=skip, via="mcp", **of)
 
     @mcp.tool(title="검수 기록", annotations=READ_ONLY)
     @guarded

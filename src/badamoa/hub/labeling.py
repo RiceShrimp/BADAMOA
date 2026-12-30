@@ -77,13 +77,17 @@ def _chosen(db: Session, release: Release, wanted: dict[str, Any]) -> Any:
         counting=checks.rule(
             **{key: number(key) for key in ("conf", "min_area", "reclass_conf", "missed_iou", "box_iou")},
             box_inside=wanted.get("box_inside") not in (False, "false"),
+            **{key: number(key) for key in ("fit_conf", "fit_same", "fit_off")},
+            fit_levels=str(wanted.get("fit_levels") or ""),
+            fit_apart=wanted.get("fit_apart") in (True, "true"),
+            others=str(wanted.get("others") or ""),
         ),
         at=qa.limits(str(wanted.get("rules") or "")),
         page=False,
     ).get("query")
     if query is None:  # only what the work in progress changed, and there is none
         return select(ReleaseItem.item_id).where(false())
-    if suspect and not picks and mistake not in checks.MISTAKES:  # an evaluation's images it got wrong, the most first
+    if suspect and not picks and mistake not in checks.FOUND:  # an evaluation's images it got wrong, the most first
         query = query.where(ItemPrediction.wrong > 0)
     return query.with_only_columns(ReleaseItem.item_id)
 

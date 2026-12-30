@@ -32,7 +32,7 @@ from typing import Any
 from sqlalchemy import Table, bindparam, delete, func, insert, select, update
 from sqlalchemy.orm import Session
 
-from . import catalog, hub_storage, qa, services
+from . import catalog, fit, hub_storage, qa, services
 from .catalog_models import (
     Batch,
     Dataset,
@@ -505,6 +505,8 @@ def move(db: Session, user: User, dataset_id: str, project_id: str, name: str = 
         ops = select(ModelJob.id).where(ModelJob.release_id.in_(_releases(dataset)))
         _remap(db, ItemPrediction.__table__, ItemPrediction.__table__.c.op_id.in_(ops), item_map)
         module_runs = select(ModuleRun.id).where(ModuleRun.dataset_id == dataset.id)
+        fit.forget(db, ops)  # found again when it is looked at
+        fit.forget(db, module_runs)
         read = ModuleRunItem.__table__
         _remap(db, read, read.c.run_id.in_(module_runs), item_map, rev_map)
     dropped = _leave_behind(db, copied, rev_map) if copied else 0

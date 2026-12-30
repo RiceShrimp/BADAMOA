@@ -21,7 +21,7 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from . import catalog, checks, drafts, labeling, overview, qa, services, training
+from . import catalog, checks, drafts, fit, labeling, overview, qa, services, training
 from .catalog_models import (
     Dataset,
     Item,
@@ -239,13 +239,15 @@ def review_board(db: Session, settings: HubSettings) -> dict[str, Any]:
         if not card.get("collage"):
             card["collage"] = overview._collage(db, settings, latest)
         card["evaluation"] = checks.newest(db, target)  # what a model adds: extra objects, labels it missed
+        if card["evaluation"]:  # (None: not looked at yet, or no boxes to compare)
+            card["evaluation"]["fit"] = fit.kept(db, target, card["evaluation"]["id"])
         cards.append(card)
 
     def rank(c: dict[str, Any]) -> tuple:
         if not c["checked"]:
             return (1, 0, c["dataset"]["name"])
         model = c["evaluation"]
-        found = sum(model.get(kind, 0) for kind in checks.MISTAKES) if model else 0
+        found = sum(model.get(kind) or 0 for kind in checks.FOUND) if model else 0
         return (0, -(c["groups"]["any"] + found), c["dataset"]["name"])
 
     cards.sort(key=rank)

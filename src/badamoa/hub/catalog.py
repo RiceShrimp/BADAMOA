@@ -30,6 +30,7 @@ from . import (  # these import this module too: each uses the other only when c
     came_in,
     checks,
     drafts,
+    fit,
     frames,
     hub_storage,
     image_infos,
@@ -1839,7 +1840,8 @@ def list_items(
     ``label_set`` (and ``part``): only a labeling set's images, in the set's order.
     ``check``: a label check's id (``qa.CHECKS``): only the images it flagged. ``mistake`` with ``suspect``:
     ``extra`` (objects the model found that no label has) or ``missed`` (labels it did not find),
-    ``reclass`` (labels it gives another class), ``shifted`` (labels whose box is off the model's of the same object).
+    ``reclass`` (labels it gives another class), ``shifted`` (labels whose box is off the model's of the same object),
+    ``fit`` (labels whose box fits less than the one several models draw alike, the surest first).
     ``changed``: with ``edited``, only the images the work in progress changed that way (``drafts.KINDS``).
     ``classes`` (검수): with ``check``, only what it flagged on a label of these classes (an image of other classes
     flagged is not one, though it holds one of them); with ``suspect`` and ``mistake``, only the images where the
@@ -1869,13 +1871,21 @@ def list_items(
             ItemPrediction, and_(ItemPrediction.op_id == op.id, ItemPrediction.item_id == ReleaseItem.item_id)
         )
         order = [ItemPrediction.wrong.desc(), ItemPrediction.missed.desc(), ReleaseItem.item_id]
-        if mistake in checks.MISTAKES:  # at the thresholds asked for: the surest (or biggest) first
+        if mistake == fit.CHECK:
+            asked = fit.ask(db, release, suspect, counting)
+            fit.ready(db, asked, wait=not page)
+            found_here = fit.found_in(asked, classes or [])
+            query = query.join(found_here, found_here.c.item_id == ReleaseItem.item_id)
+            order = [found_here.c.rank.desc(), ReleaseItem.item_id]
+        elif mistake in checks.MISTAKES:  # at the thresholds asked for: the surest (or biggest) first
             query = query.where(checks.over(mistake, counting or checks.rule()))
             order = [checks.order_of(mistake, counting).desc(), ReleaseItem.item_id]
     picked = {int(c) for c in classes or []}
     of_class: dict[int, list[int]] = {}
     chosen = parse_picks(picks or [])
     if chosen:
+        if ("model", fit.CHECK) in chosen:
+            fit.ready(db, fit.ask(db, release, suspect, counting), wait=not page)
         found_by, hits = picks_condition(db, release, chosen, suspect, counting, at, picked, let_be)
         query = query.where(found_by)
         order = [hits.desc(), ReleaseItem.item_id]
@@ -1896,10 +1906,10 @@ def list_items(
     elif picked and suspect and mistake in checks.MISTAKES:
         found_of = checks.mistakes_of_classes(db, release, suspect, mistake, picked, counting)
         query = query.where(ReleaseItem.item_id.in_(list(found_of)))
-    elif picked:
+    elif picked and not (suspect and mistake == fit.CHECK):
         holding = select(RevisionClass.revision_id).where(RevisionClass.class_id.in_(picked))
         query = query.where(ReleaseItem.revision_id.in_(holding))
-    judged = "" if chosen else check or (mistake if suspect and mistake in checks.MISTAKES else "")  # whose 문제 없음
+    judged = "" if chosen else check or (mistake if suspect and mistake in checks.FOUND else "")  # whose 문제 없음
     if judged:
         kept = checks.let_be(judged, ReleaseItem.item_id, ReleaseItem.revision_id)
         query = query.where(kept if let_be else ~kept)
@@ -1931,6 +1941,8 @@ def list_items(
             if picked:  # only the labels of the chosen classes are marked
                 mine = qa.of_classes(db, release.id, key, picked, at)
                 marks = {i: {**m, "boxes": mine.get(i, [])} for i, m in marks.items() if i in mine}
+        elif key == fit.CHECK:
+            marks = fit.flagged(db, fit.ask(db, release, suspect, counting), ids, picked)
         else:
             marks = checks.flagged(db, release, suspect, key, ids, counting)
         found_each[f"{kind}:{key}"] = marks
@@ -1938,6 +1950,8 @@ def list_items(
         found = {}
     elif check:
         found = qa.flagged(db, release.id, check, [item.id for _, item in rows], at)
+    elif suspect and mistake == fit.CHECK:
+        found = fit.flagged(db, fit.ask(db, release, suspect, counting), [item.id for _, item in rows], picked)
     elif suspect and mistake in checks.MISTAKES:  # the labels a model check is on, framed as a rule check's
         found = checks.flagged(db, release, suspect, mistake, [item.id for _, item in rows], counting)
     else:
@@ -2009,11 +2023,11 @@ def list_items(
 
 def parse_picks(picks: list[str]) -> list[tuple[str, str]]:
     """검수's checks picked together: ``rule:<check>`` (a label check) or ``model:<mistake>`` (extra, reclass, missed,
-    shifted)."""
+    shifted, fit)."""
     out: list[tuple[str, str]] = []
     for text in picks:
         kind, _, key = text.strip().partition(":")
-        if (kind == "rule" and key in qa.CHECKS) or (kind == "model" and key in checks.MISTAKES):
+        if (kind == "rule" and key in qa.CHECKS) or (kind == "model" and key in checks.FOUND):
             if (kind, key) not in out:
                 out.append((kind, key))
         elif text.strip():
@@ -2049,6 +2063,10 @@ def picks_condition(
                 )
             if classes:
                 found = and_(found, ReleaseItem.item_id.in_(list(qa.of_classes(db, release.id, key, classes, at))))
+        elif key == fit.CHECK:
+            found = ReleaseItem.item_id.in_(
+                select(fit.found_in(fit.ask(db, release, suspect, counting), classes).c.item_id)
+            )
         else:
             assert op is not None
             found = ReleaseItem.item_id.in_(
