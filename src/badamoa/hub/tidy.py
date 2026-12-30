@@ -64,7 +64,6 @@ class Kind:
     """What is put right, and how. ``mark``: in the name of its runs, before the time."""
 
     mark = ""
-    done = "label.tidy"  # in the record of what was done; put back: + "_undo"
     nothing = "정리할 것이 없습니다."
 
     def __init__(self, db: Session, release: Release, filters: dict[str, Any]) -> None:
@@ -133,7 +132,6 @@ class Duplicate(Kind):
 
 class Refit(Kind):
     mark = "fit-"
-    done = "label.refit"
     nothing = "바꿀 라벨이 없습니다."
 
     def __init__(
@@ -348,7 +346,11 @@ def run(
         if fixes:
             drafts.save_many(db, draft, fixes)
         db.commit()
-    services.audit(db, user.id, via, what.done, draft_id, run=name, images=images, boxes=boxes, **what.told())
+    did = {"run": name, "images": images, "boxes": boxes, **what.told()}
+    if isinstance(what, Refit):
+        services.audit(db, user.id, via, "label.refit", draft_id, **did)
+    else:
+        services.audit(db, user.id, via, "label.tidy", draft_id, **did)
     db.commit()
     edited = drafts.edited_count(db, db.get(Release, draft_id))
     return {"release_id": draft_id, "run": name, "images": images, "boxes": boxes, "edited": edited}
@@ -357,7 +359,7 @@ def run(
 def _changed(db: Session, draft: Release, run: str, images: int) -> int:
     """How many boxes a run of ``Refit`` changed in the images that still have its labels: what it wrote down, or, once
     some were fixed again, by holding the labels against those from before."""
-    noted = select(AuditLog.detail).where(AuditLog.action == Refit.done, AuditLog.target == draft.id)
+    noted = select(AuditLog.detail).where(AuditLog.action == "label.refit", AuditLog.target == draft.id)
     for detail in db.scalars(noted):
         if (detail or {}).get("run") == run and detail.get("images") == images:
             return int(detail.get("boxes") or 0)
@@ -425,6 +427,9 @@ def undo(db: Session, user: User, release_id: str, name: str, via: str = "ui") -
     if not rows:
         raise ServiceError(404, "되돌릴 것이 없습니다.")
     drafts.put(db, draft, {item_id: (revision, state, count) for item_id, revision, state, count in rows})
-    services.audit(db, user.id, via, f"{_of(name).done}_undo", draft.id, run=name, images=len(rows))
+    if _of(name) is Refit:
+        services.audit(db, user.id, via, "label.refit_undo", draft.id, run=name, images=len(rows))
+    else:
+        services.audit(db, user.id, via, "label.tidy_undo", draft.id, run=name, images=len(rows))
     db.flush()
     return {"release_id": draft.id, "images": len(rows), "edited": drafts.edited_count(db, draft)}

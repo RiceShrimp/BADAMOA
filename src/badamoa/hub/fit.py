@@ -70,6 +70,7 @@ MOST = 0.5  # an opinion is taken by itself when it saw this share of the images
 MOST_OPINIONS = 6  # looked at together
 CHOICES = 20  # offered
 CHUNK = 1000
+FEW = 200  # images a board looks at by itself
 AT_ONCE = 2000  # images looked at while somebody waits; more go on in the background
 OLD_LOOKS = 4  # kept per basis besides the newest (thresholds and opinions someone tried)
 
@@ -341,15 +342,14 @@ def _classes(db: Session, release: Release) -> list[dict[str, Any]]:
     return list(space.classes) if space else []
 
 
-def others(db: Session, release: Release, op: ModelJob) -> list[Opinion]:
-    """The other opinions there are on images the basis saw, newest first: none by the basis's own model."""
+def others(db: Session, release: Release, op: ModelJob) -> tuple[int, list[Opinion]]:
+    """How many of the version's images the basis saw, and the other opinions there are on them, newest first: none by the
+    basis's own model."""
     found = [_of_op(db, o) for o in checks.prediction_runs(db, release) if o.id != op.id and o.model_id != op.model_id]
     mine = {str(c["name"]) for c in _classes(db, release)}
     runs = select(ModuleRun).where(ModuleRun.dataset_id == release.dataset_id).order_by(ModuleRun.created_at.desc())
     found += [one for run in db.scalars(runs.limit(CHOICES)) if mine & set((one := _of_run(db, run)).names)]
     found = sorted(found, key=lambda o: o.created_at, reverse=True)[:CHOICES]
-    if not found:
-        return []
     a, ri = aliased(ItemPrediction), aliased(ReleaseItem)
     here = and_(ri.release_id == release.id, ri.item_id == a.item_id)
     every = db.scalar(select(func.count()).select_from(a).join(ri, here).where(a.op_id == op.id)) or 0
@@ -359,7 +359,7 @@ def others(db: Session, release: Release, op: ModelJob) -> list[Opinion]:
         both = select(func.count()).select_from(table).join(a, and_(a.op_id == op.id, a.item_id == table.item_id))
         one.images = db.scalar(both.join(ri, here).where(*by)) or 0
         one.share = one.images / every if every else 0.0
-    return [one for one in found if one.images]
+    return every, [one for one in found if one.images]
 
 
 def by_itself(basis: Opinion, choices: list[Opinion]) -> list[Opinion]:
@@ -414,7 +414,8 @@ def ask(db: Session, release: Release, op_id: str, rule: dict[str, Any] | None =
     seen = db.info.setdefault("fit.others", {})  # (a list asks several times over while it is put together)
     if (release.id, op.id) not in seen:
         seen[release.id, op.id] = others(db, release, op)
-    basis, choices = _of_op(db, op), seen[release.id, op.id]
+    basis, (every, choices) = _of_op(db, op), seen[release.id, op.id]
+    basis.images, basis.share = every, 1.0
     wanted = [i for i in str(rule.get("others") or "").split(",") if i]
     if not wanted:
         more = by_itself(basis, choices)
@@ -717,11 +718,13 @@ def counts(db: Session, asked: Asked) -> dict[str, Any]:
 
 
 def kept(db: Session, release: Release, op_id: str) -> int | None:
-    """The images found as the check opens, when they are known already (the boards of all datasets wait for nothing)."""
+    """The images found as the check opens, when all but a few (just fixed) were looked at already: the boards of all
+    datasets wait for nothing."""
     if not offered(db, release):
         return None
     asked = ask(db, release, op_id)
-    if db.scalar(text(f"SELECT 1 {_TODO} LIMIT 1"), _todo(asked)):
+    left = db.scalar(text(f"SELECT COUNT(*) FROM (SELECT 1 {_TODO} LIMIT {FEW + 1})"), _todo(asked)) or 0
+    if left > FEW or ready(db, asked):
         return None
     return counts(db, asked)["images"]
 

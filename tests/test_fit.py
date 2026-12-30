@@ -212,7 +212,8 @@ def _less(*without):
     return {n: ([] if n in without else b) for n, b in EVERY.items()}
 
 
-def test_the_check_through_the_hub(hub, looked_at):  # noqa: F811
+def test_the_check_through_the_hub(hub, looked_at, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(fit, "FEW", 0)
     v1, ids, evaluate = looked_at["v1"], looked_at["ids"], looked_at["evaluate"]
     first = evaluate("one", "yolo11n", EVERY)
 
@@ -229,7 +230,8 @@ def test_the_check_through_the_hub(hub, looked_at):  # noqa: F811
 
     # one model: a hint, and it says so
     alone = card()
-    assert len(alone["opinions"]) == 1 and alone["choices"] == [] and alone["rule"]["fit_levels"] == "1"
+    assert len(alone["opinions"]) == 1 and alone["opinions"][0]["images"] == 6
+    assert alone["choices"] == [] and alone["rule"]["fit_levels"] == "1"
     assert (alone["images"], alone["judging"]) == (3, None)
     assert sure(alone) == {"확실": (0, 0), "유력": (0, 0), "참고": (3, 3)}
     # with other kinds the same labels move up
@@ -283,6 +285,9 @@ def test_the_check_through_the_hub(hub, looked_at):  # noqa: F811
     board = lambda: hub.get("/api/boards/review").json()["datasets"][0]["evaluation"]  # noqa: E731
     assert board()["id"] == third and board()["fit"] is None
     assert hub.get(f"/api/releases/{v1}/qa/fit", params={"suspect": third}).json()["images"] == board()["fit"] == 1
+    monkeypatch.setattr(fit, "FEW", 200)  # some just fixed: looked at on the way
+    fixed = hub.put(f"/api/releases/{v1}/items/{ids['train_0003']}/labels", json={"boxes": [LOOSE]})
+    assert fixed.status_code == 200 and board()["fit"] == 2
 
 
 def test_what_is_kept_follows_the_labels_and_the_opinions(hub, looked_at):  # noqa: F811
@@ -444,3 +449,46 @@ def test_what_a_labeler_found_there_already_is_no_opinion():
     labels, scores = fit._by_labeler(json.dumps(row), json.dumps(found), ("a", "b"), {"a": 5, "b": 6})
     assert labels == [[6, *GOOD[1:]], [5, *GOOD[1:]], [5, *GOOD[1:]]] and scores == [0.7, None, None]
     assert fit._by_labeler(row, [], ("a", "x"), {"a": 5})[0] == [[5, *GOOD[1:]]]  # a class the dataset has not
+
+
+def test_an_autolabel_run_is_an_opinion_of_the_kinds_it_ran(hub, looked_at):  # noqa: F811
+    from badamoa.hub.catalog_models import Release, ReleaseItem
+    from badamoa.hub.models import Node
+    from badamoa.hub.module_models import ModuleDescription, ModuleRun, ModuleRunItem
+
+    v1, ids, evaluate, database = (looked_at[k] for k in ("v1", "ids", "evaluate", "db"))
+    first = evaluate("one", "yolo11n", EVERY)
+    names = [{"name": c["name"]} for c in hub.get(f"/api/releases/{v1}").json()["label_space"]["classes"]]
+    with database.session() as db:
+        release = db.get(Release, v1)
+        members = select(ReleaseItem.item_id, ReleaseItem.revision_id).where(ReleaseItem.release_id == v1)
+        revisions = dict(db.execute(members).all())
+        node = db.scalar(select(Node))
+        if node is None:
+            node = Node(name="here")
+            db.add(node)
+            db.flush()
+        about = {"models": [{"id": "finder", "name": "Finder", "family": "sam"}, {"id": "again", "family": "YOLO"}]}
+        db.add(ModuleDescription(module="labeler", node_id=node.id, blob="0" * 64, description=about))
+        project = hub.get("/api/projects").json()[0]["id"]
+        made = []
+        for models in (["finder"], ["again"]):
+            asked = {"models": models, "labels": names}
+            run = ModuleRun(
+                module="labeler", project_id=project, dataset_id=release.dataset_id, release_id=v1, name="run", request=asked
+            )
+            db.add(run)
+            db.flush()
+            made.append(run.id)
+            for name, item in ids.items():
+                if name in TEXTS:
+                    row = {"labels": [RIGHT], "by": ["model"], "scores": [None]}
+                    db.add(ModuleRunItem(run_id=run.id, item_id=item, revision_id=revisions[item], done=True, row=row))
+    look = lambda **more: hub.get(f"/api/releases/{v1}/qa/fit", params={"suspect": first, **more}).json()  # noqa: E731
+    told = look()
+    # the labeler of another kind by itself; the one of the basis's kind is there to be chosen
+    assert [o["id"] for o in told["opinions"]] == [first, made[0]] and {o["id"] for o in told["choices"]} == set(made)
+    assert told["opinions"][1]["name"] == "Finder" and told["opinions"][1]["kinds"] == ["sam"]
+    assert told["sure"][1]["images"] == 3 and told["images"] == 3
+    # one of the same kind that does not say how sure it is lifts nothing
+    assert look(others=made[1])["sure"][1]["images"] == 0 and look(others=made[1], fit_levels="1")["images"] == 3

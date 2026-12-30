@@ -223,7 +223,7 @@ export function FitSettings({ fit, onClose }: { fit: Fit; onClose: () => void })
       <span className="tag">{o.kinds.join(" + ") || "종류 모름"}</span>
       <span className="muted small">
         {SOURCE[o.source]}
-        {o.images > 0 && ` · 같은 이미지 ${o.images.toLocaleString()}장`} · {timeAgo(o.created_at)}
+        {o === view.opinions[0] ? ` · 이미지 ${o.images.toLocaleString()}장` : ` · 같은 이미지 ${o.images.toLocaleString()}장`} · {timeAgo(o.created_at)}
       </span>
     </>
   );
