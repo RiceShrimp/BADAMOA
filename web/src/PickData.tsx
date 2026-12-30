@@ -318,12 +318,12 @@ function RowDetails({ name, row, release, groups, trains, vals, splits, onChange
           </>
         )}
       </div>
-      <div className="mix-takes" hidden={!trains && !vals}>
+      <div className="mix-takes" hidden={!trains && !vals && row.valImages === ""}>
         <span className="pick-label">한도</span>
-        {vals > 0 && (
+        {(vals > 0 || row.valImages !== "") && (
           <label className="inline-select">
             <span>val 최대</span>
-            <Most value={row.valImages} there={vals} onChange={(valImages) => onChange({ ...row, valImages })} label={`${name} val 최대`} hint={`모두 ${n(vals)}`} />
+            <Most value={row.valImages} there={vals || undefined} onChange={(valImages) => onChange({ ...row, valImages })} label={`${name} val 최대`} hint={`모두 ${n(vals)}`} />
           </label>
         )}
         {trains > 0 && (
@@ -597,7 +597,7 @@ export function PickRows({
               {groupless && <div className="pick-said small">이 이미지에는 {groupWord(row.how)} 정보가 없어 무작위로 뽑습니다</div>}
               {row.on && copied(d) && picked.length > 1 && <div className="muted small pick-got">다른 데이터셋의 이미지로 만든 것이라, 함께 고르면 같은 이미지는 한 번만 들어갑니다</div>}
               {row.on && opened === d.id && (
-                <RowDetails name={d.name} row={row} release={release} groups={groups[release]} trains={there} vals={fresh_?.from.val ?? splits?.val ?? 0} splits={splits ?? {}} onChange={(next) => set(d, next)} />
+                <RowDetails name={d.name} row={row} release={release} groups={groups[release]} trains={there} vals={fresh_ ? (fresh_.from.val ?? 0) : (splits?.val ?? 0)} splits={splits ?? {}} onChange={(next) => set(d, next)} />
               )}
             </div>
           );
