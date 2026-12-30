@@ -65,6 +65,7 @@ export function InstallHere({ isAdmin, onInstalled }: { isAdmin: boolean; onInst
       {problem && <div className="bad-text small">{problem}</div>}
       {open && (
         <ModuleInstall
+          title="Open-Voca 설치"
           onClose={() => setOpen(false)}
           onInstalled={(m: ModuleInfo) => {
             setOpen(false);

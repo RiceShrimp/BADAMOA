@@ -331,6 +331,11 @@ table.runs td.run-cell {
   min-width: 150px;
   overflow-wrap: anywhere;
 }
+/* a long note takes the width the cell has and asks for none itself: the last columns stay in the window */
+table.runs .run-cell .note-line {
+  width: 0;
+  min-width: 100%;
+}
 .run-model {
   display: inline-flex;
   max-width: 100%;

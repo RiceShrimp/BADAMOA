@@ -27,11 +27,13 @@ interface Fetching {
 export function ModuleInstall({
   of,
   start = "file",
+  title = "모듈 설치",
   onClose,
   onInstalled,
 }: {
   of?: ModuleInfo;
   start?: InstallWay;
+  title?: string; // where it is opened to use something, the name of that
   onClose: () => void;
   onInstalled: (module: ModuleInfo) => void;
 }) {
@@ -116,7 +118,7 @@ export function ModuleInstall({
   const ways: [InstallWay, string][] = [...(of?.source ? ([["kept", "보관한 주소에서"]] as [InstallWay, string][]) : []), ["file", "파일로"], ["address", "주소로"]];
   const ready = way === "kept" || (way === "file" ? file !== null : url.trim().startsWith("https://"));
   return (
-    <Modal title={of ? `${of.title} 업데이트` : "모듈 설치"} onClose={close}>
+    <Modal title={of ? `${of.title} 업데이트` : title} onClose={close}>
       <form
         className="module-install"
         onSubmit={(e) => {

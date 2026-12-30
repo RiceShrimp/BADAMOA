@@ -475,3 +475,11 @@
 .al-start-bar > button {
   flex: none;
 }
+
+/* registered models that have nothing to do on this data */
+.al-resting {
+  margin-top: 8px;
+}
+.al-resting > .al-pick {
+  margin-top: 8px;
+}

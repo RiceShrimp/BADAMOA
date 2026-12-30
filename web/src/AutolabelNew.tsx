@@ -1,3 +1,4 @@
+import { METRIC_LABEL } from "./trainTypes";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { AliasChip } from "./Annotate";
 import type { TargetDataset, Targets } from "./Autolabel";
@@ -372,6 +373,28 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
 
   let n = 0;
   const hasOld = way === "engine" && (info?.labelled ?? 0) > 0;
+  // the models registered here; none can be picked where every image has labels: they rest under the others then
+  const registeredRows = offer?.models.map((m) => {
+    const why = m.problem || (without === 0 ? "라벨 안 한 이미지가 없습니다" : "");
+    return (
+      <label key={m.id} className={`al-pick ${registered === m.id ? "on" : ""} ${why ? "off" : ""}`} title={why || undefined}>
+        <input type="radio" name="registered" checked={registered === m.id} disabled={Boolean(why)} onChange={() => ((touched.current = true), pickRegistered(m.id))} />
+        <span>
+          <strong>
+            {m.name} v{m.version}
+          </strong>{" "}
+          {m.aliases.map((a) => (
+            <AliasChip key={a} alias={a} />
+          ))}
+          <span className="muted small al-pick-about">
+            등록한 모델 · {METRIC_LABEL[m.metric] ?? m.metric} {m.value != null ? m.value.toFixed(3) : "–"} · 클래스 {m.classes}종 중 {m.matched}종이 이 데이터셋에 있음
+            {m.problem && ` · ${m.problem}`}
+          </span>
+        </span>
+      </label>
+    );
+  });
+
   return (
     <div className="al-new">
       <nav className="page-crumbs">
@@ -468,33 +491,19 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
         <div className="al-models">
           <ModelGroup icon="box" title="Closed-Voca" about="클래스가 정해진 모델">
             {!offer && !offerError && <p className="muted small">{target ? "쓸 수 있는 모델을 찾는 중…" : "데이터를 고르면 나옵니다."}</p>}
-            {offer && offer.models.length > 0 && without === 0 && <p className="muted small">등록한 모델은 라벨 안 한 이미지에만 돌립니다. 이 데이터에는 없습니다.</p>}
-            {offer?.models.map((m) => {
-              const why = m.problem || (without === 0 ? "라벨 안 한 이미지가 없습니다" : "");
-              return (
-                <label key={m.id} className={`al-pick ${registered === m.id ? "on" : ""} ${why ? "off" : ""}`} title={why || undefined}>
-                  <input type="radio" name="registered" checked={registered === m.id} disabled={Boolean(why)} onChange={() => ((touched.current = true), pickRegistered(m.id))} />
-                  <span>
-                    <strong>
-                      {m.name} v{m.version}
-                    </strong>{" "}
-                    {m.aliases.map((a) => (
-                      <AliasChip key={a} alias={a} />
-                    ))}
-                    <span className="muted small al-pick-about">
-                      등록한 모델 · {m.metric} {m.value != null ? m.value.toFixed(3) : "–"} · 클래스 {m.classes}종 중 {m.matched}종이 이 데이터셋에 있음
-                      {m.problem && ` · ${m.problem}`}
-                    </span>
-                  </span>
-                </label>
-              );
-            })}
+            {without > 0 && registeredRows}
             {offer && offer.models.length === 0 && (
               <p className="muted small">
                 이 프로젝트에 등록한 모델이 없습니다. <a href="#/training">학습</a>하거나 <a href="#/models">모델</a> 화면에서 가중치를 올리면 나옵니다.
               </p>
             )}
             <EngineModels kind="fixed" server={way === "engine" ? server?.id : undefined} engines={engines} picked={registered ? [] : ticked} of={engineName} off={!dataset || !boxes} onTick={(e, id, on) => ((touched.current = true), tick(e, id, on))} labels={labels} />
+            {without === 0 && offer && offer.models.length > 0 && (
+              <details className="al-resting">
+                <summary className="muted small">등록한 모델 {offer.models.length}개는 라벨 안 한 이미지에만 돌립니다. 이 데이터에는 없습니다</summary>
+                {registeredRows}
+              </details>
+            )}
           </ModelGroup>
           <ModelGroup icon="wand" title="Open-Voca" about="찾을 것을 글로 적는 모델">
             {engines?.length === 0 && <InstallHere isAdmin={isAdmin} onInstalled={() => void refreshEngines()} />}
