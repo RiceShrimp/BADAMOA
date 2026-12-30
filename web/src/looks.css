@@ -158,7 +158,8 @@
 
 /* ---- shared by the three: the frame ---- */
 :root[data-look] .brand strong {
-  letter-spacing: 0.01em;
+  letter-spacing: 0;
+  white-space: nowrap;
 }
 /* the group's Korean word alone; the usual design has the English one before it */
 :root[data-look] .nav-label {
@@ -290,6 +291,9 @@
 }
 
 /* small text that is faint in the usual design */
+:root[data-look] .review-count.has-boxes strong {
+  color: color-mix(in srgb, var(--accent) 85%, var(--text));
+}
 :root[data-look] .viewer button.primary kbd {
   border-color: currentColor;
   color: inherit;
