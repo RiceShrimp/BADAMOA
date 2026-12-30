@@ -4,7 +4,7 @@ import { LayoutSwitch, layoutClass, useCardLayout } from "./CardLayout";
 import { type ApiTokenInfo, type JobPage, type NodeInfo, type User, api } from "./api";
 import { bytesLabel } from "./catalogTypes";
 import { METRIC_NAME, ProjectCard, type ProjectCardInfo } from "./DataBoard";
-import { Badge, Icon, STATUS_LABEL, Stat, VIA_LABEL, duration, gb, timeAgo, usePolling } from "./ui";
+import { Badge, Icon, STATUS_LABEL, Stat, VIA_LABEL, duration, gb, timeAgo, usePolling, openRow } from "./ui";
 
 /** A line of 최근 활동: a sentence for what was done, what to, and how often in a row. */
 interface Activity {
@@ -173,7 +173,7 @@ export function Home({ user, nodes }: { user: User; nodes: NodeInfo[] | null }) 
                 </tr>
               )}
               {home?.runs.map((run) => (
-                <tr key={run.id} className="clickable" onClick={() => (location.hash = `#/training/${run.id}`)}>
+                <tr key={run.id} {...openRow(() => (location.hash = `#/training/${run.id}`))}>
                   <td>
                     <strong>{run.name}</strong>
                     <div className="muted small">{run.project.name}</div>

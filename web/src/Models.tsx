@@ -21,7 +21,7 @@ import {
   keyMetrics,
   metric,
 } from "./trainTypes";
-import { Icon, Modal, Stat, timeAgo, usePolling } from "./ui";
+import { Icon, Modal, Stat, timeAgo, usePolling, openRow } from "./ui";
 
 export function Models({ modelId, arg, isAdmin }: { modelId?: string; arg?: string; isAdmin: boolean }) {
   const { projects } = useProject();
@@ -175,7 +175,7 @@ function ModelList({
               </tr>
             )}
             {models?.map((m) => (
-              <tr key={m.id} className="clickable" onClick={() => (window.location.hash = `#/models/${m.id}`)}>
+              <tr key={m.id} {...openRow(() => (window.location.hash = `#/models/${m.id}`))}>
                 <td onClick={(e) => e.stopPropagation()} className="pick">
                   <label title="비교할 두 버전 고르기">
                     <input

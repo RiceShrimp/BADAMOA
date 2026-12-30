@@ -36,7 +36,7 @@ import { NO_CLASS, PLACE_COLOR, PLACE_NAME, Places, isPlace, labelsOf, placeChan
 import { CHANGE_LABEL, diffLabels } from "./labelDiff";
 import { heldBy, keyOf, typingIn } from "./keys";
 import { leaving } from "./leave";
-import { Icon, useUnsaved } from "./ui";
+import { Icon, useDialogFocus, useUnsaved } from "./ui";
 
 interface Props {
   releaseId: string;
@@ -311,6 +311,8 @@ export function ItemViewer({
   const dirty = editing && JSON.stringify(boxes) !== baseline;
   const unsaved = dirty || (editing && sketch.length > 0); // an outline half drawn is work too
   // Back closes only this view (the list behind it stays as it is); every way out asks while something is unsaved.
+  const frame = useRef<HTMLDivElement>(null);
+  useDialogFocus(frame, false);
   const closing = useRef(onClose);
   closing.current = onClose;
   useEffect(() => leaving.layer(() => closing.current()), []);
@@ -1567,7 +1569,7 @@ export function ItemViewer({
   })();
 
   return (
-    <div className={`viewer ${editing ? "editing" : ""}`} role="dialog" aria-modal="true" aria-label="항목 보기">
+    <div className={`viewer ${editing ? "editing" : ""}`} ref={frame} tabIndex={-1} role="dialog" aria-modal="true" aria-label="항목 보기">
       <div className="viewer-stage" ref={stageRef}>
         {error && <div className="error">{error}</div>}
         {item && (

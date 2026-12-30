@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { TagList } from "./Annotate";
 import { METRIC_LABEL, type Run, STAGE_LABEL, keyMetrics, metric } from "./trainTypes";
-import { Badge, STATUS_LABEL, duration, timeAgo } from "./ui";
+import { Badge, STATUS_LABEL, duration, timeAgo, openRow } from "./ui";
 
 /** Settings that are bookkeeping rather than a choice worth a column. */
 const HIDDEN_SETTINGS = new Set([
@@ -337,7 +337,7 @@ export function RunTable({
             {rows.map((run) => {
               const slot = compared.indexOf(run.id) + 1;
               return (
-                <tr key={run.id} className="clickable" onClick={() => (window.location.hash = `#/training/${run.id}`)}>
+                <tr key={run.id} {...openRow(() => (window.location.hash = `#/training/${run.id}`))}>
                   {onCompare && (
                     <td onClick={(e) => e.stopPropagation()} className="pick">
                       <label

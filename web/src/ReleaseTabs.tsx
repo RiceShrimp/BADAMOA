@@ -118,7 +118,7 @@ export function ClassesTab({
                   <td>
                     <label className="swatch-pick" title="색 바꾸기 (화면에만 쓰임)">
                       <i style={{ background: color }} />
-                      <input type="color" value={toHex(color)} onChange={(e) => void paint(c.id, e.target.value)} />
+                      <input type="color" aria-label={`${c.name} 색`} value={toHex(color)} onChange={(e) => void paint(c.id, e.target.value)} />
                     </label>
                   </td>
                   <td className="num muted">{c.id}</td>

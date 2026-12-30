@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { classColor } from "./catalogTypes";
 import { metric } from "./trainTypes";
+import { useDialogFocus } from "./ui";
 
 export interface MediaFile {
   name: string;
@@ -252,6 +253,8 @@ function Lightbox({
   images: Record<string, string>;
   drawing: Drawing;
 }) {
+  const box = useRef<HTMLDivElement>(null);
+  useDialogFocus(box, false);
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
       if (e.key === "Escape") onAt(null);
@@ -265,7 +268,7 @@ function Lightbox({
   const cell = row?.[column];
   if (!row || !isOverlay(cell)) return null;
   return (
-    <div className="overlay-lightbox" role="dialog" aria-modal="true" aria-label="예측 크게 보기" onClick={() => onAt(null)}>
+    <div className="overlay-lightbox" ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label="예측 크게 보기" onClick={() => onAt(null)}>
       <div className="overlay-lightbox-body" onClick={(e) => e.stopPropagation()}>
         {images[cell.image] ? (
           <OverlayPicture key={cell.image} cell={cell} url={images[cell.image]} drawing={drawing} large />

@@ -3,7 +3,7 @@ import { useInProject } from "./ProjectPicker";
 import { RunTable } from "./RunTable";
 import { METRIC_LABEL, type Run, type RunStatus, type TemplateParam, keyMetrics, metric } from "./trainTypes";
 
-import { Badge, Icon, Stat, duration, timeAgo, usePolling } from "./ui";
+import { Badge, Icon, Stat, duration, timeAgo, usePolling, openRow } from "./ui";
 
 export interface SweepSpec {
   values?: unknown[];
@@ -244,7 +244,7 @@ export function SweepList({ projectId }: { projectId: string }) {
           </thead>
           <tbody>
             {sweeps.map((s) => (
-              <tr key={s.id} className="clickable" onClick={() => (window.location.hash = `#/training/sweep/${s.id}`)}>
+              <tr key={s.id} {...openRow(() => (window.location.hash = `#/training/sweep/${s.id}`))}>
                 <td>
                   <strong>{s.name}</strong>
                   <div className="muted small">

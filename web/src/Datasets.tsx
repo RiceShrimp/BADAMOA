@@ -51,7 +51,7 @@ import {
   type PredictionRun,
   runName,
 } from "./catalogTypes";
-import { Badge, Icon, Modal, Stat, timeAgo, usePolling } from "./ui";
+import { Badge, Icon, Modal, Stat, timeAgo, usePolling, openRow } from "./ui";
 
 /**
  * The data screens: projects as cards (``#/datasets``), a project's datasets as cards
@@ -605,7 +605,7 @@ function ReleaseView({
             </thead>
             <tbody>
               {items?.items.map((item, i) => (
-                <tr key={item.id} onClick={() => setViewing(page * pageSize + i)} className="clickable">
+                <tr key={item.id} {...openRow(() => setViewing(page * pageSize + i))}>
                   <td className="item-thumb">
                     {item.thumb_url && (
                       <Shot

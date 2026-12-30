@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { CameIn } from "./CameIn";
 import { Pager, usePaging } from "./Pager";
 import { type Job, type JobPage, type JobType, type LogLine, type NodeInfo, api, jobName } from "./api";
-import { Badge, Icon, Modal, STATUS_LABEL, Stat, VIA_LABEL, duration, timeAgo, usePolling } from "./ui";
+import { Badge, Icon, Modal, STATUS_LABEL, Stat, VIA_LABEL, duration, timeAgo, usePolling, openRow } from "./ui";
 
 const FILTERS = ["all", "running", "queued", "succeeded", "failed", "canceled"] as const;
 type Filter = (typeof FILTERS)[number];
@@ -104,7 +104,7 @@ export function Jobs() {
               </tr>
             )}
             {data?.jobs.map((job) => (
-              <tr key={job.id} onClick={() => setSelected(job.id)} className="clickable">
+              <tr key={job.id} {...openRow(() => setSelected(job.id))}>
                 <td className="job-cell">
                   <strong>{job.label}</strong>
                   {job.subject && <span title={job.subject}> · {job.subject}</span>}
