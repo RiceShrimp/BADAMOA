@@ -50,6 +50,7 @@ from . import (
     autolabel,
     came_in,
     catalog,
+    division,
     drafts,
     embeddings,
     labeling,
@@ -601,6 +602,10 @@ def _clean_confirm(db: Session, dataset: Dataset | None, config: dict[str, Any],
     version = _version_pattern(db, dataset, config)
     if version:
         out["version"] = version
+    if wanted := config.get("divide"):  # into train · val · test as well, as the dialog does (``division``)
+        if division.clean(wanted) is None:
+            raise ServiceError(400, "나누는 비율(ratios)이나 묶음(groups)을 적으세요.")
+        out["divide"] = {k: wanted[k] for k in ("ratios", "by", "groups", "keep") if wanted.get(k) is not None}
     _note_of(config, out)
     return out
 
@@ -612,7 +617,7 @@ def _clean_mix(db: Session, dataset: Dataset | None, config: dict[str, Any], **_
             f"{dataset.name}에는 규칙으로 고른 버전이 없습니다. "
             "프로젝트 화면의 '학습 데이터 고르기'로 먼저 한 버전을 만드세요.",
         )
-    return _clean_confirm(db, dataset, config)
+    return _clean_confirm(db, dataset, {k: v for k, v in config.items() if k != "divide"})
 
 
 def _clean_train(db: Session, dataset: Dataset | None, config: dict[str, Any], **_: Any) -> dict[str, Any]:
@@ -1421,11 +1426,20 @@ def _begin(
         release = catalog.get_release(db, release_id)
         draft = drafts.draft_of(db, release.dataset_id)
         edited = drafts.edited_count(db, draft) if draft is not None else 0
-        if edited:
+        divide = c.get("divide")
+        if not edited and divide and _to_divide(db, release, divide):  # nothing fixed, but images to divide
+            version = _version_name(db, release.dataset_id, c.get("version", ""))
+            made = catalog.new_release(
+                db, owner, sources=[release.id], version=version, divide=divide, via=via,
+                note=c.get("note") or f"파이프라인 {run.name}에서 나눔",
+            )  # fmt: skip
+            refs = {"release_out": made["release_id"], "version": version, "edited": 0, "splits": made["splits"]}
+        elif edited:
             version = _version_name(db, release.dataset_id, c.get("version", ""))
             note = c.get("note") or f"파이프라인 {run.name}에서 확정"
-            made = drafts.confirm(db, owner, draft.id, version, note=note, via=via)
+            made = drafts.confirm(db, owner, draft.id, version, note=note, via=via, divide=divide)
             refs = {"release_out": draft.id, "version": version, "edited": edited, "unapproved": made["unapproved"]}
+            refs |= {"splits": made["splits"]} if divide else {}
         else:
             refs = {"edited": 0}
     elif kind == "train":
@@ -1626,9 +1640,12 @@ def _check(db: Session, owner: User, run: PipelineRun, steps: list[dict[str, Any
         changes = f"새 이미지 {new['added']:,} · 빠짐 {new['removed']:,} · 라벨 바뀜 {new['relabelled']:,}"
         return "succeeded", f"{refs['version']} · 이미지 {refs['items']:,}장 ({new['version']}과 비교: {changes}).{fixes}"
     if kind == "confirm":
-        if not refs.get("edited"):
+        if not refs.get("release_out"):
             return "succeeded", "고친 이미지가 없어 새 버전을 만들지 않음"
-        said = f"{refs['version']} 확정 · 고친 이미지 {refs['edited']:,}장"
+        said = f"{refs['version']} 확정 · 고친 이미지 {refs['edited']:,}장" if refs["edited"] else f"{refs['version']} 만듦"
+        if refs.get("splits"):
+            sides = [(s, refs["splits"].get(s)) for s in ("train", "val", "test")]
+            said += " · " + " · ".join(f"{side} {n:,}" for side, n in sides if n)
         if waiting := (refs.get("unapproved") or {}).get("images"):  # (a step begun before 0.130 does not know)
             said += f" · 그중 라벨링 묶음에서 확인이 끝나지 않은 이미지 {waiting:,}장"
         return "succeeded", said
@@ -2030,7 +2047,7 @@ def _summary(db: Session, project: Project | None, dataset: Dataset | None, step
     if kind == "mix":
         return f"원래 데이터셋의 최신 버전에서 같은 규칙으로 {_version_said(c)}"
     if kind == "confirm":
-        return f"작업 중을 새 버전으로 {_version_said(c)}"
+        return f"작업 중을 새 버전으로 {_version_said(c)}{_divide_said(c)}"
     if kind == "train":
         if c.get("attached"):
             return "따로 시작한 학습"
@@ -2053,6 +2070,20 @@ def _summary(db: Session, project: Project | None, dataset: Dataset | None, step
     if kind == "export":
         return str(c.get("format", "onnx")).upper() + where
     return ""
+
+
+def _to_divide(db: Session, release: Release, divide: dict[str, Any]) -> bool:
+    """Dividing the version this way would move an image."""
+    now = division.members_of(db, release.id)
+    return any(now[i].split != split for i, split in division.of_release(db, release, divide, groups=False).splits.items())
+
+
+def _divide_said(c: dict[str, Any]) -> str:
+    """ · 80/10/10으로 나눔"""
+    divide = c.get("divide") or {}
+    if ratios := divide.get("ratios"):
+        return f" · {'/'.join(f'{float(ratios.get(s) or 0):g}' for s in division.SPLITS)}으로 나눔"
+    return " · 정한 묶음대로 나눔" if divide.get("groups") else ""
 
 
 def _version_said(c: dict[str, Any]) -> str:

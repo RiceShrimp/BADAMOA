@@ -29,16 +29,17 @@ from . import (  # these import this module too: each uses the other only when c
     asks,
     came_in,
     checks,
+    division,
     drafts,
     frames,
     hub_storage,
     image_infos,
-    label_diff,
     labeling,
     mixes,
     qa,
     review,
     services,
+    version_diff,
 )
 from .catalog_models import (
     Batch,
@@ -804,8 +805,11 @@ def import_begin(
         .limit(1)
     )
     db.flush()
+    before = db.get(Release, base_id) if base_id else None
     release = Release(
         dataset_id=dataset.id,
+        division=dict(before.division or {}) if before is not None and before.dataset_id == dataset.id else {},
+        made={"how": ["video" if body.format == "video" else "import"]},
         version=p["version"],
         label_space_id=space.id,
         base_release_id=base_id,
@@ -1067,6 +1071,13 @@ def import_items(
     labels, splits = _carried(db, release, space, waiting, batch.name)
     if labels:
         came_in.note_carried(progress, waiting, labels)
+    # the folder says no split: the one the version before has the image in, or the group it was divided by
+    plain = {
+        items[sha].id: (items[sha].camera or "", items[sha].site or "", items[sha].rel_path or "")
+        for sha, data in incoming.items()
+        if data.split not in ("train", "val", "test") and items[sha].id not in splits
+    }
+    splits |= division.inherited(db, _before_in_dataset(db, release), plain)
     for sha, data in incoming.items():
         item = items[sha]
         history = revisions.get(item.id, [])
@@ -1152,6 +1163,12 @@ def import_items(
         progress["videos"] = [int(n) for n in chunk.videos]
     release.stats = {**stats, "import": progress}
     return {"accepted": len(incoming)}
+
+
+def _before_in_dataset(db: Session, release: Release) -> Release | None:
+    """The version of the same dataset it goes on from."""
+    base = db.get(Release, release.base_release_id) if release.base_release_id else None
+    return base if base is not None and base.dataset_id == release.dataset_id else None
 
 
 HIDDEN_LIST_SINCE = (0, 124, 0)  # nodes from here on read a folder's list of places to hide
@@ -1326,8 +1343,9 @@ def _carried(
 RECENT_IMPORTS_S = 30 * 60  # finished ones stay listed this long
 
 
-def imports(db: Session) -> list[dict[str, Any]]:
-    """Dataset imports that are queued or running, and those that ended in the last half hour."""
+def imports(db: Session, user_id: str = "") -> list[dict[str, Any]]:
+    """Dataset imports that are queued or running, and those that ended in the last half hour. ``user_id``: whose
+    screen it is (``mine``)."""
     since = utcnow() - timedelta(seconds=RECENT_IMPORTS_S)
     jobs = db.scalars(
         select(Job)
@@ -1348,6 +1366,14 @@ def imports(db: Session) -> list[dict[str, Any]]:
     targets = [j.node_id or j.target_node_id for j in jobs if j.node_id or j.target_node_id]
     nodes = {n.id: n.name for n in db.scalars(select(Node).where(Node.id.in_(targets)))}
     out = []
+    came = {  # versions that are there, by project, dataset and name
+        (project_id, name, version)
+        for project_id, name, version in db.execute(
+            select(Dataset.project_id, Dataset.name, Release.version)
+            .join(Release, Release.dataset_id == Dataset.id)
+            .where(Release.status == "ready", Release.version.in_([(j.params or {}).get("version", "") for j in jobs]))
+        )
+    }
     for job in jobs:
         params = job.params or {}
         project = db.get(Project, params.get("project_id") or "")
@@ -1413,6 +1439,9 @@ def imports(db: Session) -> list[dict[str, Any]]:
                 "started_at": iso(job.started_at),
                 "finished_at": iso(job.finished_at),
                 "error": job.error or "",
+                "mine": bool(user_id) and job.created_by == user_id,  # a failed one is told to who started it only
+                # it failed, and the same version came in since
+                "again": status == "failed" and tuple(params.get(k) for k in ("project_id", "dataset", "version")) in came,
                 # asked to stop, its server not done yet: "stop" (what it read goes) or "pause" (it stays)
                 "stopping": ("pause" if params.get("paused") else "stop")
                 if job.status in ACTIVE and job.cancel_requested
@@ -1823,8 +1852,11 @@ def list_items(
     ids: list[int] | None = None,
     page: bool = True,
     hidden: str = "",
+    versus: str = "",
 ) -> dict[str, Any]:
-    """A page of a release's items. ``hidden``: ``yes`` (only images with places to hide) or ``no``.
+    """A page of a release's items. ``versus``: another version's id: only the images that differ from it, ``changed``
+    that way (``version_diff.picked``; ``in``: images the other one has not), each with how many of its labels.
+    ``hidden``: ``yes`` (only images with places to hide) or ``no``.
     ``ids``: only these, in this order (이미지 탐색's results, opened one by one).
     ``page=False``: the whole list instead, as ``{"query": …}`` (a select of ``ReleaseItem, Item`` in the list's
     order), for a list file (``item_lists``).
@@ -1857,6 +1889,9 @@ def list_items(
             if changed not in (*drafts.KINDS, "hidden"):
                 raise ServiceError(400, "changed는 added, removed, moved, reclassed, hidden 중 하나여야 합니다.")
             query = query.where(ReleaseItem.item_id.in_(drafts.items_changed(db, draft, changed)))
+    other = get_release(db, versus) if versus else None
+    if other is not None and not edited:
+        query = query.where(ReleaseItem.item_id.in_(version_diff.picked(db, release, other, changed)))
     limit = max(1, min(limit, MAX_PAGE))
     order = [ReleaseItem.item_id]
     if ids:
@@ -1922,6 +1957,8 @@ def list_items(
     )
     fixed = drafts.edited_ids(db, draft, [item.id for _, item in rows]) if draft is not None and rows else set()
     change = drafts.change_counts(db, draft, list(fixed)) if fixed else {}
+    if other is not None and rows:
+        change = version_diff.of_items(db, other, release, [item.id for _, item in rows])
     in_set = labeling.item_states(db, label_set, [item.id for _, item in rows]) if label_set else {}
     found_each: dict[str, dict[int, dict[str, Any]]] = {}  # several checks: what each found, by image
     for kind, key in chosen:
@@ -2084,7 +2121,10 @@ def _revision_view(rev: LabelRevision, spaces: dict[str, LabelSpace], with_boxes
     return data
 
 
-def item_detail(db: Session, settings: HubSettings, release_id: str, item_id: int) -> dict[str, Any]:
+def item_detail(
+    db: Session, settings: HubSettings, release_id: str, item_id: int, versus: str = ""
+) -> dict[str, Any]:
+    """``versus``: another version, whose labels of the image come along to be laid beside this one's."""
     release = get_release(db, release_id)
     member = db.get(ReleaseItem, (release_id, item_id))
     item = db.get(Item, item_id)
@@ -2126,6 +2166,7 @@ def item_detail(db: Session, settings: HubSettings, release_id: str, item_id: in
         "image_url": media_url(settings, "item", str(item.id)) if item.location_id else None,
         "image_local": item_file(db, item) is not None,
         "edit": drafts.item_edit_view(db, release, item.id),
+        **({"versus": version_diff.of_item(db, get_release(db, versus), release, item.id)} if versus else {}),
         "revisions": [_revision_view(r, spaces, with_boxes=True) for r in revisions],
         "releases": [
             {
@@ -2174,20 +2215,7 @@ def compare(db: Session, release_id: str, other_id: str) -> dict[str, Any]:
         for name in sorted(set(boxes_a) | set(boxes_b))
     ]
     stats_a, stats_b = current.stats or {}, other.stats or {}
-    # places to hide: how many came and went on the images in both whose labels differ
-    ra, rb = LabelRevision.__table__.alias("ra"), LabelRevision.__table__.alias("rb")
-    pairs = db.execute(
-        select(ra.c.hidden, rb.c.hidden)
-        .select_from(a.join(b, both).join(ra, ra.c.id == a.c.revision_id).join(rb, rb.c.id == b.c.revision_id))
-        .where(a.c.revision_id != b.c.revision_id, (ra.c.hidden_count > 0) | (rb.c.hidden_count > 0))
-        .execution_options(yield_per=5000)
-    )
-    hiding = {"added": 0, "removed": 0, "images": 0}
-    for mine_now, theirs_then in pairs:
-        change = label_diff.places(theirs_then or [], mine_now or [])
-        hiding["added"] += change["added"]
-        hiding["removed"] += change["removed"]
-        hiding["images"] += 1 if change["added"] or change["removed"] else 0
+    changes = version_diff.between(db, other, current)  # as the work in progress's: labels, images, classes
     return {
         "release": {
             "id": current.id,
@@ -2203,7 +2231,8 @@ def compare(db: Session, release_id: str, other_id: str) -> dict[str, Any]:
             "boxes": stats_b.get("boxes", 0),
             "hidden": hidden_images(other),
         },
-        "hidden": hiding,
+        "changes": changes,
+        "hidden": changes["hidden"],
         "added": added,
         "removed": removed,
         "relabelled": relabelled,
@@ -2219,71 +2248,9 @@ def compare(db: Session, release_id: str, other_id: str) -> dict[str, Any]:
 # pick items of one or more releases (all, those matching a filter, or all but those), and
 # keep their splits or deal them out again. Nothing on the nodes changes; the images stay put.
 
-SPLIT_GROUPS = ("", "site", "camera")
-
-
-def _share(seed: str) -> float:
-    return int(hashlib.sha256(seed.encode()).hexdigest()[:8], 16) / 0x100000000
-
-
-def _split_of(item: Item, ratios: list[tuple[str, float]], group_by: str) -> str:
-    """Train, val or test for an item, decided by a hash: the same item (or group) always lands in the same split.
-
-    So a later release that adds items keeps the earlier ones where they were, and with
-    ``group_by`` every image of one camera (or site) lands together, keeping near-identical
-    frames out of both train and val.
-    """
-    group = getattr(item, group_by, "") if group_by else ""
-    point = _share(f"{group_by}:{group}") if group else _share(item.sha256)
-    edge = 0.0
-    for name, ratio in ratios:
-        edge += ratio
-        if point < edge:
-            return name
-    return ratios[-1][0]
-
-
-def _deal(items: dict[int, Item], ratios: list[tuple[str, float]], group_by: str) -> dict[int, str]:
-    """``_split_of`` for each item. Whole groups by their hash alone can leave a split without any when there are few
-    (three videos all in train): such a split gets the smallest group of the split with the most, as long as that one
-    keeps another."""
-    out = {i: _split_of(item, ratios, group_by) for i, item in items.items()}
-    if not group_by:
-        return out
-    groups: dict[str, list[int]] = {}
-    for i, item in items.items():
-        if name := getattr(item, group_by, ""):
-            groups.setdefault(name, []).append(i)
-    where = {name: out[ids[0]] for name, ids in groups.items()}
-    for wanted in ("train", "val", "test"):
-        if wanted not in dict(ratios) or wanted in out.values():
-            continue
-        held = Counter(where.values())
-        fullest = max(held, key=lambda s: (held[s], s), default="")
-        if not fullest or held[fullest] < 2:
-            break
-        name = min((n for n, s in where.items() if s == fullest), key=lambda n: (len(groups[n]), n))
-        where[name] = wanted
-        out.update(dict.fromkeys(groups[name], wanted))
-    return out
-
-
 def from_videos(release: Release | None) -> int:
     """How many of a version's images were taken from videos."""
     return int((((release.stats if release else None) or {}).get("frames") or {}).get("items") or 0)
-
-
-def _ratios(split: dict[str, Any] | None) -> list[tuple[str, float]] | None:
-    if not split:
-        return None
-    try:
-        values = [(name, float(split.get(name) or 0)) for name in ("train", "val", "test")]
-    except (TypeError, ValueError) as e:
-        raise ServiceError(400, "split 비율은 숫자여야 합니다.") from e
-    if any(v < 0 for _, v in values) or sum(v for _, v in values) <= 0:
-        raise ServiceError(400, "split 비율은 0 이상이고, 합이 0보다 커야 합니다.")
-    total = sum(v for _, v in values)
-    return [(name, v / total) for name, v in values if v > 0]
 
 
 def _class_plan(space: LabelSpace, wanted: dict[str, Any] | None) -> tuple[list[dict[str, Any]], dict[int, int]] | None:
@@ -2460,6 +2427,8 @@ def put_together(
     note: str,
     rows: list[tuple[int, str, int, str, int]],
     recipe: dict[str, Any] | None = None,
+    made: dict[str, Any] | None = None,
+    divided: dict[str, Any] | None = None,
 ) -> Release:
     """A finished version of images there already: ``rows`` are (image, split, label revision, state, labels). In the
     dataset of that name (``free_place`` said it can go in), or a new one."""
@@ -2476,6 +2445,8 @@ def put_together(
         note=note.strip(),
         status="building",
         recipe=recipe or {},
+        made=made or {},
+        division=divided or {},
         created_by=user.id,
     )
     db.add(release)
@@ -2506,15 +2477,18 @@ def new_release(
     classes: dict[str, Any] | None = None,
     dry_run: bool = False,
     via: str = "api",
+    divide: dict[str, Any] | None = None,
+    restart: bool = False,
 ) -> dict[str, Any]:
     """Make a release from the items of existing ones; ``dry_run`` only counts what it would hold.
 
     ``match`` takes the release screen's filters (split, state, class_id: one or several, site, camera, q): only
     the items matching it, or with ``exclude`` all but those. With several sources an item that is
-    in more than one keeps the split and labels of the first. ``split``: ratios such as
-    {"train": 80, "val": 10, "test": 10} to deal the items out again (otherwise they keep theirs).
-    ``group_by``: "camera" or "site" keeps each camera's (video's) or site's images in one split, "" goes image by
-    image. Not said: by video for images taken from videos, else image by image.
+    in more than one keeps the split and labels of the first. ``divide``: into train · val · test by a ratio, by hand
+    or both (``division.clean``); with ``dry_run`` the answer's ``division`` says where every group would go ({}: where
+    they are now). ``split`` and ``group_by`` are its short form: ratios such as {"train": 80, "val": 10, "test": 10}
+    to deal the items out again, "camera", "site" or "folder" to keep each of those in one split, "" image by image.
+    Not said: by video for images taken from videos, else image by image. ``restart``: ``going_on`` asks for it.
     ``classes``: {old class id: new name} to rename classes, merge them (the same new name) or
     drop them (""); the labels are rewritten as new revisions, the old versions stay as they were.
     """
@@ -2533,13 +2507,13 @@ def new_release(
             raise ServiceError(400, "클래스 목록(라벨 공간)이 다른 버전은 합칠 수 없습니다.")
         if not task_names.same(release_task(db, other), dataset_task(first_dataset)):
             raise ServiceError(400, "태스크가 다른 버전은 합칠 수 없습니다.")
-    if group_by is None:
-        group_by = "camera" if any(from_videos(r) for r in releases) else ""
-    if group_by not in SPLIT_GROUPS:
-        raise ServiceError(400, "split을 묶는 기준은 site 또는 camera입니다.")
+    if group_by not in (None, "", *division.BY):
+        raise ServiceError(400, "split을 묶는 기준은 site, camera 또는 folder입니다.")
+    if divide is None and split:
+        divide = {"ratios": split, "by": group_by}
+    wanted_split = division.clean(divide)
     old_space = db.get(LabelSpace, first.label_space_id)
     plan = _class_plan(old_space, classes)
-    ratios = _ratios(split)
     wanted = match or {}
 
     members: dict[int, ReleaseItem] = {}
@@ -2553,22 +2527,29 @@ def new_release(
             members.setdefault(row.item_id, row)
     if plan and dataset_task(first_dataset) == "classify":
         members = _without_dropped(db, members, list(plan[1]))
-    items = {}
-    if ratios:
-        ids = list(members)
-        for start in range(0, len(ids), 5000):
-            for item in db.scalars(select(Item).where(Item.id.in_(ids[start : start + 5000]))):
-                items[item.id] = item
-
-    splits = _deal(items, ratios, group_by) if ratios else {item_id: row.split for item_id, row in members.items()}
+    divided = None
+    if divide is not None:
+        held = {i: division.Member(row.split or "", row.state == "labelled") for i, row in members.items()}
+        divided = division.work_out(
+            db, project_id, held, wanted_split,
+            films=any(from_videos(r) for r in releases), last=first.division or {}, groups=dry_run,
+            look=divide.get("by"),
+        )  # fmt: skip
+    splits = divided.splits if divided is not None else {item_id: row.split for item_id, row in members.items()}
     counts: dict[str, int] = {}
     for value in splits.values():
         counts[value] = counts.get(value, 0) + 1
     summary = {"items": len(members), "splits": counts, "classes": len(plan[0] if plan else old_space.classes)}
     if dry_run:
-        return summary
+        return {**summary, **({"division": divided.view} if divided is not None else {})}
     if not members:
         raise ServiceError(400, "고른 조건에 맞는 항목이 없어 버전을 만들 수 없습니다.")
+    how = ["restart"] if restart else []
+    how += ["join"] if len(releases) > 1 else ["part"] if match else []
+    how += ["classes"] if plan else []
+    how += ["split"] if wanted_split is not None else []
+    made = {"how": how or ["copy"], "from": [r.id for r in releases]}
+    kept = divided.record if divided is not None and wanted_split is not None else dict(first.division or {})
 
     version, name = version.strip(), (dataset.strip() or first_dataset.name)
     task = dataset_task(first_dataset)
@@ -2583,7 +2564,7 @@ def new_release(
     rows = [(item_id, splits[item_id], *labels[item_id]) for item_id in members]
     release = put_together(
         db, user, project_id=project_id, name=name, version=version, task=task, space=space, base_id=first.id, note=note,
-        rows=rows,
+        rows=rows, made=made, divided=kept,
     )  # fmt: skip
     mixes.join_in(db, release, renamed=bool(plan))
     services.audit(
@@ -2596,7 +2577,7 @@ def new_release(
         version=version,
         sources=[r.id for r in releases],
         items=len(members),
-        resplit=bool(ratios),
+        resplit=wanted_split is not None,
         classes=summary["classes"] if plan else None,
     )
     return {**summary, "release_id": release.id, "dataset": name, "version": version}

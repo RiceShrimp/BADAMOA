@@ -1574,6 +1574,7 @@ def _into_version(database: Database, user_id: str, run_id: str, args: dict[str,
             base_release_id=base,
             note=f"모듈 {run.module} {run.version}의 실행 '{run.name}'으로 만듦",
             status="building",
+            made={"how": ["autolabel"]},
             stats={"module_run": run.id},  # half-made: removed when the Hub starts again
             created_by=user_id,
         )

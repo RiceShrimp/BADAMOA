@@ -19,6 +19,7 @@ from . import (
     catalog,
     checks,
     dataset_move,
+    division,
     drafts,
     frames,
     image_infos,
@@ -31,6 +32,7 @@ from . import (
     review,
     services,
     tidy,
+    versions,
 )
 from . import trash as trash_box
 from .catalog_models import Dataset, Item
@@ -249,9 +251,9 @@ def project_tree(
 
 
 @router.get("/imports")
-def imports(_: User = Depends(current_user), db: Session = Depends(db_session)) -> list[dict[str, Any]]:
+def imports(user: User = Depends(current_user), db: Session = Depends(db_session)) -> list[dict[str, Any]]:
     """Dataset imports under way and those that ended in the last half hour, with how far they got."""
-    return catalog.imports(db)
+    return catalog.imports(db, user.id)
 
 
 @router.post("/imports/{job_id}/pause")
@@ -477,6 +479,7 @@ def item_filters(
     rules: str = "",  # 검수: the box checks' thresholds, e.g. duplicate:0.9,tiny:5 (the defaults when left out)
     picks: str = "",  # 검수: several checks at once, e.g. rule:duplicate,model:extra (with suspect for a model's)
     ids: str = "",  # only these images, in this order (comma separated): 이미지 탐색's results
+    versus: str = "",  # another version's id: only the images that differ from it (changed: how; also in, out, split)
     hidden: str = "",  # yes: only images with places to hide · no: only those without
 ) -> dict[str, Any]:
     """The conditions a version's list of images is asked with: the version screen's filters and 검수's checks."""
@@ -495,6 +498,7 @@ def item_filters(
         "check": check,
         "mistake": mistake,
         "changed": changed,
+        "versus": versus,
         "let_be": let_be,
         "classes": [int(c) for c in classes.split(",") if c.strip().lstrip("-").isdigit()],
         "counting": checks.rule(conf, min_area, reclass_conf, missed_iou, box_iou, box_inside),
@@ -597,11 +601,62 @@ def item_list_file(
 def get_item(
     release_id: str,
     item_id: int,
+    versus: str = "",
     _: User = Depends(current_user),
     db: Session = Depends(db_session),
     hub: Hub = Depends(get_hub),
 ) -> dict[str, Any]:
-    return catalog.item_detail(db, hub.settings, release_id, item_id)
+    """An image with its labels; ``versus``: and those another version has for it, in this one's classes."""
+    return catalog.item_detail(db, hub.settings, release_id, item_id, versus)
+
+
+@router.get("/datasets/{dataset_id}/versions")
+def version_story(
+    dataset_id: str, _: User = Depends(current_user), db: Session = Depends(db_session)
+) -> dict[str, Any]:
+    """The dataset's versions, the newest first: how each came to be, what changed against the one before (null until it
+    is worked out: ask ``/releases/{id}/changes``), who and when, the note, the trainings and models that used it."""
+    result = versions.story(db, dataset_id)
+    db.commit()
+    return result
+
+
+class Divide(BaseModel):
+    # {"train": 80, "val": 10, "test": 10}: dealt out by these shares, by whole numbers of images
+    ratios: dict[str, float] | None = None
+    # what goes to one split as a whole: "camera" (the video, of images from videos), "site", "folder" or "" (image by
+    # image). Left out: by video for images from videos, else image by image
+    by: str | None = None
+    groups: dict[str, str] = {}  # chosen by hand: {group name: train | val | test | ""}
+    keep: bool = False  # images that have a split stay in it: only the rest is dealt out
+
+
+@router.post("/releases/{release_id}/division")
+def look_at_division(
+    release_id: str, body: Divide, _: User = Depends(current_user), db: Session = Depends(db_session)
+) -> dict[str, Any]:
+    """What dividing a version or the work in progress this way comes to; nothing is changed. With nothing asked, how
+    it is divided now and the groups there are (``kinds``, ``groups``)."""
+    release = catalog.get_release(db, release_id)
+    return division.of_release(db, release, body.model_dump(exclude_unset=True)).view
+
+
+class Restart(BaseModel):
+    version: str = ""  # the next number when left out
+    note: str = ""
+    dry_run: bool = False
+
+
+@router.post("/releases/{release_id}/restart")
+def go_on_from(
+    release_id: str, body: Restart, user: User = Depends(current_user), db: Session = Depends(db_session)
+) -> dict[str, Any]:
+    """이 버전에서 다시 시작: a new, newest version with exactly what this older one has. Every other version and the work
+    in progress stay. ``dry_run``: how it differs from the newest one, and whether the work in progress would fit."""
+    result = versions.going_on(db, user, release_id, body.version, body.note, body.dry_run, via="ui")
+    if not body.dry_run:
+        db.commit()
+    return result
 
 
 @router.get("/releases/{release_id}/compare")
@@ -622,6 +677,8 @@ class NewRelease(BaseModel):
     # "site" or "camera": one group (of images taken from videos, a video), one split; "": image by image.
     # Left out: "camera" for images taken from videos, else image by image
     group_by: str | None = None
+    # the same said in full (``Divide``): a ratio, groups chosen by hand, or both; with dry_run {} lists the groups
+    divide: dict[str, Any] | None = None
     classes: dict[str, str] | None = None  # {old class id: new name}: same name merges, "" drops
     dry_run: bool = False
 
@@ -640,6 +697,7 @@ def new_release(body: NewRelease, user: User = Depends(current_user), db: Sessio
         exclude=body.exclude,
         split=body.split,
         group_by=body.group_by,
+        divide=body.divide,
         classes=body.classes,
         dry_run=body.dry_run,
         via="ui",
@@ -953,6 +1011,12 @@ def draft_changes(release_id: str, _: User = Depends(current_user), db: Session 
     return drafts.changes(db, draft)
 
 
+@router.get("/releases/{release_id}/what-changed")
+def version_changes(release_id: str, _: User = Depends(current_user), db: Session = Depends(db_session)) -> dict:
+    """What this version changed against the one before it (the work in progress: against its base)."""
+    return versions.changes_of(db, catalog.get_release(db, release_id))
+
+
 @router.get("/releases/{release_id}/qa")
 def label_checks(
     release_id: str,
@@ -1063,6 +1127,8 @@ def revert_labels(
 class Confirm(BaseModel):
     version: str
     note: str = ""
+    # into train · val · test at once (``Divide``); {"left": true}: asked about it and left as it is; none: as it is
+    divide: dict[str, Any] | None = None
 
 
 @router.post("/releases/{release_id}/confirm")
@@ -1070,7 +1136,7 @@ def confirm_draft(
     release_id: str, body: Confirm, user: User = Depends(current_user), db: Session = Depends(db_session)
 ) -> dict[str, Any]:
     """The work in progress becomes a version."""
-    result = drafts.confirm(db, user, release_id, body.version, body.note)
+    result = drafts.confirm(db, user, release_id, body.version, body.note, divide=body.divide)
     db.commit()
     return result
 

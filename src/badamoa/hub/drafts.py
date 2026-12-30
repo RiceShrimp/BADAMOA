@@ -17,7 +17,7 @@ from typing import Any
 from sqlalchemy import and_, bindparam, delete, func, insert, literal, select, update
 from sqlalchemy.orm import Session, aliased
 
-from . import catalog, label_diff, labeling, services
+from . import catalog, division, labeling, services, version_diff
 from .catalog_models import Dataset, LabelRevision, LabelSpace, Release, ReleaseItem, RevisionClass
 from .db import iso, utcnow
 from .models import User
@@ -172,6 +172,7 @@ def _new_draft(db: Session, user: User, base: Release) -> Release:
         status="draft",
         stats={**(base.stats or {})},
         recipe=mixes.carried(base),  # made from one picked by a rule: which
+        division=dict(base.division or {}),
         created_by=user.id,
     )
     db.add(draft)
@@ -632,11 +633,45 @@ def discard(db: Session, user: User, draft_id: str, via: str = "ui") -> dict[str
     return {"discarded": edited, "latest_id": latest.id if latest else None}
 
 
-def confirm(db: Session, user: User, draft_id: str, version: str, note: str = "", via: str = "ui") -> dict[str, Any]:
-    """Make the work in progress a version: it stops changing and can be trained on."""
+def _divide(db: Session, draft: Release, divide: dict[str, Any] | None) -> int:
+    """Give the work in progress its splits; how many images got another one."""
+    if divide and divide.get("left"):  # asked, and left as they are: not asked again
+        draft.division = {**(draft.division or {}), "left": True}
+        return 0
+    if division.clean(divide) is None:
+        return 0
+    came = division.of_release(db, draft, divide, groups=False)
+    now = {i: member.split for i, member in division.members_of(db, draft.id).items()}
+    moves = [{"at": i, "side": split} for i, split in came.splits.items() if now.get(i) != split]
+    table = ReleaseItem.__table__
+    change = update(table).where(table.c.release_id == draft.id, table.c.item_id == bindparam("at"))
+    for start in range(0, len(moves), 5000):
+        db.connection().execute(change.values(split=bindparam("side")), moves[start : start + 5000])
+    db.expire_all()
+    draft.division = came.record
+    return len(moves)
+
+
+def _how(db: Session, draft: Release, edited: int, added: list[str], divided: int) -> dict[str, Any]:
+    """What this version is, for the list of versions: labels people fixed, a model's or a module's taken in …"""
+    query, mine, _ = _changed_rows(draft)
+    ids = query.with_only_columns(mine.revision_id).subquery()
+    made = select(func.count()).select_from(LabelRevision).join(ids, ids.c.revision_id == LabelRevision.id)
+    auto = db.scalar(made.where(LabelRevision.source.startswith("model:"))) or 0
+    how = [*(["labels"] if edited > auto else []), *(["autolabel"] if auto else [])]
+    how += [*(["classes"] if added else []), *(["split"] if divided else [])]
+    return {"how": how, "edited": edited, **({"auto": auto} if auto else {})}
+
+
+def confirm(
+    db: Session, user: User, draft_id: str, version: str, note: str = "", via: str = "ui",
+    divide: dict[str, Any] | None = None,
+) -> dict[str, Any]:  # fmt: skip
+    """Make the work in progress a version: it stops changing and can be trained on. ``divide``: into train · val ·
+    test at once (``division.clean``), or ``{"left": true}``: asked about it, and left as they are."""
     draft = _get_draft(db, draft_id)
     edited, added = edited_count(db, draft), added_classes(db, draft)
-    if edited == 0 and not added:
+    if edited == 0 and not added and division.clean(None if (divide or {}).get("left") else divide) is None:
         raise ServiceError(400, "고친 이미지가 없어 새 버전을 만들 수 없습니다.")
     version = version.strip()
     if not version:
@@ -649,11 +684,16 @@ def confirm(db: Session, user: User, draft_id: str, version: str, note: str = ""
         raise ServiceError(409, f"{dataset.name} {version} 버전이 이미 있습니다. 다른 이름을 쓰세요.")
     from . import mixes, review  # noqa: PLC0415  (review reads drafts)
 
+    divided = _divide(db, draft, divide)
+    if edited == 0 and not added and not divided:
+        raise ServiceError(400, "고친 이미지가 없고 split도 그대로라 새 버전을 만들 수 없습니다.")
+    draft.made = _how(db, draft, edited, added, divided)
     mixes.note_fixes(db, db.get(Release, draft.base_release_id) if draft.base_release_id else None, draft)
     draft.review = review.record(db, draft)  # 검수 kept with the version: problems before and after, who
     draft.version = version
     said = [f"클래스를 더함: {', '.join(added)}"] if added else []
     said += [f"이미지 {edited:,}장의 라벨을 고침"] if edited else []
+    said += [f"이미지 {divided:,}장의 split을 나눔"] if divided else []
     draft.note = note.strip() or " · ".join(said)
     draft.status = "ready"
     draft.created_at = utcnow()
@@ -663,7 +703,14 @@ def confirm(db: Session, user: User, draft_id: str, version: str, note: str = ""
     catalog.stamp_digest(db, draft)
     services.audit(db, user.id, via, "release.create", draft.id, version=version, edited=edited, base=draft.base_release_id)
     # images whose labeling set had not approved them yet (``labeling.unapproved``): they are in it all the same
-    return {"release_id": draft.id, "version": version, "edited": edited, "unapproved": draft.review["unapproved"]}
+    return {
+        "release_id": draft.id,
+        "version": version,
+        "edited": edited,
+        "divided": divided,  # images that got another split
+        "splits": {split or "none": s["items"] for split, s in draft.stats["splits"].items()},
+        "unapproved": draft.review["unapproved"],
+    }
 
 
 def rebase(db: Session, user: User, draft_id: str, via: str = "ui") -> dict[str, Any]:
@@ -701,6 +748,7 @@ def rebase(db: Session, user: User, draft_id: str, via: str = "ui") -> dict[str,
     from . import mixes  # noqa: PLC0415
 
     draft.base_release_id, draft.recipe = latest.id, mixes.carried(latest)
+    draft.division = dict(latest.division or {})
     if added_classes(db, draft):
         db.flush()
         _note_what_was_looked_for(db, draft, theirs)
@@ -743,91 +791,34 @@ def item_edit_view(db: Session, release: Release, item_id: int) -> dict[str, Any
 
 # ---- what the work in progress changed ------------------------------------------------
 
-KINDS = ("added", "removed", "moved", "reclassed")
+KINDS = version_diff.KINDS
 
 
-def _changed_labels(db: Session, draft: Release, item_ids: list[int] | None = None):
-    """(item id, base revision, draft revision) of the images the work in progress changed."""
-    query, mine, base = _changed_rows(draft)
-    if item_ids is not None:
-        query = query.where(mine.item_id.in_(item_ids))
-    rows = [(m.item_id, b.revision_id, m.revision_id) for m, b in db.execute(query).all()]
-    wanted = list({r for _, b, m in rows for r in (b, m)})
-    revisions: dict[int, LabelRevision] = {}
-    for start in range(0, len(wanted), 2000):
-        chunk = wanted[start : start + 2000]
-        revisions.update({r.id: r for r in db.scalars(select(LabelRevision).where(LabelRevision.id.in_(chunk)))})
-    return [(item, revisions[b], revisions[m]) for item, b, m in rows if b in revisions and m in revisions]
+def _base_of(db: Session, draft: Release) -> Release | None:
+    return db.get(Release, draft.base_release_id) if draft.base_release_id else None
 
 
 def change_counts(db: Session, draft: Release, item_ids: list[int]) -> dict[int, dict[str, int]]:
     """For a page of images: how many labels each one got added, removed, moved and reclassed."""
-    if not item_ids:
-        return {}
-    return {
-        item: {**label_diff.counts(label_diff.diff(before.boxes or [], after.boxes or [])), **_places(before, after)}
-        for item, before, after in _changed_labels(db, draft, item_ids)
-    }
-
-
-def _places(before: LabelRevision, after: LabelRevision) -> dict[str, int]:
-    """Places to hide that came or went, when any did."""
-    if not (before.hidden_count or after.hidden_count):
-        return {}
-    change = label_diff.places(before.hidden or [], after.hidden or [])
-    both = change["added"] + change["removed"]
-    return {"hidden": both} if both else {}
+    base = _base_of(db, draft)
+    return version_diff.of_items(db, base, draft, item_ids) if base is not None else {}
 
 
 def items_changed(db: Session, draft: Release, kind: str) -> list[int]:
     """The images the work in progress changed in this way (added, removed, moved or reclassed labels; ``hidden``:
     places to hide)."""
-    if kind == "hidden":
-        return [item for item, before, after in _changed_labels(db, draft) if _places(before, after)]
-    return [
-        item
-        for item, before, after in _changed_labels(db, draft)
-        if label_diff.diff(before.boxes or [], after.boxes or [])[kind]
-    ]
+    base = _base_of(db, draft)
+    return [row["item_id"] for row in version_diff.work_out(db, base, draft)[1] if row[kind]] if base is not None else []
 
 
 def changes(db: Session, draft: Release) -> dict[str, Any]:
     """What the work in progress changed against its base version, as a commit's summary would."""
-    space = db.get(LabelSpace, draft.label_space_id)
-    names = {int(c["id"]): c["name"] for c in (space.classes if space else [])}
-    boxes: Counter = Counter()
-    images: Counter = Counter()
-    reclassed: Counter = Counter()
-    states: Counter = Counter()
-    editors: Counter = Counter()
-    hiding = {"added": 0, "removed": 0, "images": 0}
-    rows = _changed_labels(db, draft)
-    for _, before, after in rows:
-        if _places(before, after):
-            change = label_diff.places(before.hidden or [], after.hidden or [])
-            hiding = {"images": hiding["images"] + 1, **{k: hiding[k] + change[k] for k in ("added", "removed")}}
-        found = label_diff.diff(before.boxes or [], after.boxes or [])
-        for kind in KINDS:
-            boxes[kind] += len(found[kind])
-            images[kind] += 1 if found[kind] else 0
-        for i, j in found["reclassed"]:
-            old, new = int(before.boxes[i][0]), int(after.boxes[j][0])
-            reclassed[(names.get(old, str(old)), names.get(new, str(new)))] += 1
-        if before.state != after.state:
-            states[(before.state, after.state)] += 1
-        if after.created_by:
-            editors[after.created_by] += 1
-    people = dict(db.execute(select(User.id, User.username).where(User.id.in_(list(editors)))).all()) if editors else {}
-    base = db.get(Release, draft.base_release_id) if draft.base_release_id else None
+    base = _base_of(db, draft)
+    found, _, records = version_diff.work_out(db, base or draft, draft)
     return {
         "release_id": draft.id,
         "base": {"id": base.id, "version": base.version} if base else None,
-        "images": len(rows),
-        "boxes": {kind: boxes[kind] for kind in KINDS},
-        "images_by_kind": {kind: images[kind] for kind in KINDS},
-        "hidden": hiding,  # places to hide that came and went, and on how many images
-        "class_changes": [{"from": a, "to": b, "count": n} for (a, b), n in reclassed.most_common(20)],
-        "states": [{"from": a, "to": b, "count": n} for (a, b), n in states.most_common()],
-        "editors": [{"name": people.get(uid, "?"), "images": n} for uid, n in editors.most_common()],
+        **found,
+        "images": records,
         "modules": by_modules(db, draft),  # what modules labelled and no person decided about
     }
