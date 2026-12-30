@@ -318,8 +318,17 @@ table.runs td.one-line {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+@media (max-width: 1280px) {
+  table.runs :is(th, td) {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+  table.runs td.one-line {
+    max-width: 130px;
+  }
+}
 table.runs td.run-cell {
-  min-width: 220px;
+  min-width: 150px;
   overflow-wrap: anywhere;
 }
 .run-model {

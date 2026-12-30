@@ -340,9 +340,9 @@ function Shell({
               <i />
               노드 {online}/{nodes?.length ?? 0} 온라인
             </a>
-            <a className="pill plain" href="#/guides/manual" title="사용 설명서 · 템플릿 가이드">
+            <a className="pill plain" href="#/guides/manual" aria-label="설명서" title="사용 설명서 · 템플릿 가이드">
               <Icon name="book" size={13} />
-              설명서
+              <span className="pill-word">설명서</span>
             </a>
             <a
               className={`pill plain ${unseen ? "new" : ""}`}

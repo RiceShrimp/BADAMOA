@@ -223,6 +223,10 @@ def test_saved_pipelines_run_on_demand_and_on_each_new_version(hub, release):  #
     assert len([r for r in hub.get(f"/api/projects/{project}/pipelines").json()["runs"] if r["release"]["id"] == v2]) == 2
     board = hub.get(f"/api/projects/{project}/pipelines").json()
     assert board["totals"]["watching"] == 2 and board["totals"]["held"] == 2
+    # with 모든 프로젝트 the same things, each with whose it is; none of a project in the trash
+    every = hub.get("/api/boards/pipelines").json()
+    assert every["totals"] == board["totals"]
+    assert {p["project"]["id"] for p in every["pipelines"]} == {r["project"]["id"] for r in every["runs"]} == {project}
     assert hub.delete(f"/api/pipelines/{watcher.json()['id']}").status_code == 200
     assert len(hub.get(f"/api/projects/{project}/pipelines").json()["pipelines"]) == 1
 

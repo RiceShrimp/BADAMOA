@@ -325,6 +325,18 @@ a.nav-item:hover {
   text-transform: none;
   white-space: nowrap;
 }
+.crumbs > strong {
+  flex: none;
+  white-space: nowrap;
+}
+/* a narrow window: the page and its project stay readable, what the menu and the hover say too gives way */
+@media (max-width: 1280px) {
+  .crumbs > span,
+  .crumbs .project-choice > .muted,
+  .topbar-right .pill-word {
+    display: none;
+  }
+}
 .crumbs .project-choice > .muted::after {
   content: none;
 }
