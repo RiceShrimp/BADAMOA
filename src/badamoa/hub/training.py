@@ -376,6 +376,8 @@ def start_run(
     nodes: list[str] | None = None,
     data_after: str = "",
     embed: bool = False,
+    preset: str = "",
+    preset_of: dict[str, Any] | None = None,
     via: str = "api",
 ) -> Run:
     """Queue a training run: this release, with this template's code, in this environment.
@@ -391,7 +393,9 @@ def start_run(
     template and the template's default environment are used. ``base_model_id``
     starts from the weights of a registered model instead of pretrained ones
     (training on with new data). ``gpu_indices`` are the GPUs it takes on the one server it trains on
-    (none: as many free ones as ``gpus`` asks, whichever they are).
+    (none: as many free ones as ``gpus`` asks, whichever they are). ``preset``: a kept set of the kind's settings
+    (``presets``, its id or name) to start from; ``params`` go over it. ``preset_of``: what a run started again says of
+    the preset it came from (which may be gone since).
     """
     release = catalog.get_release(db, release_id)
     catalog.require_ready(release)
@@ -404,6 +408,11 @@ def start_run(
     if not manifest.supports(task):
         why = f"{row.title} 템플릿은 {_tasks_text(manifest)}용이고 이 데이터셋은 {task_names.short(task)}입니다."
         raise ServiceError(400, why)
+    from_preset = dict(preset_of or {})
+    if preset:
+        from . import presets  # noqa: PLC0415  (it reads the registry)
+
+        params, from_preset = presets.applied(db, preset, row, manifest, params or {})
     try:
         settings = resolve_params(manifest, params or {})
     except TemplateError as e:
@@ -474,6 +483,7 @@ def start_run(
             **({"base_model": {"id": base.id, "name": base.name, "version": base.version}} if base else {}),
             **({"resumed_from": {"id": interrupted.id, "name": interrupted.name}} if interrupted else {}),
             **({"sweep": sweep} if sweep else {}),
+            **({"from_preset": from_preset} if from_preset else {}),
         },
         epochs=int(epochs) if isinstance(epochs, int | float) else 0,
         source_run_id=source_run_id,
@@ -568,6 +578,7 @@ def rerun(db: Session, user: User, run_id: str, via: str = "api") -> Run:
         nodes=c.get("nodes") or None,
         data_after=c.get("data_after", ""),
         embed=bool(c.get("embed")),
+        preset_of=c.get("from_preset"),
         via=via,
     )
 
@@ -635,6 +646,7 @@ def resume(db: Session, user: User, run_id: str, via: str = "api") -> Run:
         note=source.note or "",
         nodes=c.get("nodes") or None,
         data_after=c.get("data_after", ""),
+        preset_of=c.get("from_preset"),
         via=via,
     )
 

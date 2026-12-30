@@ -13,9 +13,27 @@ import shutil
 import sys
 import warnings
 from pathlib import Path
+from typing import Any
 
 import badamoa_sdk as bm
-from common import PRIMARY, device_of, input_size, measure, named, new_model, open_model, ready_to_match, start, task_of
+import mixing
+from common import (
+    IMAGE_SUFFIXES,
+    PRIMARY,
+    coco_rows,
+    device_of,
+    eval_batch_of,
+    input_size,
+    measure,
+    named,
+    new_model,
+    open_model,
+    ready_to_match,
+    shape_of,
+    start,
+    task_of,
+    truth_of,
+)
 
 
 def reporter(last: Path, primary: str):
@@ -44,16 +62,37 @@ def reporter(last: Path, primary: str):
     return Report()
 
 
-def fit(model, report, **settings) -> None:
-    """``model.train`` with our callback added: it takes none itself, but builds its trainer with this function."""
+def augmented(hp: dict[str, Any]) -> dict[str, dict[str, Any]] | None:
+    """How training pictures are changed (증강), as rfdetr takes it. None: its own, a horizontal flip."""
+    amount = {k: float(hp.get(k) or 0) for k in ("brightness", "color", "gray", "noise", "blur")}
+    flip = bool(hp.get("flip", True))
+    if not any(amount.values()):
+        return None if flip else {}
+    out: dict[str, dict[str, Any]] = {"HorizontalFlip": {"p": 0.5}} if flip else {}
+    if limit := amount["brightness"]:
+        out["RandomBrightnessContrast"] = {"brightness_limit": limit, "contrast_limit": limit, "p": 0.5}
+    if limit := amount["color"]:
+        hue = min(0.5, round(limit / 15, 4))
+        out["ColorJitter"] = {"brightness": 0.0, "contrast": 0.0, "saturation": limit, "hue": hue, "p": 0.3}
+    if share := amount["gray"]:
+        out["ToGray"] = {"p": share}
+    if share := amount["noise"]:
+        out["GaussNoise"] = {"std_range": (0.01, 0.03), "p": share}
+    if share := amount["blur"]:
+        out["GaussianBlur"] = {"blur_limit": 3, "p": share}
+    return out
+
+
+def fit(model, callbacks: list[Any], **settings) -> None:
+    """``model.train`` with our callbacks added: it takes none itself, but builds its trainer with this function."""
     import rfdetr.training as training
 
     build = training.build_trainer
 
-    def with_report(*args, extra_callbacks=(), **kwargs):
-        return build(*args, extra_callbacks=[*extra_callbacks, report], **kwargs)
+    def with_ours(*args, extra_callbacks=(), **kwargs):
+        return build(*args, extra_callbacks=[*extra_callbacks, *callbacks], **kwargs)
 
-    training.build_trainer = with_report
+    training.build_trainer = with_ours
     try:
         model.train(**settings)
     finally:
@@ -110,6 +149,31 @@ def carry_best(checkpoint: Path, written: Path, out: Path) -> tuple[Path, int]:
     return moved, since
 
 
+def forget() -> None:
+    import torch
+
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+
+def val_of(run, weights: Path, task: str, device: str, shape: tuple[int, int] | None, batch: int, workers: int):
+    """The metrics of the validation split and each class's AP, the way pictures go into this model."""
+    model = open_model(weights, device)
+    try:
+        if shape is None:
+            return measure(run, model, task, "val", batch, workers)
+        import ratio
+
+        folder = run.data_dir / "images" / "val"
+        paths = sorted(p for p in folder.iterdir() if p.suffix.lower() in IMAGE_SUFFIXES) if folder.is_dir() else []
+        detector, labels = ratio.Detector(model, shape, device, batch), run.data_dir / "labels" / "val"
+        return ratio.measure(ratio.entries_of(detector, paths, labels, truth_of), shape, run.classes)
+    finally:
+        del model
+        forget()
+
+
 def main() -> int:
     run = start()
     import rfdetr
@@ -126,19 +190,35 @@ def main() -> int:
     device, task, hp = device_of(run), task_of(run.cfg), run.config
     gpus = [torch.cuda.get_device_name(0)] if device != "cpu" else []
     warnings.filterwarnings("ignore", message=".*already been trained.*")  # said when starting from a registered model
+    pretrained, more = bool(hp.get("pretrained", True)), {"gradient_checkpointing": True} if hp.get("checkpointing") else {}
+    alpha = mixing.wanted(hp.get("wise_ft")) if task != "pose" else 1.0
+    if alpha != 1 and not pretrained and not run.init_weights:
+        why = "가중치 섞기(WiSE-FT)는 사전학습 가중치나 등록된 모델에서 시작할 때만 됩니다. 둘 중 하나를 끄세요."
+        print(why, file=sys.stderr)
+        return 2
 
+    rows = None
     if run.init_weights:  # continue from a registered model: its own kind and size, whatever the form says
-        model = open_model(run.init_weights, device)
+        model = open_model(run.init_weights, device, **more)
         print(f"등록된 모델에서 시작합니다: {type(model).__name__}", flush=True)
     else:
-        model = new_model(run, str(hp["model"]), task, bool(hp.get("pretrained", True)), device)
-    size = input_size(model, int(hp.get("imgsz") or 0))
+        rows = coco_rows(run.classes, str(hp.get("coco_classes") or "")) if pretrained and task != "pose" else None
+        model = new_model(run, str(hp["model"]), task, pretrained, device, rows, **more)
+        if rows and any(row is not None for row in rows):
+            from rfdetr.assets.coco_classes import COCO_CLASSES
+
+            pairs = [f"{n}={COCO_CLASSES[row]}" for n, row in zip(run.classes, rows, strict=True) if row is not None]
+            shown = ", ".join(pairs[:10]) + (" …" if len(pairs) > 10 else "")
+            print(f"분류층을 COCO의 같은 클래스에서 시작합니다: {shown}", flush=True)
+    size, shape = input_size(model, int(hp.get("imgsz") or 0)), shape_of(model, hp, task)
     if hp.get("imgsz") and size != hp["imgsz"]:
         print(f"이미지 크기 {hp['imgsz']}을(를) 이 모델이 받을 수 있는 {size}(으)로 맞췄습니다.", flush=True)
+    taken = f"{shape[0]}×{shape[1]} (비율 유지)" if shape else f"{size}px"
     bm.info(rfdetr=get_version() or getattr(rfdetr, "__version__", ""), torch=torch.__version__, gpus=gpus, imgsz=size)
-    print(f"{type(model).__name__} · {task} · 클래스 {len(run.classes)}개 · {size}px · 장치 {device}", flush=True)
+    print(f"{type(model).__name__} · {task} · 클래스 {len(run.classes)}개 · {taken} · 장치 {device}", flush=True)
 
     epochs, batch, workers = int(hp["epochs"]), int(hp.get("batch", 4)), int(hp.get("workers", 4))
+    eval_batch = eval_batch_of(hp, shape)
     written = run.out / "train"
     resume = run.resume_checkpoint if run.resume_checkpoint and run.resume_checkpoint.is_file() else None
     if resume:
@@ -149,9 +229,11 @@ def main() -> int:
     if task == "pose":  # its first epochs do not count for the best model: 10 by default, too many for a short run
         hp = {**hp, "extra": {"skip_best_epochs": min(10, epochs // 5), **(hp.get("extra") or {})}}
     ready_to_match(device)
+    several = bool(hp.get("multi_scale", True))
+    kept_start = mixing.keeper() if alpha != 1 else None
     fit(
         model,
-        reporter(written / "last.ckpt", PRIMARY[task]),
+        [reporter(written / "last.ckpt", PRIMARY[task]), *([kept_start] if kept_start else [])],
         **{
             "dataset_file": "yolo",
             "dataset_dir": str(run.data_dir),
@@ -168,8 +250,12 @@ def main() -> int:
             "warmup_epochs": float(hp.get("warmup_epochs", 0)),
             "lr_scheduler": "cosine" if hp.get("cos_lr") else "step",
             "use_ema": bool(hp.get("ema", True)),
-            "multi_scale": bool(hp.get("multi_scale", True)),
-            "aug_config": None if hp.get("flip", True) else {},  # None: RF-DETR's own, a horizontal flip
+            # in batches of one size when stretched to squares; each picture its own when the proportions are kept
+            "multi_scale": several if shape is None else "per-sample" if several else "off",
+            "expanded_scales": str(hp.get("scales") or "wide") != "narrow",
+            "square_resize_div_64": shape is None,
+            "eval_batch_size": eval_batch,
+            "aug_config": augmented(hp),
             "early_stopping": bool(hp.get("patience")),
             "early_stopping_patience": int(hp.get("patience") or 1),
             "seed": int(hp.get("seed", 0)),
@@ -191,10 +277,31 @@ def main() -> int:
     for other in written.glob("checkpoint_best_*.pth"):  # the same weights once more, and the runner-up
         other.unlink()
     del model
-    gc.collect()
-    if device != "cpu":
-        torch.cuda.empty_cache()
-    metrics, classes = measure(run, open_model(best, device), task, "val", batch, workers)
+    forget()
+    metrics, classes = None, []
+    if kept_start is not None:
+        trained = best.replace(run.out / "trained.pth")
+        # a class that began as none of the pretrained ones has nothing to go back to
+        new = [i for i, row in enumerate(rows) if row is None] if rows and not run.init_weights else []
+        if alpha == mixing.AUTO:
+            print(f"가중치 섞기(WiSE-FT): α {len(mixing.ALPHAS)}가지를 검증 이미지로 재서 고릅니다", flush=True)
+            tried, said = {}, {}
+            for one in mixing.ALPHAS:
+                mixed = mixing.mix(trained, kept_start.weights, one, run.out / "mixed.pth", new)
+                said[one] = val_of(run, mixed, task, device, shape, eval_batch, workers)
+                tried[one] = said[one][0].get(PRIMARY[task], 0.0)
+                print(f"  α {one:g}: {PRIMARY[task]} {tried[one]:.4f}", flush=True)
+            alpha = mixing.choose(tried)
+            bm.log_table("wise_ft", ["α", PRIMARY[task]], [[f"{a:g}", round(v, 4)] for a, v in tried.items()])
+            (run.out / "mixed.pth").unlink(missing_ok=True)
+            metrics, classes = said[alpha]
+        mixing.mix(trained, kept_start.weights, alpha, best, new)
+        trained.unlink(missing_ok=True)
+        bm.info(wise_ft=alpha)
+        print(f"학습한 가중치 {alpha:g} + 시작한 가중치 {1 - alpha:g}로 섞은 것을 모델로 등록합니다.", flush=True)
+        kept_start.weights.clear()
+    if metrics is None:
+        metrics, classes = val_of(run, best, task, device, shape, eval_batch, workers)
     print(" · ".join(f"{k} {v:.3f}" for k, v in metrics.items()), flush=True)
     if resume and resume != run.resume_checkpoint:
         resume.unlink(missing_ok=True)

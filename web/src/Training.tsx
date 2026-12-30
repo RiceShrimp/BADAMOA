@@ -1,4 +1,6 @@
 import { LineageGraph } from "./Lineage";
+import { type Preset, PresetBar, usePresets } from "./Presets";
+import { type DataPick, TrainData, combine, isCombined, usePickedData } from "./TrainData";
 import { DataAfterChoice, GpuChips, ImagesNote, PlaceGrid, PlaceRow, type PlaceServer, spaceShort } from "./ServerPlace";
 import { MediaPanel } from "./Media";
 import { SweepFields, SweepList, type SweepMethod, type SweepSpec, SweepView, type Trial, parseTrial } from "./Sweeps";
@@ -681,6 +683,7 @@ function RunView({ runId }: { runId: string }) {
   const shownSettings = run.settings.filter((s) => !s.advanced || s.changed);
   const defaultSettings = run.settings.filter((s) => s.advanced && !s.changed);
   const bestSince = Number(run.info?.best_since ?? 0); // of a run that goes on from another: the first epoch its best model may be of
+  const fromPreset = run.config.from_preset as { id: string; name: string; changed?: string[] } | undefined;
   const info = run.info as { ultralytics?: string; rfdetr?: string; torch?: string; device?: string; gpus?: string[]; packages?: string[] };
 
   return (
@@ -906,6 +909,15 @@ function RunView({ runId }: { runId: string }) {
                 <dd>{settingValue(item.value)}</dd>
               </Fragment>
             ))}
+            {fromPreset && (
+              <>
+                <dt>프리셋</dt>
+                <dd>
+                  {fromPreset.name}
+                  {(fromPreset.changed?.length ?? 0) > 0 && <span className="muted" title={fromPreset.changed?.join(", ")}> · 설정 {fromPreset.changed?.length}개를 바꿈</span>}
+                </dd>
+              </>
+            )}
             <dt>환경</dt>
             <dd>{run.environment.kind === "auto" ? "자동 설치" : run.environment.name}</dd>
             <dt>장치</dt>
@@ -1207,9 +1219,44 @@ function initialValues(template: Template | undefined): Record<string, FormValue
 }
 
 /** One input of the form a template declares in its [params]. */
-function ParamField({ spec, value, onChange }: { spec: TemplateParam; value: FormValue; onChange: (v: FormValue) => void }) {
-  const label = spec.label || spec.name;
+function ParamField({
+  spec,
+  value,
+  onChange,
+  unused = "",
+}: {
+  spec: TemplateParam;
+  value: FormValue;
+  onChange: (v: FormValue) => void;
+  unused?: string; // why no setting of this makes a difference now
+}) {
   const [typing, setTyping] = useState(false); // "직접 입력" on a list that allows other values
+  const [explained, setExplained] = useState(false);
+  const label = (
+    <span className="param-name">
+      {spec.label || spec.name}
+      {spec.help && spec.type !== "boolean" && (
+        <button
+          type="button"
+          className={`param-why ${explained ? "on" : ""}`}
+          aria-expanded={explained}
+          aria-label={`${spec.label || spec.name} 설명`}
+          onClick={(e) => {
+            e.preventDefault(); // inside the label: the input would take the click
+            setExplained(!explained);
+          }}
+        >
+          ?
+        </button>
+      )}
+    </span>
+  );
+  const about = (
+    <>
+      {explained && <span className="muted small param-help">{spec.help}</span>}
+      {unused && <span className="muted small param-help">{unused}</span>}
+    </>
+  );
   if (spec.type === "boolean") {
     // a whole row: the name, then what it does in small print under it (never squeezed into a narrow cell)
     return (
@@ -1218,6 +1265,7 @@ function ParamField({ spec, value, onChange }: { spec: TemplateParam; value: For
         <span>
           {label}
           {spec.help && <span className="muted small param-help">{spec.help}</span>}
+          {unused && <span className="muted small param-help">{unused}</span>}
         </span>
       </label>
     );
@@ -1230,6 +1278,7 @@ function ParamField({ spec, value, onChange }: { spec: TemplateParam; value: For
         {label}
         <select
           value={text}
+          disabled={Boolean(unused)}
           onChange={(e) => {
             if (e.target.value === "__custom__") setTyping(true);
             else onChange(e.target.value);
@@ -1237,11 +1286,12 @@ function ParamField({ spec, value, onChange }: { spec: TemplateParam; value: For
         >
           {listed.map((c) => (
             <option key={c} value={c}>
-              {c.replace(/\.pt$/, "")}
+              {spec.names?.[c] ?? c.replace(/\.pt$/, "")}
             </option>
           ))}
           {spec.custom && <option value={"__custom__"}>직접 입력…</option>}
         </select>
+        {about}
       </label>
     );
   }
@@ -1258,7 +1308,9 @@ function ParamField({ spec, value, onChange }: { spec: TemplateParam; value: For
         onChange={(e) => onChange(e.target.value)}
         className={numeric ? undefined : "mono"}
         autoFocus={typing}
+        disabled={Boolean(unused)}
       />
+      {about}
     </label>
   );
 }
@@ -1365,9 +1417,14 @@ export function NewRun({
   const [tree, setTree] = useState<TreeDataset[] | null>(null);
   const [templates, setTemplates] = useState<Template[] | null>(null);
   const [environments, setEnvironments] = useState<Environment[]>([]);
-  const [release, setRelease] = useState(releaseId ?? "");
+  const [picks, setPicks] = useState<DataPick[]>([]); // what it learns from (a pipeline step: nothing picked)
+  const picked = usePickedData(projectId, picks);
+  // What the rest of the form goes by: the version picked; of several the one they were put together into before, else
+  // the first (their classes are the same) until the Hub puts them together at the start.
+  const release = (isCombined(picks) ? picked.found?.release_id : undefined) ?? picks[0]?.release ?? "";
   const [templateName, setTemplateName] = useState("");
   const [values, setValues] = useState<Record<string, FormValue>>({});
+  const [presetId, setPresetId] = useState(""); // the preset the values came from ("": the kind's own)
   const [classes, setClasses] = useState<LabelClass[]>([]);
   const [releaseInfo, setReleaseInfo] = useState<ReleaseInfo | null>(null);
   const [chosen, setChosen] = useState<number[]>([]); // the classes ticked (every one when the version loads)
@@ -1389,7 +1446,7 @@ export function NewRun({
   const [drawCount, setDrawCount] = useState(Number(given.max_runs) || 10);
   const [parallel, setParallel] = useState(Number(given.parallel) || 1);
   // What the chosen version's dataset is labelled for decides the templates on offer.
-  const runTask = tree?.find((d) => d.releases.some((r) => r.id === release))?.task ?? task;
+  const runTask = tree?.find((d) => d.id === picks[0]?.dataset)?.task ?? task;
   const [goalMetric, setGoalMetric] = useState(keyMetrics(runTask)[0]);
   const [choices, setChoices] = useState<NodeChoices | null>(null);
   // the servers are picked; only a pipeline step may leave them to the version it runs on
@@ -1422,9 +1479,10 @@ export function NewRun({
   useEffect(() => {
     void api<TreeDataset[]>(`/projects/${projectId}/datasets`).then((data) => {
       setTree(data);
-      const ready = data.flatMap((d) => d.releases).filter((r) => r.status === "ready");
+      const ready = data.flatMap((d) => d.releases.filter((r) => r.status === "ready" && !r.deleted_at).map((r) => ({ dataset: d.id, release: r.id, images: "" })));
       // a pipeline step: the pipeline's dataset only (none yet: no classes to pick, the task's model kinds)
-      if (!settingsFor) setRelease((current) => (ready.some((r) => r.id === current) ? current : (ready[0]?.id ?? "")));
+      const wanted = ready.find((r) => r.release === releaseId) ?? (settingsFor ? undefined : ready[0]);
+      setPicks((current) => (current.length ? current : wanted ? [wanted] : []));
     });
     void api<Environment[]>("/environments").then(setEnvironments);
     void api<ModelInfo[]>(`/projects/${projectId}/models`).then(setModels);
@@ -1443,6 +1501,7 @@ export function NewRun({
       // a step's settings open as they were set (the model kind's own values first)
       const kept = (given.params ?? {}) as Record<string, FormValue>;
       setValues({ ...initialValues(first), ...(first?.name === wanted ? kept : {}) });
+      setPresetId(first?.name === wanted ? String(given.preset ?? "") : "");
     });
   }, [runTask, defaultTemplate]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1502,16 +1561,39 @@ export function NewRun({
     if (entry) entry[1].push(p);
     else groups.push([p.group, [p]]);
   }
+  const { presets, refresh: refreshPresets } = usePresets(template?.name ?? "", runTask);
   const pickTemplate = (name: string) => {
     setTrials([]);
     setTemplateName(name);
+    setPresetId("");
     setValues(initialValues(templates?.find((t) => t.name === name)));
     setExtra((x) => ({ ...x, environment: "", base: "" }));
   };
   const setExtraField = (key: keyof typeof extra) => (e: { target: { value: string } }) => setExtra({ ...extra, [key]: e.target.value });
   const toggleClass = (id: number) => setChosen(chosen.includes(id) ? chosen.filter((c) => c !== id) : [...chosen, id]);
+  /** The form's values for a preset (null: the kind's own). */
+  const valuesOf = (preset: Preset | null) => ({
+    ...initialValues(template),
+    ...Object.fromEntries(
+      Object.entries(preset?.params ?? {})
+        .filter(([name]) => fields.some((p) => p.name === name))
+        .map(([name, v]) => [name, typeof v === "boolean" ? v : String(v)]),
+    ),
+  });
+  const preset = presets.find((p) => p.id === presetId) ?? null;
+  const standard = valuesOf(preset);
+  const changedSettings = fields.filter((p) => String(values[p.name] ?? "") !== String(standard[p.name] ?? ""));
+  /** Why a setting makes no difference beside the others as they are ("": it does). */
+  const unusedBy = (p: TemplateParam) => {
+    const other = Object.entries(p.unused_when ?? {}).find(([name, when]) => when.map(String).includes(String(values[name] ?? "")));
+    if (!other) return "";
+    const spec = fields.find((f) => f.name === other[0]);
+    const now = values[other[0]];
+    const said = typeof now === "boolean" ? (now ? "켜져 있어" : "꺼져 있어") : `${spec?.names?.[String(now)] ?? now}(이)라`;
+    return `"${spec?.label || other[0]}"이(가) ${said} 쓰지 않습니다.`;
+  };
   const field = (p: TemplateParam) => (
-    <ParamField key={`${templateName}.${p.name}`} spec={p} value={values[p.name] ?? ""} onChange={(v) => setValues({ ...values, [p.name]: v })} />
+    <ParamField key={`${templateName}.${p.name}`} spec={p} value={values[p.name] ?? ""} unused={unusedBy(p)} onChange={(v) => setValues({ ...values, [p.name]: v })} />
   );
   const collectParams = () => {
     const params: Record<string, unknown> = {};
@@ -1553,6 +1635,7 @@ export function NewRun({
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!template) return;
+    if (!settingsFor && picks.length === 0) return;
     setBusy(true);
     setError(null);
     const params = collectParams();
@@ -1585,6 +1668,7 @@ export function NewRun({
         template: template.name,
         environment: extra.environment,
         params,
+        ...(settingsFor.kind === "train" && preset ? { preset: preset.id } : {}),
         ...gpuBody,
         classes: sentClasses,
         model_name: extra.model_name,
@@ -1607,10 +1691,12 @@ export function NewRun({
       return;
     }
     try {
+      // several datasets: put together into one version now, unless they were before
+      const trainOn = isCombined(picks) ? (await combine(projectId, picks)).release_id : release;
       if (trials.length > 0) {
         const sweep = await api<{ id: string }>("/sweeps", {
           body: {
-            release_id: release,
+            release_id: trainOn,
             template: template.id,
             environment: extra.environment,
             params,
@@ -1634,6 +1720,7 @@ export function NewRun({
         template: template.id,
         environment: extra.environment,
         params,
+        ...(preset ? { preset: preset.id } : {}),
         ...gpuBody,
         classes: sentClasses,
         name: extra.name,
@@ -1647,12 +1734,12 @@ export function NewRun({
       if (after.length > 0 || save.on) {
         // the training starts now as usual; the Hub takes the steps after it (and keeps them as a pipeline)
         const save_ = save.on ? { save: { name: save.name, trigger: save.trigger } } : {};
-        const started = await api<PipelineRunView>("/pipeline-runs", { body: { release_id: release, train: settings, after, ...save_ } });
+        const started = await api<PipelineRunView>("/pipeline-runs", { body: { release_id: trainOn, train: settings, after, ...save_ } });
         rememberFollow(follow);
         onStarted(started.train_run_id ?? "");
         return;
       }
-      const run = await api<Run>("/runs", { body: { release_id: release, ...settings } });
+      const run = await api<Run>("/runs", { body: { release_id: trainOn, ...settings } });
       rememberFollow(follow); // nothing ticked is a choice too
       onStarted(run.id);
     } catch (err) {
@@ -1684,22 +1771,7 @@ export function NewRun({
               {releaseInfo ? ` 클래스와 설정은 지금 최신 ${releaseInfo.dataset.name} ${releaseInfo.version} 기준으로 보여 줍니다.` : ""}
             </p>
           ) : (
-          <label>
-            버전
-            <select value={release} onChange={(e) => setRelease(e.target.value)} required>
-              {tree?.map((d) => (
-                <optgroup key={d.id} label={`${d.name} · ${taskLabel(d.task)}`}>
-                  {d.releases
-                    .filter((r) => r.status === "ready" && !r.deleted_at)
-                    .map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {d.name} {r.version} · {r.items.toLocaleString()}장
-                      </option>
-                    ))}
-                </optgroup>
-              ))}
-            </select>
-          </label>
+            tree && picks.length + tree.length > 0 && <TrainData tree={tree} picks={picks} onChange={setPicks} data={picked} />
           )}
           {templates && templates.length === 0 && (
             <div className="notice">
@@ -1722,6 +1794,25 @@ export function NewRun({
             </label>
           )}
           {template?.description && templates && templates.length > 1 && <p className="muted small">{template.description}</p>}
+          {template && (
+            <PresetBar
+              template={template.name}
+              task={runTask}
+              fields={fields}
+              presets={presets}
+              picked={preset?.id ?? ""}
+              params={collectParams}
+              changed={changedSettings.length > 0}
+              onPick={(p) => {
+                setPresetId(p?.id ?? "");
+                setValues(valuesOf(p));
+              }}
+              onSaved={async (p) => {
+                await refreshPresets();
+                setPresetId(p?.id ?? "");
+              }}
+            />
+          )}
           {basic.length > 0 && <div className="param-grid basic-params">{basic.map(field)}</div>}
           {releaseInfo?.draft && releaseInfo.draft.base?.id === releaseInfo.id && releaseInfo.draft.edited > 0 && (
             <div className="notice compact">
@@ -1800,7 +1891,15 @@ export function NewRun({
             <summary>
               세부 설정{" "}
               <span className="muted">
-                {advanced.length > 0 ? `(하이퍼파라미터 ${advanced.length}개 · 환경 · 클래스 — 그대로 두면 기본값)` : "(그대로 두면 자동)"}
+                {advanced.length > 0
+                  ? `(설정 ${advanced.length}개 · 환경 · 클래스 — ${
+                      changedSettings.length
+                        ? `${preset ? `"${preset.name}"` : "기본값"}에서 ${changedSettings.length}개 바꿈`
+                        : preset
+                          ? `"${preset.name}" 그대로`
+                          : "그대로 두면 기본값"
+                    })`
+                  : "(그대로 두면 자동)"}
               </span>
             </summary>
             {groups.map(([group, members]) => (
@@ -1927,7 +2026,7 @@ export function NewRun({
             <button type="button" onClick={onClose}>
               취소
             </button>
-            <button className="primary" disabled={busy || !release || !template || blocked || noClass || unpicked || Boolean(copy?.short)}>
+            <button className="primary" disabled={busy || !release || !template || blocked || noClass || unpicked || Boolean(copy?.short) || Boolean(picked.error) || picked.counting}>
               {settingsFor ? "설정 적용" : trials.length > 0 ? "탐색 시작" : "학습 시작"}
             </button>
           </div>

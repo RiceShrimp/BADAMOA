@@ -9,6 +9,8 @@ export interface TemplateParam {
   label: string;
   help: string;
   choices: unknown[];
+  names?: Record<string, string>; // what the screen calls a choice
+  unused_when?: Record<string, unknown[]>; // the code does not use it while another setting has one of these values
   custom: boolean;
   minimum: number | null;
   maximum: number | null;

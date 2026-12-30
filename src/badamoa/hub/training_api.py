@@ -20,7 +20,7 @@ from starlette.background import BackgroundTask
 
 from badamoa.core.protocol import TrainFinish, TrainReport
 
-from . import catalog, lineage, model_upload, modelops, node_data, services, sweeps, training, transfers
+from . import catalog, lineage, model_upload, modelops, node_data, presets, services, sweeps, training, transfers
 from .deps import Hub, admin_user, bearer_token, current_node, current_user, db_session, get_hub
 from .models import Node, User
 
@@ -55,6 +55,7 @@ class NewRun(BaseModel):
     nodes: list[str] = Field(default_factory=list)  # servers it may train on; empty = where the images are
     data_after: str = ""  # keep | delete: the copy a server received for it, once the run succeeded
     embed: bool = False  # the server it trains on also makes the version's image vectors (이미지 탐색)
+    preset: str = ""  # the preset the settings come from (id or name); ``params`` go over it
 
 
 class RunUpdate(BaseModel):
@@ -170,6 +171,55 @@ def check_copies(
     job = node_data.check_node(db, user, node_id, clean=body.clean, via="ui")
     db.commit()
     return {"job_id": job.id, **node_data.node_copies(db, hub.settings, services.get_node(db, node_id))}
+
+
+# ---- presets: a model kind's settings kept under a name ------------------------------------
+
+
+class NewPreset(BaseModel):
+    template: str
+    task: str = ""
+    name: str
+    params: dict[str, Any] = Field(default_factory=dict)
+    note: str = ""
+
+
+class PresetUpdate(BaseModel):
+    name: str | None = None
+    params: dict[str, Any] | None = None  # the settings in place of those it has
+    note: str | None = None
+
+
+@router.get("/training-presets")
+def list_presets(
+    template: str, task: str = "", _: User = Depends(current_user), db: Session = Depends(db_session)
+) -> list[dict[str, Any]]:
+    return presets.listed(db, template, task)
+
+
+@router.post("/training-presets")
+def new_preset(body: NewPreset, user: User = Depends(current_user), db: Session = Depends(db_session)) -> dict[str, Any]:
+    made = presets.create(db, user, body.template, body.task, body.name, body.params, body.note)
+    db.commit()
+    return presets.view(db, made)
+
+
+@router.patch("/training-presets/{preset_id}")
+def change_preset(
+    preset_id: str, body: PresetUpdate, user: User = Depends(current_user), db: Session = Depends(db_session)
+) -> dict[str, Any]:
+    preset = presets.update(db, user, preset_id, name=body.name, note=body.note, params=body.params)
+    db.commit()
+    return presets.view(db, preset)
+
+
+@router.delete("/training-presets/{preset_id}")
+def remove_preset(
+    preset_id: str, user: User = Depends(current_user), db: Session = Depends(db_session)
+) -> dict[str, bool]:
+    presets.remove(db, user, preset_id)
+    db.commit()
+    return {"ok": True}
 
 
 @router.post("/sweeps")

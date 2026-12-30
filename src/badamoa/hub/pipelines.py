@@ -66,7 +66,17 @@ from .config import HubSettings
 from .db import iso, utcnow, write_lock
 from .models import Job, Node, User
 from .services import ServiceError
-from .train_models import ModelJob, ModelVersion, Pipeline, PipelineRun, PipelineTemplate, Run, Sweep, Template
+from .train_models import (
+    ModelJob,
+    ModelVersion,
+    Pipeline,
+    PipelineRun,
+    PipelineTemplate,
+    Run,
+    Sweep,
+    Template,
+    TrainPreset,
+)
 
 log = logging.getLogger("badamoa.hub.pipelines")
 
@@ -110,7 +120,7 @@ MAX_RUNS_SHOWN = 50
 # What a training step may carry: the new-run dialog's settings, without the version (the run's own)
 TRAIN_KEYS = (
     "template", "environment", "params", "name", "model_name", "classes", "unlabelled", "val_fraction", "gpus",
-    "gpu_indices", "min_vram_mb", "base_model_id", "tags", "note", "nodes", "data_after",
+    "gpu_indices", "min_vram_mb", "base_model_id", "tags", "note", "nodes", "data_after", "preset",
 )  # fmt: skip
 SWEEP_KEYS = (
     "template", "environment", "params", "space", "method", "metric", "goal", "max_runs", "parallel", "classes",
@@ -1421,9 +1431,10 @@ def _begin(
         if again:  # the training it followed, again with the same settings
             made_run = training.rerun(db, owner, again, via=via)
         else:
-            made_run = training.start_run(
-                db, owner, release_id=release_id, via=via, **{k: v for k, v in c.items() if k in TRAIN_KEYS}
-            )
+            given = {k: v for k, v in c.items() if k in TRAIN_KEYS}
+            if given.get("preset") and db.get(TrainPreset, given["preset"]) is None:
+                del given["preset"]  # deleted since: the step has the values it gave
+            made_run = training.start_run(db, owner, release_id=release_id, via=via, **given)
         refs = {"run_id": made_run.id, "job_id": made_run.job_id}
         if _before_step(steps, index, ("train",)) is None:  # the run's training: its screen shows this run
             run.train_run_id = made_run.id

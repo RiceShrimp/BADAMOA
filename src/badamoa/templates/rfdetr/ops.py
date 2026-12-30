@@ -9,7 +9,20 @@ from pathlib import Path
 from typing import Any
 
 import badamoa_sdk as bm
-from common import IMAGE_SUFFIXES, MATCH_CONF, MAX_OUTLINE, device_of, match, measure, open_model, start, task_of, truth_of
+from common import (
+    IMAGE_SUFFIXES,
+    MATCH_CONF,
+    MAX_OUTLINE,
+    device_of,
+    eval_batch_of,
+    match,
+    measure,
+    open_model,
+    shape_of,
+    start,
+    task_of,
+    truth_of,
+)
 
 COLUMNS = ["image", "truth", "predicted", "found", "missed", "extra"]
 COLORS = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#008080", "#9a6324", "#800000", "#000075", "#f032e6"]
@@ -67,9 +80,13 @@ def rows_of(result, size: tuple[int, int], task: str, classes: int) -> list[dict
 
 
 def predict_each(model, paths: list[Path], task: str, conf: float, classes: int) -> Iterator[tuple[Path, Any, list]]:
-    """Each image, opened, with its predictions; a few at a time."""
+    """Each image, opened, with its predictions; a few at a time. ``model``: a model, or what looks at pictures with
+    their proportions kept (``ratio.Detector``)."""
     from PIL import Image, ImageOps
 
+    if hasattr(model, "rows"):
+        yield from model.rows(paths, conf)
+        return
     for at in range(0, len(paths), BATCH):
         some, pictures = paths[at : at + BATCH], []
         for path in some:
@@ -111,14 +128,20 @@ def per_image(run, model, task: str) -> None:
     print(f"틀린 것이 있는 이미지 {sum(1 for r in table if r[4] + r[5]):,}장 / {len(table):,}장", flush=True)
 
 
-def export(run, model) -> None:
+def export(run, model, shape: tuple[int, int] | None) -> None:
     if run.config.get("format", "onnx") != "onnx":
         raise SystemExit("RF-DETR은 ONNX로만 내보낼 수 있습니다. 형식을 ONNX로 고르세요.")
-    made = Path(model.export(output_dir=str(run.out / "export"), format="onnx", verbose=False))
+    more: dict[str, Any] = {"shape": shape, "dynamic_batch": True} if shape else {}
+    made = Path(model.export(output_dir=str(run.out / "export"), format="onnx", verbose=False, **more))
     exported = made.replace(run.out / "model.onnx")
     size = model.model_config.resolution
     print(f"내보낸 파일: {exported.name} ({exported.stat().st_size / 1024**2:.1f} MB)")
-    print(f"입력: 1×3×{size}×{size}, RGB를 0~1로 나눈 뒤 ImageNet 평균 · 표준편차로 정규화 (비율은 유지하지 않음)")
+    taken = "RGB를 0~1로 나눈 뒤 ImageNet 평균 · 표준편차로 정규화"
+    if shape:
+        placed = "비율을 지켜 줄이거나 키워 왼쪽 위에 놓고, 남는 오른쪽과 아래는 평균색(정규화 뒤 0)"
+        print(f"입력: 배치×3×{shape[0]}×{shape[1]}, {taken}. {placed}")
+    else:
+        print(f"입력: 1×3×{size}×{size}, {taken} (비율은 유지하지 않음)")
     bm.log_artifact(exported)
     bm.finish(file=exported.name, bytes=exported.stat().st_size)
 
@@ -176,15 +199,24 @@ def main() -> None:
     run = start()
     task, action = task_of(run.cfg), run.cfg["action"]
     model = open_model(run.weights, "cpu" if action == "export" else device_of(run))
+    shape = shape_of(model, run.train_params, task)
+    if shape and action != "export":
+        import ratio
+
+        model = ratio.Detector(model, shape, device_of(run), eval_batch_of(run.train_params, shape))
     if action == "eval":
-        metrics, classes = measure(run, model, task, run.split, int(run.train_params.get("batch") or 4), 0)
+        if shape:
+            paths, labels = images_in(run.data_dir / "images" / run.split), run.data_dir / "labels" / run.split
+            metrics, classes = ratio.measure(ratio.entries_of(model, paths, labels, truth_of), shape, run.classes)
+        else:
+            metrics, classes = measure(run, model, task, run.split, eval_batch_of(run.train_params, shape), 0)
         try:
             per_image(run, model, task)
         except Exception as e:  # the metrics stand without it
             print(f"이미지별 결과를 남기지 못했습니다: {e}", flush=True)
         bm.finish(metrics, classes=classes)
     elif action == "export":
-        export(run, model)
+        export(run, model, shape)
     elif action == "autolabel":
         autolabel(run, model, task)
     elif action == "serve":  # the model stays loaded and answers images as they come (추론)

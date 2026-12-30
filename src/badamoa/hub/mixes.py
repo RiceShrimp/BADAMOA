@@ -827,6 +827,71 @@ def again(
     )  # fmt: skip
 
 
+# ---- several versions picked for a training ----------------------------------------------------------------
+
+TOGETHER = "합친 학습 데이터"  # the dataset such versions go into
+
+
+def _place_together(db: Session, project_id: str, releases: list[Release]) -> str:
+    """The dataset they go into: one per task and list of classes (the second with a number), none of the sources."""
+    task, space = db.get(Dataset, releases[0].dataset_id).task, releases[0].label_space_id
+    sources = {r.dataset_id for r in releases}
+    for number in range(1, MAX_SOURCES):
+        name = TOGETHER if number == 1 else f"{TOGETHER} {number}"
+        found = db.scalar(select(Dataset).where(Dataset.project_id == project_id, Dataset.name == name))
+        if found is None:
+            return name
+        newest = _newest(db, found.id)
+        same = newest is not None and newest.label_space_id == space and task_names.same(found.task, task)
+        if same and found.id not in sources:
+            return name
+    raise ServiceError(409, f"{TOGETHER}을 만들 자리가 없습니다. 쓰지 않는 것을 지우세요.")
+
+
+def together(
+    db: Session, user: User, project_id: str, picks: list[dict[str, Any]], *, dry_run: bool = False, via: str = "ui"
+) -> dict[str, Any]:
+    """The versions someone picked to train on at once (``[{"release": id, "images": at most of its train}]``) as the
+    one version a training takes: whole by a rule like any other (``make``), each at the version picked. Picked before
+    in the same way, that version is used again (``again``) and none is made. A single one, whole, is itself."""
+    catalog.get_project(db, project_id)
+    if not picks:
+        raise ServiceError(400, "학습할 데이터셋을 하나 이상 고르세요.")
+    releases, sources = [], []
+    for pick in picks:
+        release = catalog.get_release(db, str((pick or {}).get("release") or ""))
+        catalog.require_ready(release)
+        dataset = db.get(Dataset, release.dataset_id)
+        if dataset.project_id != project_id:
+            raise ServiceError(400, f"{dataset.name}은(는) 이 프로젝트의 데이터셋이 아닙니다.")
+        images = _count(pick.get("images"), "최대 이미지 수")
+        releases.append(release)
+        one: dict[str, Any] = {"dataset": dataset.id, "release": release.id}
+        if images:
+            one["limits"] = {"train": {"images": images}}
+        sources.append((dataset.name, one))
+    if len(sources) == 1 and "limits" not in sources[0][1]:
+        return {"release_id": releases[0].id, "again": True, "items": None, "sources": [], "notes": []}
+    # by name: whatever order they were picked in, it is the same version
+    recipe = clean({"seed": 0, "sources": [source for _, source in sorted(sources, key=lambda one: one[0])]})
+    name = _place_together(db, project_id, releases)
+    target = db.scalar(select(Dataset).where(Dataset.project_id == project_id, Dataset.name == name))
+    if target is not None:
+        ready = select(Release).where(
+            Release.dataset_id == target.id, Release.status == "ready", Release.deleted_at.is_(None)
+        )
+        for made in db.scalars(ready.order_by(Release.created_at.desc())):
+            if made.recipe and not made.recipe.get("from") and rule_of(made) == recipe:
+                said = made.recipe.get("made") or {}
+                return {
+                    "release_id": made.id, "again": True, "dataset": name, "version": made.version,
+                    "sources": said.get("sources") or [], "notes": [],
+                    "items": db.scalar(select(func.count()).where(ReleaseItem.release_id == made.id)),
+                }  # fmt: skip
+    version = catalog.next_version(db, target.id) if target is not None else "v1"
+    return {"again": False, **make(db, user, project_id, recipe, dataset=name, version=version, dry_run=dry_run, via=via)}
+
+
 # ---- versions made of one of those ------------------------------------------------------------------------
 
 

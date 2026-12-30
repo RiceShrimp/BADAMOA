@@ -51,6 +51,22 @@ class Template(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
+class TrainPreset(Base):
+    """A model kind's settings kept under a name, Hub-wide (``presets``): only those that are not the kind's default."""
+
+    __tablename__ = "train_presets"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    template: Mapped[str] = mapped_column(String(64), index=True)  # the kind's name: its versions come and go
+    task: Mapped[str] = mapped_column(String(64), default="detect")
+    name: Mapped[str] = mapped_column(String(160))
+    note: Mapped[str] = mapped_column(Text, default="")
+    params: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class Package(Base):
     """An in-house wheel the servers install from the Hub (EXTENSION_PLAN 7.3): uv finds it like one on an index."""
 

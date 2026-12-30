@@ -622,6 +622,23 @@ def new_mix(
     return result
 
 
+class Together(BaseModel):
+    picks: list[dict[str, Any]]  # [{"release": a version's id, "images": at most this many of its train (none: all)}]
+    dry_run: bool = False
+
+
+@router.post("/projects/{project_id}/training-data")
+def training_data(
+    project_id: str, body: Together, user: User = Depends(current_user), db: Session = Depends(db_session)
+) -> dict[str, Any]:
+    """Several versions to train on at once, as the one version a training takes (``release_id``): made by a rule, or
+    the one there is when the same were picked before. With ``dry_run`` what it would be."""
+    result = mixes.together(db, user, project_id, body.picks, dry_run=body.dry_run)
+    if not body.dry_run:
+        db.commit()
+    return result
+
+
 class MixAgain(BaseModel):
     version: str = ""
     note: str = ""

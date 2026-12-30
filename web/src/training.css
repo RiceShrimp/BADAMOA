@@ -370,7 +370,7 @@ table.runs td.right {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0 10px;
-  align-items: end;
+  align-items: start;
 }
 .param-grid .check {
   grid-column: 1 / -1;
@@ -1680,4 +1680,167 @@ label.check {
 }
 .place-body > .node-pick {
   margin: 0;
+}
+
+/* ---- 새 학습: one version or several datasets, a kind's presets, and what a setting is for ---- */
+.train-data {
+  margin-bottom: 12px;
+}
+.train-data > label {
+  margin-bottom: 2px;
+}
+.train-data-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.train-data-title {
+  flex: 1 0 auto;
+  font-size: 13px;
+  font-weight: 600;
+}
+.train-data-title .muted {
+  font-weight: 400;
+}
+.train-data-head input[type="search"] {
+  flex: 0 1 180px;
+  width: 180px;
+  min-width: 0;
+  margin: 0;
+  padding: 5px 9px;
+}
+.train-data-head .link {
+  flex: none;
+}
+.train-data-list {
+  max-height: 228px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.train-data-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 190px) 92px;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 3px 10px;
+}
+.train-data-row + .train-data-row {
+  border-top: 1px solid var(--border);
+}
+.train-data-row.on {
+  background: var(--surface-2);
+}
+.train-data-row.off {
+  opacity: 0.55;
+}
+.train-data-row .check {
+  min-width: 0;
+  margin: 0;
+}
+.train-data-row .check span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.train-data-row > select,
+.train-data-row > input[type="number"] {
+  width: 100%;
+  margin: 0;
+  padding: 4px 8px;
+}
+.train-data-row > .small {
+  grid-column: 2 / -1;
+}
+.train-data-none {
+  padding: 12px;
+}
+.train-data-sum {
+  margin-top: 6px;
+}
+.err-text {
+  color: var(--bad);
+}
+.preset-bar {
+  margin-bottom: 12px;
+}
+.preset-label {
+  margin-bottom: 5px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.preset-about {
+  display: grid;
+  gap: 3px;
+  margin-top: 7px;
+}
+.preset-differs {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.preset-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.preset-actions .link {
+  padding-left: 0;
+  padding-right: 0;
+}
+.preset-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.preset-form input {
+  flex: 1 1 160px;
+  width: auto;
+  margin: 0;
+}
+.param-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.param-why {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 50%;
+  border-color: var(--border-strong);
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+}
+.param-why.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.param-grid > label > .param-help {
+  margin: 4px 0 8px;
+  font-weight: 400;
+}
+@media (max-width: 640px) {
+  .train-data-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .train-data-row .check {
+    grid-column: 1 / -1;
+  }
 }

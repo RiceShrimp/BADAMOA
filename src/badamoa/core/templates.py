@@ -99,6 +99,7 @@ class TaskOverride(BaseModel):
 
     default: Any = None
     choices: list[Any] | None = None
+    names: dict[str, str] | None = None
     label: str | None = None
     help: str | None = None
 
@@ -109,6 +110,7 @@ class ParamSpec(BaseModel):
     label: str = ""
     help: str = ""
     choices: list[Any] = Field(default_factory=list)
+    names: dict[str, str] = Field(default_factory=dict)  # what the screen calls a choice: ``{ auto = "자동" }``
     custom: bool = False  # with choices: also allow a value typed by hand
     minimum: float | None = None
     maximum: float | None = None
@@ -249,7 +251,7 @@ class TemplateManifest(BaseModel):
 # ---- settings declared in the code itself (``badamoa_sdk.params(...)``) ---------------
 
 _DECLARATIONS = {"choice": "string", "text": "string", "integer": "integer", "number": "number", "boolean": "boolean"}
-_OPTIONS = {"label", "help", "group", "advanced", "custom", "unused_when"}
+_OPTIONS = {"label", "help", "group", "advanced", "names", "custom", "unused_when"}
 
 
 def entry_script(command: str) -> str:
@@ -379,6 +381,10 @@ def parse_manifest(text: str, code: str | None = None) -> TemplateManifest:
             raise TemplateError(f"설정 이름 {name}은 MOA가 쓰는 이름이라 사용할 수 없습니다.")
         if spec.type not in PARAM_TYPES:
             raise TemplateError(f"설정 {name}의 type은 {', '.join(PARAM_TYPES)} 중 하나여야 합니다.")
+        for one in (spec, *spec.by_task.values()):
+            strange = set(one.names or {}) - {str(c) for c in (one.choices or spec.choices)}
+            if strange:
+                raise TemplateError(f"설정 {name}: names에 choices에 없는 값이 있습니다: {', '.join(sorted(strange))}")
         _check_param_tasks(manifest, name, spec)
     for task in manifest.trains():  # each task's defaults, with what changes for it
         for name, spec in manifest.for_task(task).params.items():

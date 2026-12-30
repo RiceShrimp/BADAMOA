@@ -38,6 +38,7 @@ from . import (
     mixes,
     node_data,
     pipelines,
+    presets,
     qa,
     registry,
     resources,
@@ -819,6 +820,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         note: str = "",
         nodes: list[str] | None = None,
         data_after: str = "",
+        preset: str = "",
     ) -> dict[str, Any]:
         """릴리스로 학습을 시작합니다. 학습은 그 릴리스의 이미지가 있는 노드에서 실행됩니다.
 
@@ -833,6 +835,8 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
 
         template: 모델 템플릿 이름(list_model_templates로 확인, 비우면 프로젝트 기본값 — 보통 yolo).
         params: 그 템플릿의 설정. yolo라면 {"model": "yolo11n.pt", "epochs": 50, "imgsz": 640, "batch": 16}.
+        preset: 저장해 둔 설정의 이름이나 id(list_training_presets). 그 값에서 시작하고 params에 적은 것만 바꿉니다.
+        여러 데이터셋으로 학습하려면 먼저 combine_for_training으로 릴리스 하나를 받아 release_id에 넣으세요.
         environment: 등록된 환경 이름(비우면 템플릿의 기본 환경, 없으면 자동 설치).
         classes: 학습할 클래스 id(비우면 전체). unlabelled: 라벨 안 된 이미지를 exclude(제외) 또는 background(배경).
         gpus: 쓸 GPU 수(비우면 노드에 GPU가 있을 때 1, 0이면 CPU). GPU가 모두 사용 중이면 대기합니다.
@@ -857,10 +861,46 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
                 note=note,
                 nodes=nodes,
                 data_after=data_after,
+                preset=preset,
                 via="mcp",
             )
             db.flush()
             return training.run_view(db, hub.settings, run)
+
+    @mcp.tool(title="학습 프리셋 목록", annotations=READ_ONLY)
+    @guarded
+    def list_training_presets(template: str, ctx: Context, task: str = "") -> list[dict[str, Any]]:
+        """모델 종류(template 이름)에 저장해 둔 설정들: 이름, 기본값과 다른 설정(params), 메모, 만든 사람."""
+        user_of(ctx)
+        with hub.db.session() as db:
+            return presets.listed(db, template, task)
+
+    @mcp.tool(title="학습 프리셋 저장", annotations=WRITE)
+    @guarded
+    def save_training_preset(
+        template: str, name: str, params: dict[str, Any], ctx: Context, task: str = "", note: str = "", preset_id: str = ""
+    ) -> dict[str, Any]:
+        """모델 종류의 설정을 이름을 붙여 저장합니다. 기본값과 같은 것은 빼고 저장합니다. preset_id를 주면 그 프리셋을
+        이 이름 · 설정 · 메모로 바꿉니다(만든 사람이나 관리자만). 사용자가 원할 때만 바꾸세요."""
+        user = user_of(ctx)
+        with hub.db.session() as db:
+            if preset_id:
+                made = presets.update(db, user, preset_id, name=name, params=params, note=note, via="mcp")
+            else:
+                made = presets.create(db, user, template, task, name, params, note, via="mcp")
+            return presets.view(db, made)
+
+    @mcp.tool(title="학습할 데이터셋 합치기", annotations=WRITE)
+    @guarded
+    def combine_for_training(
+        project_id: str, picks: list[dict[str, Any]], ctx: Context, dry_run: bool = False
+    ) -> dict[str, Any]:
+        """여러 릴리스를 한꺼번에 학습할 릴리스 하나로 합칩니다(release_id). 이미지는 복사하지 않습니다.
+        picks: [{"release": 릴리스 id, "images": train 최대 장수(비우면 모두)}]. 같은 조합을 전에 합쳤으면 그것을 그대로
+        씁니다(again=true). test는 넣지 않습니다. 카메라마다 한도 등 더 자세한 규칙은 mix_datasets를 쓰세요."""
+        user = user_of(ctx)
+        with hub.db.session() as db:
+            return mixes.together(db, user, project_id, picks, dry_run=dry_run, via="mcp")
 
     @mcp.tool(title="모델 템플릿 목록", annotations=READ_ONLY)
     @guarded

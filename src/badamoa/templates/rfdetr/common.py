@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import hashlib
 import io
 import math
 import os
@@ -50,6 +51,7 @@ NAMES = {
     "keypoint_mAR": "pose_mar",
 }
 PRIMARY = {"detect": "map50_95", "segment": "mask_map50_95", "pose": "pose_map50_95"}
+NEVER = 0  # the row of the pretrained class head that stands for no class: no picture was ever taught as it
 MATCH_CONF = 0.25  # predictions an evaluation compares with the labels, image by image
 MAX_OUTLINE = 200  # points kept of one predicted outline
 
@@ -112,14 +114,63 @@ def points_of(run) -> list[int]:
     return [int(shape[0])] * len(run.classes)
 
 
-def new_model(run, name: str, task: str, pretrained: bool, device: str):
-    """An RF-DETR of the form's ``name``, with COCO weights (downloaded once) or random ones."""
+def coco_rows(names: list[str], said: str) -> list[int | None]:
+    """For each class the COCO class it starts as: the one of the same name, or as the form says (``vehicle=car``)."""
+    from rfdetr.assets.coco_classes import COCO_CLASSES
+
+    known = {name.lower(): index for index, name in COCO_CLASSES.items()}
+    pairs = {}
+    for part in filter(None, (p.strip() for p in (said or "").split(","))):
+        ours, _, theirs = (v.strip() for v in part.partition("="))
+        if ours.lower() not in {n.lower() for n in names}:
+            raise SystemExit(f"분류층 시작: 이 데이터셋에 없는 클래스입니다: {ours}. 있는 클래스: {', '.join(names)}")
+        if theirs.lower() not in known:
+            given = theirs or "(비어 있음)"
+            raise SystemExit(f"분류층 시작: COCO에 없는 클래스입니다: {given}. 예: vehicle=car, man=person")
+        pairs[ours.lower()] = known[theirs.lower()]
+    return [pairs.get(n.lower(), known.get(n.lower())) for n in names]
+
+
+def pretrained_with(run, kind, rows: list[int | None]) -> Path:
+    """The COCO weights with the class head made of the rows our classes start as, kept between runs. (rfdetr's own way
+    takes the first rows, whatever they stand for.)"""
+    import rfdetr
+    import torch
+
+    order = [NEVER if row is None else row for row in rows] + [NEVER]
+    source_name = Path(kind._model_config_class().pretrain_weights)
+    which = hashlib.sha256(repr(order).encode()).hexdigest()[:12]  # (of 80 classes the rows make no file name)
+    out = run.cache / f"rfdetr-head-{source_name.stem}-{which}.pth"
+    if out.is_file():
+        return out
+    model = kind()  # the whole head; downloads the weights when they are not here
+    source = source_name if source_name.is_file() else Path(os.environ["RF_HOME"]) / source_name
+    net = model.model.model
+    net.reorder_detection_head(order)
+    names = ("class_embed.", "transformer.enc_out_class_embed.")
+    head = {k: v.detach().cpu().clone() for k, v in net.state_dict().items() if k.startswith(names)}
+    ready = torch.load(source, map_location="cpu", weights_only=False)
+    ready["model"].update(head)
+    partial = out.with_suffix(f".{os.getpid()}.part")
+    about = {"source": source.name, "order": order, "rfdetr": getattr(rfdetr, "__version__", "")}
+    torch.save({"model": ready["model"], "args": ready.get("args"), "head": about}, partial)
+    os.replace(partial, out)
+    del model, net
+    return out
+
+
+def new_model(run, name: str, task: str, pretrained: bool, device: str, rows: list[int | None] | None = None, **more: Any):
+    """An RF-DETR of the form's ``name``, with COCO weights (downloaded once) or random ones. ``rows``: the COCO class
+    each of ours starts as."""
     import rfdetr
 
     known = MODELS[task]
     if name not in known:
         raise SystemExit(f"모델 {name}은(는) 이 태스크에 쓸 수 없습니다. 쓸 수 있는 모델: {', '.join(known)}")
     options: dict[str, Any] = {} if pretrained else {"pretrain_weights": None}
+    if pretrained and rows and any(row is not None for row in rows):
+        options["pretrain_weights"] = str(pretrained_with(run, getattr(rfdetr, known[name]), rows))
+    options |= more
     if task == "pose":
         # The pretrained weights hold the person in class 1 (0 is "nothing"), a dataset in class 0. Left to itself,
         # rfdetr 1.13 keeps that order for 17 points: no class of the data has keypoints then, and none are learned.
@@ -127,21 +178,35 @@ def new_model(run, name: str, task: str, pretrained: bool, device: str):
     return getattr(rfdetr, known[name])(device=device, **options)
 
 
-def open_model(weights: Path, device: str):
+def open_model(weights: Path, device: str, **more: Any):
     """A trained RF-DETR: its size, classes and keypoints are in the file. ``trust_checkpoint``: these files are
     BADAMOA's own (written by ``train.py`` and kept by the Hub), not something downloaded."""
     import rfdetr
 
-    return rfdetr.RFDETR.from_checkpoint(str(weights), trust_checkpoint=True, device=device)
+    return rfdetr.RFDETR.from_checkpoint(str(weights), trust_checkpoint=True, device=device, **more)
 
 
-def input_size(model, wanted: int) -> int:
+def input_size(model, wanted: float) -> int:
     """The nearest size the model can take: a multiple of its patch size × windows (0: the size it was made for)."""
     config = model.model_config
     if not wanted:
         return int(config.resolution)
     step = int(config.patch_size) * int(config.num_windows)
     return max(2, round(wanted / step)) * step
+
+
+def shape_of(model, params: dict[str, Any], task: str) -> tuple[int, int] | None:
+    """비율 유지: the height and width pictures go in at (16:9 when no width is given). None: a square."""
+    if task != "detect" or not params.get("keep_ratio"):
+        return None
+    height = input_size(model, int(params.get("imgsz") or 0))
+    return height, input_size(model, int(params.get("width") or 0) or height * 16 / 9)
+
+
+def eval_batch_of(params: dict[str, Any], shape: tuple[int, int] | None) -> int:
+    """How many pictures are measured at a time: the same at the end of a training and in every evaluation after it.
+    (rfdetr calculates in a fast, less exact way whose last digits depend on it.)"""
+    return int(params.get("eval_batch") or 0) or (8 if shape else int(params.get("batch") or 4))
 
 
 def named(metrics: dict[str, Any]) -> dict[str, float]:
