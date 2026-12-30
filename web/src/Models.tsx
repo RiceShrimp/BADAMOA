@@ -206,7 +206,7 @@ function ModelList({
                   ))}{" "}
                   <TagList tags={m.tags} />
                   <div className="muted small">
-                    {m.arch} · {m.class_count}개 클래스 · {m.imgsz}px
+                    {m.arch} · {m.class_count}개 클래스 · {m.input || `${m.imgsz}px`}
                   </div>
                   {m.note && <div className="note-line">{m.note}</div>}
                 </td>
@@ -306,10 +306,10 @@ function CompareModels({ ids, onClose }: { ids: string[]; onClose: () => void })
           <tr>
             <td>구조 · epoch · 이미지 크기</td>
             <td className="right">
-              {a.arch} · {String(a.config.epochs ?? "–")} · {a.imgsz || "–"}
+              {a.arch} · {String(a.config.epochs ?? "–")} · {a.input || a.imgsz || "–"}
             </td>
             <td className="right">
-              {b.arch} · {String(b.config.epochs ?? "–")} · {b.imgsz || "–"}
+              {b.arch} · {String(b.config.epochs ?? "–")} · {b.input || b.imgsz || "–"}
             </td>
             <td />
           </tr>
@@ -487,7 +487,7 @@ function ModelView({ modelId, isAdmin }: { modelId: string; isAdmin: boolean }) 
                 올린 모델
               </span>
             )}{" "}
-            {model.arch} · {taskLabel(model.task)} · 클래스 {model.class_count}개 · 입력 {model.imgsz}px · {timeAgo(model.created_at)}{" "}
+            {model.arch} · {taskLabel(model.task)} · 클래스 {model.class_count}개 · 입력 {model.input || `${model.imgsz}px`} · {timeAgo(model.created_at)}{" "}
             {model.source === "upload" ? "올림" : "등록"}
           </p>
         </div>

@@ -1,6 +1,6 @@
 name = "rfdetr"
 title = "RF-DETR"
-version = "3"
+version = "4"
 description = "Roboflow RF-DETR: 객체 검출(Nano · Small · Medium · Large) · 인스턴스 분할 · 키포인트. 데이터셋의 태스크에 맞춰 학습합니다."
 # One library, one environment: the task of each run is its dataset's (the code reads it from its config).
 # Each task reads its own format: detect yolo · segment yolo-seg · pose yolo-pose.
@@ -58,42 +58,59 @@ minimum = 1
 maximum = 100000
 
 # ---- 세부 설정: 입력 ----
+[params.keep_ratio]
+type = "boolean"
+label = "이미지 넣는 방법"
+default = false
+names = { false = "정사각형으로 늘려 넣기", true = "비율 그대로 넣기" }
+advanced = true
+group = "입력"
+tasks = ["detect"]
+help = "정사각형으로 늘려 넣기가 RF-DETR의 원래 방식입니다. 비율 그대로 넣기는 이미지를 찌그러뜨리지 않고 남는 곳을 채웁니다. 가로나 세로로 긴 이미지, 작은 물체가 많은 데이터에 좋고, 크기를 키운 만큼 GPU 메모리를 더 씁니다."
+
 [params.imgsz]
 type = "integer"
-label = "이미지 크기"
+label = "크기"
 default = 0
+names = { "0" = "자동" }
 minimum = 0
 maximum = 2048
 advanced = true
 group = "입력"
-help = "0이면 모델의 원래 크기입니다: nano 384 · small 512 · medium 576 · large 704. 다른 값은 32의 배수로 맞춥니다. 비율 유지를 켜면 이것이 입력의 높이입니다."
+only_when = { keep_ratio = [false] }
+help = "이 크기의 정사각형으로 넣습니다. 비우면 모델의 원래 크기입니다: nano 384 · small 512 · medium 576 · large 704. 다른 값은 32의 배수로 맞춥니다."
 
 [params.imgsz.by_task.segment]
-help = "0이면 모델의 원래 크기입니다: nano 312 · small 384 · medium 432 · large 504 · xlarge 624 · 2xlarge 768. 다른 값은 24(nano는 12)의 배수로 맞춥니다."
+help = "이 크기의 정사각형으로 넣습니다. 비우면 모델의 원래 크기입니다: nano 312 · small 384 · medium 432 · large 504 · xlarge 624 · 2xlarge 768. 다른 값은 24(nano는 12)의 배수로 맞춥니다."
 
 [params.imgsz.by_task.pose]
-help = "0이면 모델의 원래 크기(576)입니다. 다른 값은 24의 배수로 맞춥니다."
+help = "이 크기의 정사각형으로 넣습니다. 비우면 모델의 원래 크기(576)입니다. 다른 값은 24의 배수로 맞춥니다."
 
 [params.width]
 type = "integer"
-label = "입력 너비"
+label = "너비"
 default = 0
+names = { "0" = "자동" }
 minimum = 0
 maximum = 4096
 advanced = true
 group = "입력"
 tasks = ["detect"]
-unused_when = { keep_ratio = [false] }
-help = "비율 유지를 켰을 때의 너비입니다. 0이면 높이의 16:9입니다(576이면 1024). 32의 배수로 맞춥니다."
+only_when = { keep_ratio = [true] }
+help = "이미지를 이 너비와 높이 안에 비율대로 넣습니다. 둘 다 비우면 짧은 쪽은 모델의 원래 크기, 긴 쪽은 학습 이미지의 비율로 정합니다. 32의 배수로 맞춥니다."
 
-[params.keep_ratio]
-type = "boolean"
-label = "비율 유지"
-default = false
+[params.height]
+type = "integer"
+label = "높이"
+default = 0
+names = { "0" = "자동" }
+minimum = 0
+maximum = 4096
 advanced = true
 group = "입력"
 tasks = ["detect"]
-help = "끄면 이미지를 정사각형으로 늘려 넣습니다(RF-DETR의 원래 방식). 켜면 비율을 지키고 남는 곳을 채웁니다. 가로로 넓은 CCTV 화면의 작은 물체에 좋고, 그만큼 GPU 메모리를 더 씁니다."
+only_when = { keep_ratio = [true] }
+help = "한쪽만 적으면 다른 쪽은 학습 이미지의 비율로 정합니다. 32의 배수로 맞춥니다."
 
 # ---- 세부 설정: 학습 ----
 [params.batch]
@@ -120,11 +137,12 @@ help = "이만큼의 배치를 모아 한 번 배웁니다. 배치 × 이 값이
 type = "integer"
 label = "검증 배치"
 default = 0
+names = { "0" = "자동" }
 minimum = 0
 maximum = 1024
 advanced = true
 group = "학습"
-help = "0이면 자동입니다(배치와 같게, 비율 유지는 8). 검증은 메모리를 덜 써서 더 크게 잡을 수 있습니다. 평가할 때도 이 값을 씁니다."
+help = "비우면 자동입니다(정사각형은 배치와 같게, 비율 그대로는 8). 검증은 메모리를 덜 써서 더 크게 잡을 수 있습니다. 평가할 때도 이 값을 씁니다."
 
 [params.workers]
 type = "integer"
@@ -139,10 +157,11 @@ group = "학습"
 type = "integer"
 label = "조기 종료 (epoch)"
 default = 0
+names = { "0" = "끝까지 학습" }
 minimum = 0
 advanced = true
 group = "학습"
-help = "이만큼의 epoch 동안 나아지지 않으면 멈춥니다. 0이면 끝까지 학습합니다."
+help = "이만큼의 epoch 동안 나아지지 않으면 멈춥니다. 비우면 끝까지 학습합니다."
 
 [params.seed]
 type = "integer"
@@ -167,7 +186,7 @@ default = ""
 advanced = true
 group = "학습"
 tasks = ["detect", "segment"]
-help = "사전학습 모델이 이미 아는 COCO 클래스에서 시작하면 더 빨리 배웁니다. 이름이 같은 클래스(car, person 등)는 적지 않아도 됩니다. 이름이 다르면 vehicle=car, man=person처럼 적으세요."
+help = "사전학습 모델이 이미 아는 COCO 클래스에서 시작하면 더 빨리 배웁니다. 이름이 같은 클래스(person, dog, chair 등)는 적지 않아도 됩니다. 이름이 다르면 man=person, sofa=couch처럼 적으세요."
 
 [params.checkpointing]
 type = "boolean"
@@ -236,7 +255,7 @@ custom = true
 advanced = true
 group = "사전학습 가중치와 섞기 (WiSE-FT)"
 tasks = ["detect", "segment"]
-help = "학습이 끝나면 학습한 가중치와 시작할 때의 가중치를 평균합니다(학습한 것 × α + 시작 × (1 − α)). 사전학습이 알던 것이 남아 처음 보는 장소에서 덜 흔들립니다. 0.8이면 학습한 것 80%입니다. 자동은 α 여섯 가지를 val로 재서 고르는데, val이 학습 데이터와 비슷한 장소면 1에 가까운 값을 고르기 쉽습니다."
+help = "학습이 끝나면 학습한 가중치와 시작할 때의 가중치를 평균합니다(학습한 것 × α + 시작 × (1 − α)). 사전학습이 알던 것이 남아, 학습 데이터와 다른 이미지에서 덜 흔들립니다. 0.8이면 학습한 것 80%입니다. 자동은 α 여섯 가지를 val로 재서 고르는데, val이 학습 데이터와 아주 비슷하면 1에 가까운 값을 고르기 쉽습니다."
 names = { "1" = "섞지 않음", "0.9" = "α 0.9 (학습한 것 90%)", "0.8" = "α 0.8", "0.7" = "α 0.7", "0.6" = "α 0.6", "0.5" = "α 0.5 (반반)", auto = "자동 (val로 고름)" }
 
 # ---- 세부 설정: 증강 ----
@@ -247,10 +266,10 @@ label = "크기 범위"
 default = "wide"
 choices = ["wide", "narrow"]
 names = { wide = "넓게", narrow = "좁게" }
-unused_when = { multi_scale = [false] }
+only_when = { multi_scale = [true] }
 advanced = true
 group = "증강 (학습할 때 이미지를 조금씩 바꿈)"
-help = "여러 크기로 학습할 때 얼마나 줄이고 키울지입니다. 576이면 넓게는 416~736, 좁게는 480~672쯤입니다."
+help = "얼마나 줄이고 키울지입니다. 576이면 넓게는 416~736, 좁게는 480~672쯤입니다."
 
 [params.brightness]
 type = "number"
@@ -260,7 +279,7 @@ minimum = 0
 maximum = 1
 advanced = true
 group = "증강 (학습할 때 이미지를 조금씩 바꿈)"
-help = "절반의 이미지에서 밝기와 대비를 이만큼까지 바꿉니다. 0.25면 ±25%, 0이면 안 바꿉니다. 밤 · 역광 · 조명 변화에 도움이 됩니다."
+help = "절반의 이미지에서 밝기와 대비를 이만큼까지 바꿉니다. 0.25면 ±25%, 0이면 안 바꿉니다. 밝기가 제각각인 이미지를 다뤄야 할 때 씁니다."
 
 [params.color]
 type = "number"
@@ -270,7 +289,7 @@ minimum = 0
 maximum = 1
 advanced = true
 group = "증강 (학습할 때 이미지를 조금씩 바꿈)"
-help = "30%의 이미지에서 채도를 이만큼까지, 색조를 아주 조금 바꿉니다. 0이면 안 바꿉니다. 카메라마다 색감이 다를 때 씁니다."
+help = "30%의 이미지에서 채도를 이만큼까지, 색조를 아주 조금 바꿉니다. 0이면 안 바꿉니다. 색감이 제각각인 이미지를 다뤄야 할 때 씁니다."
 
 [params.gray]
 type = "number"
@@ -280,7 +299,7 @@ minimum = 0
 maximum = 1
 advanced = true
 group = "증강 (학습할 때 이미지를 조금씩 바꿈)"
-help = "이 비율의 이미지를 흑백으로 바꿉니다. 0.05면 100장에 5장. 밤에 흑백(적외선)으로 바뀌는 카메라에 씁니다."
+help = "이 비율의 이미지를 흑백으로 바꿉니다. 0.05면 100장에 5장. 흑백 이미지도 다뤄야 하거나, 색에 너무 기대지 않게 할 때 씁니다."
 
 [params.noise]
 type = "number"
@@ -290,7 +309,7 @@ minimum = 0
 maximum = 1
 advanced = true
 group = "증강 (학습할 때 이미지를 조금씩 바꿈)"
-help = "이 비율의 이미지에 약한 잡음을 넣습니다. 어두운 곳의 지글거리는 화면에 씁니다."
+help = "이 비율의 이미지에 약한 잡음을 넣습니다. 화질이 거친 이미지도 다뤄야 할 때 씁니다."
 
 [params.blur]
 type = "number"
@@ -300,7 +319,7 @@ minimum = 0
 maximum = 1
 advanced = true
 group = "증강 (학습할 때 이미지를 조금씩 바꿈)"
-help = "이 비율의 이미지를 살짝 흐리게 합니다. 초점이 덜 맞거나 압축이 심한 화면에 씁니다."
+help = "이 비율의 이미지를 살짝 흐리게 합니다. 초점이 덜 맞거나 압축이 심한 이미지도 다뤄야 할 때 씁니다."
 
 [params.multi_scale]
 type = "boolean"
@@ -308,7 +327,7 @@ label = "여러 크기로 학습"
 default = true
 advanced = true
 group = "증강 (학습할 때 이미지를 조금씩 바꿈)"
-help = "이미지 크기를 바꿔 가며 배웁니다. 가까운 물체와 먼 물체를 모두 잘 찾게 됩니다."
+help = "이미지 크기를 바꿔 가며 배웁니다. 크게 나온 물체와 작게 나온 물체를 모두 잘 찾게 됩니다."
 
 [params.flip]
 type = "boolean"

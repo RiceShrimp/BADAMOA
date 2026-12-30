@@ -829,7 +829,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         data_after: 그렇게 받은 이미지를 학습이 끝난 뒤 keep(남겨 두기, 다음 학습이 바로 시작) 또는
         delete(학습이 성공하면 지움). 남긴 것은 list_version_copies · remove_version_copy로 보고 지웁니다.
 
-        tags · note: 나중에 찾고 묶어 보기 위한 태그와 메모 (예: tags=["야간", "baseline"]).
+        tags · note: 나중에 찾고 묶어 보기 위한 태그와 메모 (예: tags=["baseline", "lr-높임"]).
 
         base_model_id: 등록된 모델에서 이어서 학습할 때 그 모델의 id (비우면 사전학습 가중치에서 시작).
 

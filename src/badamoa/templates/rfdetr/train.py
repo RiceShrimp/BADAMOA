@@ -29,7 +29,7 @@ from common import (
     new_model,
     open_model,
     ready_to_match,
-    shape_of,
+    shape_for,
     start,
     task_of,
     truth_of,
@@ -210,11 +210,18 @@ def main() -> int:
             pairs = [f"{n}={COCO_CLASSES[row]}" for n, row in zip(run.classes, rows, strict=True) if row is not None]
             shown = ", ".join(pairs[:10]) + (" …" if len(pairs) > 10 else "")
             print(f"분류층을 COCO의 같은 클래스에서 시작합니다: {shown}", flush=True)
-    size, shape = input_size(model, int(hp.get("imgsz") or 0)), shape_of(model, hp, task)
-    if hp.get("imgsz") and size != hp["imgsz"]:
-        print(f"이미지 크기 {hp['imgsz']}을(를) 이 모델이 받을 수 있는 {size}(으)로 맞췄습니다.", flush=True)
-    taken = f"{shape[0]}×{shape[1]} (비율 유지)" if shape else f"{size}px"
+    shape = shape_for(model, hp, task, run.data_dir / "images" / "train")
+    size = min(shape) if shape else input_size(model, int(hp.get("imgsz") or 0))  # (RF-DETR goes by the shorter side)
+    if shape:
+        asked, given = [int(hp.get(k) or 0) for k in ("width", "height")], [shape[1], shape[0]]
+        if any(a and a != g for a, g in zip(asked, given, strict=True)):
+            print(f"너비와 높이를 이 모델이 받을 수 있는 {given[0]}×{given[1]}(으)로 맞췄습니다.", flush=True)
+    elif hp.get("imgsz") and size != hp["imgsz"]:
+        print(f"크기 {hp['imgsz']}을(를) 이 모델이 받을 수 있는 {size}(으)로 맞췄습니다.", flush=True)
+    taken = f"너비 {shape[1]} × 높이 {shape[0]} (비율 그대로)" if shape else f"{size}px"
     bm.info(rfdetr=get_version() or getattr(rfdetr, "__version__", ""), torch=torch.__version__, gpus=gpus, imgsz=size)
+    if shape:
+        bm.info(input=f"{shape[1]}×{shape[0]}")
     print(f"{type(model).__name__} · {task} · 클래스 {len(run.classes)}개 · {taken} · 장치 {device}", flush=True)
 
     epochs, batch, workers = int(hp["epochs"]), int(hp.get("batch", 4)), int(hp.get("workers", 4))
@@ -279,6 +286,11 @@ def main() -> int:
     del model
     forget()
     metrics, classes = None, []
+    taken_at = {"input_shape": list(shape)} if shape else {}  # the later steps take pictures as this training did
+    if kept_start is None and shape:
+        file = torch.load(best, map_location="cpu", weights_only=False)
+        torch.save({**file, **taken_at}, best)
+        del file
     if kept_start is not None:
         trained = best.replace(run.out / "trained.pth")
         # a class that began as none of the pretrained ones has nothing to go back to
@@ -295,7 +307,7 @@ def main() -> int:
             bm.log_table("wise_ft", ["α", PRIMARY[task]], [[f"{a:g}", round(v, 4)] for a, v in tried.items()])
             (run.out / "mixed.pth").unlink(missing_ok=True)
             metrics, classes = said[alpha]
-        mixing.mix(trained, kept_start.weights, alpha, best, new)
+        mixing.mix(trained, kept_start.weights, alpha, best, new, **taken_at)
         trained.unlink(missing_ok=True)
         bm.info(wise_ft=alpha)
         print(f"학습한 가중치 {alpha:g} + 시작한 가중치 {1 - alpha:g}로 섞은 것을 모델로 등록합니다.", flush=True)

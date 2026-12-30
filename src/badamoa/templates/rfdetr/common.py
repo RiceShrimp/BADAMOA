@@ -51,6 +51,7 @@ NAMES = {
     "keypoint_mAR": "pose_mar",
 }
 PRIMARY = {"detect": "map50_95", "segment": "mask_map50_95", "pose": "pose_map50_95"}
+LONGEST = 1333  # as long as RF-DETR lets a picture get while training with its proportions kept
 NEVER = 0  # the row of the pretrained class head that stands for no class: no picture was ever taught as it
 MATCH_CONF = 0.25  # predictions an evaluation compares with the labels, image by image
 MAX_OUTLINE = 200  # points kept of one predicted outline
@@ -115,7 +116,7 @@ def points_of(run) -> list[int]:
 
 
 def coco_rows(names: list[str], said: str) -> list[int | None]:
-    """For each class the COCO class it starts as: the one of the same name, or as the form says (``vehicle=car``)."""
+    """For each class the COCO class it starts as: the one of the same name, or as the form says (``man=person``)."""
     from rfdetr.assets.coco_classes import COCO_CLASSES
 
     known = {name.lower(): index for index, name in COCO_CLASSES.items()}
@@ -126,7 +127,7 @@ def coco_rows(names: list[str], said: str) -> list[int | None]:
             raise SystemExit(f"분류층 시작: 이 데이터셋에 없는 클래스입니다: {ours}. 있는 클래스: {', '.join(names)}")
         if theirs.lower() not in known:
             given = theirs or "(비어 있음)"
-            raise SystemExit(f"분류층 시작: COCO에 없는 클래스입니다: {given}. 예: vehicle=car, man=person")
+            raise SystemExit(f"분류층 시작: COCO에 없는 클래스입니다: {given}. 예: man=person, sofa=couch")
         pairs[ours.lower()] = known[theirs.lower()]
     return [pairs.get(n.lower(), known.get(n.lower())) for n in names]
 
@@ -195,12 +196,49 @@ def input_size(model, wanted: float) -> int:
     return max(2, round(wanted / step)) * step
 
 
-def shape_of(model, params: dict[str, Any], task: str) -> tuple[int, int] | None:
-    """비율 유지: the height and width pictures go in at (16:9 when no width is given). None: a square."""
+def aspect_of(folder: Path, look_at: int = 400) -> float:
+    """Width over height of the pictures to train on: the middle one of some of them."""
+    from PIL import Image
+
+    paths = sorted(p for p in folder.iterdir() if p.suffix.lower() in IMAGE_SUFFIXES) if folder.is_dir() else []
+    found = []
+    for path in paths[:: max(1, len(paths) // look_at)]:
+        with contextlib.suppress(OSError), Image.open(path) as opened:  # (its size alone: the picture is not read)
+            width, height = opened.size
+            turned = opened.getexif().get(0x0112, 1) >= 5  # stored on its side: taken upright
+            found.append(height / width if turned else width / height)
+    return sorted(found)[len(found) // 2] if found else 1.0
+
+
+def shape_for(model, params: dict[str, Any], task: str, folder: Path) -> tuple[int, int] | None:
+    """비율 그대로: the height and width pictures are fitted into, what is not given going by the pictures to train on
+    (``folder``). None: a square."""
     if task != "detect" or not params.get("keep_ratio"):
         return None
-    height = input_size(model, int(params.get("imgsz") or 0))
-    return height, input_size(model, int(params.get("width") or 0) or height * 16 / 9)
+    height, width = int(params.get("height") or 0), int(params.get("width") or 0)
+    if not (height and width):
+        aspect = aspect_of(folder)
+        if width:
+            height = width / aspect
+        elif height:
+            width = height * aspect
+        else:
+            short = int(model.model_config.resolution)
+            long = min(short * max(aspect, 1 / aspect), LONGEST)
+            height, width = (short, long) if aspect >= 1 else (long, short)
+    return input_size(model, height), input_size(model, width)
+
+
+def shape_kept(weights: Path, params: dict[str, Any]) -> tuple[int, int] | None:
+    """The height and width a trained model takes pictures at, as its file says. None: a square."""
+    if not params.get("keep_ratio"):
+        return None
+    import torch
+
+    kept = torch.load(weights, map_location="cpu", weights_only=False).get("input_shape")
+    if kept:
+        return int(kept[0]), int(kept[1])
+    return int(params.get("imgsz") or 576), int(params.get("width") or 1024)  # trained by version 3 of this kind
 
 
 def eval_batch_of(params: dict[str, Any], shape: tuple[int, int] | None) -> int:

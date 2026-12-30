@@ -18,7 +18,7 @@ from common import (
     match,
     measure,
     open_model,
-    shape_of,
+    shape_kept,
     start,
     task_of,
     truth_of,
@@ -199,7 +199,7 @@ def main() -> None:
     run = start()
     task, action = task_of(run.cfg), run.cfg["action"]
     model = open_model(run.weights, "cpu" if action == "export" else device_of(run))
-    shape = shape_of(model, run.train_params, task)
+    shape = shape_kept(run.weights, run.train_params) if task == "detect" else None
     if shape and action != "export":
         import ratio
 

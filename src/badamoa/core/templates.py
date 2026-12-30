@@ -110,7 +110,9 @@ class ParamSpec(BaseModel):
     label: str = ""
     help: str = ""
     choices: list[Any] = Field(default_factory=list)
-    names: dict[str, str] = Field(default_factory=dict)  # what the screen calls a choice: ``{ auto = "자동" }``
+    # what the screen calls a value: a choice (``{ auto = "자동" }``), a switch's two (``{ true = …, false = … }``: it is
+    # then a list of both), a number that stands for something (``{ "0" = "자동" }``: shown in the empty box)
+    names: dict[str, str] = Field(default_factory=dict)
     custom: bool = False  # with choices: also allow a value typed by hand
     minimum: float | None = None
     maximum: float | None = None
@@ -119,6 +121,9 @@ class ParamSpec(BaseModel):
     # The code does not use this setting while another one has one of these values:
     # ``unused_when = { optimizer = ["auto"] }`` (Ultralytics picks the learning rate itself then).
     unused_when: dict[str, list[Any]] = Field(default_factory=dict)
+    # The setting is there only while another one has one of these values: settings that take each other's place,
+    # ``only_when = { fit = ["square"] }``. The screen shows it then, and leaves it out otherwise.
+    only_when: dict[str, list[Any]] = Field(default_factory=dict)
     # A template that trains several tasks: the tasks this setting is for (empty: all of them), and
     # what changes for one of them, e.g. the model list: ``by_task = { segment = { default = "yolo11n-seg.pt" } }``.
     tasks: list[str] = Field(default_factory=list)
@@ -244,6 +249,9 @@ class TemplateManifest(BaseModel):
                     setattr(mine, field, value)
             mine.tasks, mine.by_task = [], {}
             params[name] = mine
+        for mine in params.values():  # what goes by a setting this task does not have goes by nothing
+            mine.unused_when = {k: v for k, v in mine.unused_when.items() if k in params}
+            mine.only_when = {k: v for k, v in mine.only_when.items() if k in params}
         out.params = params
         return out
 
@@ -251,7 +259,7 @@ class TemplateManifest(BaseModel):
 # ---- settings declared in the code itself (``badamoa_sdk.params(...)``) ---------------
 
 _DECLARATIONS = {"choice": "string", "text": "string", "integer": "integer", "number": "number", "boolean": "boolean"}
-_OPTIONS = {"label", "help", "group", "advanced", "names", "custom", "unused_when"}
+_OPTIONS = {"label", "help", "group", "advanced", "names", "custom", "unused_when", "only_when"}
 
 
 def entry_script(command: str) -> str:
@@ -328,9 +336,10 @@ def parse_manifest(text: str, code: str | None = None) -> TemplateManifest:
         # Code order first; what the file says about the same setting wins.
         manifest.params = {**declared, **manifest.params}
     for name, spec in manifest.params.items():
-        for other in spec.unused_when:
-            if other not in manifest.params:
-                raise TemplateError(f"params.{name}.unused_when: {other}라는 설정이 없습니다.")
+        for which in ("unused_when", "only_when"):
+            for other in getattr(spec, which):
+                if other not in manifest.params:
+                    raise TemplateError(f"params.{name}.{which}: {other}라는 설정이 없습니다.")
     if not _NAME_RE.match(manifest.name):
         raise TemplateError("name은 영문 소문자·숫자·`-`·`_`·`.`로 2~63자여야 합니다 (예: inhouse-rtdetr).")
     if not manifest.version.strip():
@@ -382,9 +391,14 @@ def parse_manifest(text: str, code: str | None = None) -> TemplateManifest:
         if spec.type not in PARAM_TYPES:
             raise TemplateError(f"설정 {name}의 type은 {', '.join(PARAM_TYPES)} 중 하나여야 합니다.")
         for one in (spec, *spec.by_task.values()):
-            strange = set(one.names or {}) - {str(c) for c in (one.choices or spec.choices)}
-            if strange:
-                raise TemplateError(f"설정 {name}: names에 choices에 없는 값이 있습니다: {', '.join(sorted(strange))}")
+            known = {str(c) for c in (one.choices or spec.choices)}
+            if spec.type == "boolean":
+                known = {"true", "false"}
+            elif spec.type in ("integer", "number") and not known:
+                known = {k for k in one.names or {} if k.lstrip("-").replace(".", "", 1).isdigit()}
+            if strange := set(one.names or {}) - known:
+                said = ", ".join(sorted(strange))
+                raise TemplateError(f"설정 {name}: names에 이 설정의 값이 아닌 것이 있습니다: {said}")
         _check_param_tasks(manifest, name, spec)
     for task in manifest.trains():  # each task's defaults, with what changes for it
         for name, spec in manifest.for_task(task).params.items():

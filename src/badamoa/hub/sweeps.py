@@ -102,9 +102,15 @@ def _check_space(manifest: Any, params: dict[str, Any], space: dict[str, Any], m
 def _check_used(manifest: Any, fixed: dict[str, Any], space: dict[str, dict[str, Any]]) -> None:
     """Refuse to try values of a setting the code would ignore in every run (identical runs, wasted GPU time)."""
     for name in space:
-        for other, values in manifest.params[name].unused_when.items():
+        mine = manifest.params[name]
+        rules = [(other, values, True) for other, values in mine.unused_when.items()]
+        rules += [(other, values, False) for other, values in mine.only_when.items()]
+        for other, values, ignored in rules:  # ignored while the other has one of these; or while it has none of them
             tried = space.get(other, {}).get("values")
-            always = all(v in values for v in tried) if tried else (other not in space and fixed.get(other) in values)
+            if tried:
+                always = all((v in values) is ignored for v in tried)
+            else:
+                always = other not in space and (fixed.get(other) in values) is ignored
             if always:
                 spec, condition = manifest.params[name], manifest.params[other]
                 raise ServiceError(

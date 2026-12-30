@@ -1027,18 +1027,30 @@ def _settings_of(db: Session, run: Run) -> list[dict[str, Any]]:
     row = db.get(Template, (run.template or {}).get("id", ""))
     declared = registry.manifest_of(row).params if row else {}
     names = list(declared) + [k for k in run.config if k not in declared and k not in RESERVED]
+
+    def there(k: str) -> bool:
+        """Whether the setting had a part in this run: not one another's value leaves out."""
+        rules = declared[k].only_when.items() if k in declared else ()
+        return all(other not in run.config or run.config[other] in values for other, values in rules)
+
+    def said(k: str) -> str:
+        value = run.config[k]
+        text = str(value).lower() if isinstance(value, bool) else str(value)
+        return declared[k].names.get(text, "") if k in declared else ""
+
     return [
         {
             "name": k,
             "label": (declared[k].label if k in declared else "") or k,
             "value": run.config[k],
+            **({"shown": name} if (name := said(k)) else {}),  # what the screen calls this value
             "group": declared[k].group if k in declared else "",
             "advanced": declared[k].advanced if k in declared else False,
             # Lets the screen show what was changed first and fold the untouched defaults away.
             "changed": k not in declared or run.config[k] != declared[k].default,
         }
         for k in names
-        if k in run.config and not isinstance(run.config[k], dict)
+        if k in run.config and not isinstance(run.config[k], dict) and there(k)
     ]
 
 
@@ -1400,6 +1412,8 @@ def model_view(
         "template": {k: template.get(k, "") for k in ("name", "title", "version")},
         "bytes": model.bytes,
         "imgsz": model.imgsz,
+        # how pictures go in, when it is not a square of that size: "1024×576" (the code says it)
+        "input": str((run.info or {}).get("input") or "") if run else "",
         "class_count": len(model.classes or []),
         "metrics": model.metrics or {},
         "created_at": iso(model.created_at),

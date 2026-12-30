@@ -1,6 +1,6 @@
 """비율 유지 (``keep_ratio``): pictures go in at a width and height of one's own with their proportions kept, the rest
-filled with the mean colour, instead of stretched to a square. A wide camera's small objects keep their shape and more
-of their pixels. RF-DETR trains that way itself; it only measures and predicts on squares, so that is done here.
+filled with the mean colour, instead of stretched to a square. In wide or tall pictures small objects keep their shape
+and more of their pixels. RF-DETR trains that way itself; it only measures and predicts on squares, so that is done here.
 Detection only."""
 
 from __future__ import annotations

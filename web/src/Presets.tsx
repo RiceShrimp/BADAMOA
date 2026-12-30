@@ -36,7 +36,7 @@ export function usePresets(template: string, task: string) {
 }
 
 const said = (spec: TemplateParam | undefined, value: unknown) =>
-  typeof value === "boolean" ? (value ? "켬" : "끔") : (spec?.names?.[String(value)] ?? String(value));
+  spec?.names?.[String(value)] ?? (typeof value === "boolean" ? (value ? "켬" : "끔") : String(value));
 
 export function PresetBar({
   template,
@@ -153,7 +153,7 @@ export function PresetBar({
             value={form.name}
             maxLength={80}
             autoFocus
-            placeholder="프리셋 이름 (예: 야간 CCTV)"
+            placeholder="프리셋 이름 (예: 빠른 확인용)"
             aria-label="프리셋 이름"
             onChange={(e) => setForm({ ...form, name: e.target.value })}
             onKeyDown={(e) => {

@@ -9,8 +9,9 @@ export interface TemplateParam {
   label: string;
   help: string;
   choices: unknown[];
-  names?: Record<string, string>; // what the screen calls a choice
+  names?: Record<string, string>; // what the screen calls a value (a choice, a switch's true and false, a number's "0")
   unused_when?: Record<string, unknown[]>; // the code does not use it while another setting has one of these values
+  only_when?: Record<string, unknown[]>; // it is there only while another one has one of these
   custom: boolean;
   minimum: number | null;
   maximum: number | null;
@@ -281,7 +282,7 @@ export interface RunDetail extends Run {
   metrics_csv_url: string | null; // every logged step, not thinned out
   media: RunMedia[]; // per-step pictures and tables, by key
   table_images?: Record<string, string>; // pictures table cells draw boxes on (bm.overlay), by name
-  settings: { name: string; label: string; value: unknown; group: string; advanced: boolean; changed: boolean }[];
+  settings: { name: string; label: string; value: unknown; shown?: string; group: string; advanced: boolean; changed: boolean }[];
 }
 
 export interface ModelInfo {
@@ -298,6 +299,7 @@ export interface ModelInfo {
   template: { name: string; title: string; version: string };
   bytes: number;
   imgsz: number;
+  input?: string; // how pictures go in when not as a square of that size: 1024×576
   class_count: number;
   metrics: Record<string, number>;
   created_at: string;

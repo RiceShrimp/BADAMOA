@@ -45,9 +45,9 @@ def keeper():
     return Start()
 
 
-def mix(trained: Path, start: dict[str, Any], alpha: float, out: Path, new: list[int]) -> Path:
+def mix(trained: Path, start: dict[str, Any], alpha: float, out: Path, new: list[int], **more: Any) -> Path:
     """``out``: a file like the trained one with the mixed weights. ``new``: the rows of the class head that began with
-    no class of the start (nothing to go back to): those stay as they were trained."""
+    no class of the start (nothing to go back to): those stay as they were trained. ``more``: kept in the file."""
     import torch
 
     file = torch.load(trained, map_location="cpu", weights_only=False)
@@ -65,7 +65,7 @@ def mix(trained: Path, start: dict[str, Any], alpha: float, out: Path, new: list
         mixed[key] = one.to(value.dtype)
     kept = {k: v for k, v in file.items() if k not in ("model", "state_dict", "optimizer_states")}
     partial = out.with_suffix(".part")
-    torch.save({**kept, "model": mixed, "wise_ft": {"alpha": alpha}}, partial)
+    torch.save({**kept, "model": mixed, "wise_ft": {"alpha": alpha}, **more}, partial)
     os.replace(partial, out)
     return out
 

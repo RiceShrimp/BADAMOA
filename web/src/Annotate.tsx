@@ -144,7 +144,7 @@ export function Annotations({
       </label>
       <label>
         태그 <span className="muted small">쉼표로 구분</span>
-        <input value={draft.tags} onChange={(e) => setDraft({ ...draft, tags: e.target.value })} placeholder="예: baseline, 야간" />
+        <input value={draft.tags} onChange={(e) => setDraft({ ...draft, tags: e.target.value })} placeholder="예: baseline, lr-높임" />
       </label>
       {offered.length > 0 && (
         <div className="chips">

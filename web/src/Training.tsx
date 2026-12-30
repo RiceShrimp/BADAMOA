@@ -906,7 +906,7 @@ function RunView({ runId }: { runId: string }) {
             {shownSettings.map((item) => (
               <Fragment key={item.name}>
                 <dt>{item.label}</dt>
-                <dd>{settingValue(item.value)}</dd>
+                <dd>{item.shown ?? settingValue(item.value)}</dd>
               </Fragment>
             ))}
             {fromPreset && (
@@ -977,7 +977,7 @@ function RunView({ runId }: { runId: string }) {
                       {item.group ? `${item.group} · ` : ""}
                       {item.label}
                     </dt>
-                    <dd>{settingValue(item.value)}</dd>
+                    <dd>{item.shown ?? settingValue(item.value)}</dd>
                   </Fragment>
                 ))}
               </dl>
@@ -1213,10 +1213,20 @@ function initialValues(template: Template | undefined): Record<string, FormValue
   const values: Record<string, FormValue> = {};
   for (const p of template?.params ?? []) {
     if (p.type === "object") continue;
-    values[p.name] = p.type === "boolean" ? p.default === true : p.default == null ? "" : String(p.default);
+    values[p.name] = asField(p, p.default);
   }
   return values;
 }
+
+/** A setting's value as its field has it: a number that stands for something ("0": 자동) is an empty box. */
+function asField(p: TemplateParam, value: unknown): FormValue {
+  if (p.type === "boolean") return value === true;
+  if (value == null) return "";
+  return p.type !== "string" && p.choices.length === 0 && p.names?.[String(value)] ? "" : String(value);
+}
+
+/** On or off: a row of its own under the group's values (one with a name for each of the two is a list). */
+const isSwitch = (p: TemplateParam) => p.type === "boolean" && !p.names?.true;
 
 /** One input of the form a template declares in its [params]. */
 function ParamField({
@@ -1235,7 +1245,7 @@ function ParamField({
   const label = (
     <span className="param-name">
       {spec.label || spec.name}
-      {spec.help && spec.type !== "boolean" && (
+      {spec.help && (spec.type !== "boolean" || spec.names?.true) && (
         <button
           type="button"
           className={`param-why ${explained ? "on" : ""}`}
@@ -1257,6 +1267,22 @@ function ParamField({
       {unused && <span className="muted small param-help">{unused}</span>}
     </>
   );
+  if (spec.type === "boolean" && spec.names?.true) {
+    // two ways to do something, each by its name
+    return (
+      <label title={spec.help}>
+        {label}
+        <select value={String(value === true)} disabled={Boolean(unused)} onChange={(e) => onChange(e.target.value === "true")}>
+          {["false", "true"].map((v) => (
+            <option key={v} value={v}>
+              {spec.names?.[v] ?? v}
+            </option>
+          ))}
+        </select>
+        {about}
+      </label>
+    );
+  }
   if (spec.type === "boolean") {
     // a whole row: the name, then what it does in small print under it (never squeezed into a narrow cell)
     return (
@@ -1302,6 +1328,7 @@ function ParamField({
       <input
         type={numeric ? "number" : "text"}
         value={text}
+        placeholder={numeric ? spec.names?.[String(spec.default)] : undefined}
         min={spec.minimum ?? undefined}
         max={spec.maximum ?? undefined}
         step={spec.type === "number" ? "any" : undefined}
@@ -1569,6 +1596,9 @@ export function NewRun({
     setValues(initialValues(templates?.find((t) => t.name === name)));
     setExtra((x) => ({ ...x, environment: "", base: "" }));
   };
+  /** Settings that take each other's place: whether this one is there, by the others as they are. */
+  const isThere = (p: TemplateParam) =>
+    Object.entries(p.only_when ?? {}).every(([name, when]) => when.map(String).includes(String(values[name] ?? "")));
   const setExtraField = (key: keyof typeof extra) => (e: { target: { value: string } }) => setExtra({ ...extra, [key]: e.target.value });
   const toggleClass = (id: number) => setChosen(chosen.includes(id) ? chosen.filter((c) => c !== id) : [...chosen, id]);
   /** The form's values for a preset (null: the kind's own). */
@@ -1577,12 +1607,12 @@ export function NewRun({
     ...Object.fromEntries(
       Object.entries(preset?.params ?? {})
         .filter(([name]) => fields.some((p) => p.name === name))
-        .map(([name, v]) => [name, typeof v === "boolean" ? v : String(v)]),
+        .map(([name, v]) => [name, asField(fields.find((p) => p.name === name) as TemplateParam, v)]),
     ),
   });
   const preset = presets.find((p) => p.id === presetId) ?? null;
   const standard = valuesOf(preset);
-  const changedSettings = fields.filter((p) => String(values[p.name] ?? "") !== String(standard[p.name] ?? ""));
+  const changedSettings = fields.filter((p) => isThere(p) && String(values[p.name] ?? "") !== String(standard[p.name] ?? ""));
   /** Why a setting makes no difference beside the others as they are ("": it does). */
   const unusedBy = (p: TemplateParam) => {
     const other = Object.entries(p.unused_when ?? {}).find(([name, when]) => when.map(String).includes(String(values[name] ?? "")));
@@ -1598,6 +1628,7 @@ export function NewRun({
   const collectParams = () => {
     const params: Record<string, unknown> = {};
     for (const p of fields) {
+      if (!isThere(p)) continue; // left at the kind's own value
       const v = values[p.name];
       if (p.type === "boolean") params[p.name] = v === true;
       else if (v !== "" && v != null) params[p.name] = p.type === "string" ? String(v).trim() : Number(v);
@@ -1892,7 +1923,7 @@ export function NewRun({
               세부 설정{" "}
               <span className="muted">
                 {advanced.length > 0
-                  ? `(설정 ${advanced.length}개 · 환경 · 클래스 — ${
+                  ? `(설정 ${advanced.filter(isThere).length}개 · 환경 · 클래스 — ${
                       changedSettings.length
                         ? `${preset ? `"${preset.name}"` : "기본값"}에서 ${changedSettings.length}개 바꿈`
                         : preset
@@ -1907,8 +1938,8 @@ export function NewRun({
                 {group && <legend>{group}</legend>}
                 {/* values first, a few to a row; switches after them, each on a row of its own */}
                 <div className="param-grid">
-                  {members.filter((p) => p.type !== "boolean").map(field)}
-                  {members.filter((p) => p.type === "boolean").map(field)}
+                  {members.filter((p) => isThere(p) && !isSwitch(p)).map(field)}
+                  {members.filter((p) => isThere(p) && isSwitch(p)).map(field)}
                 </div>
               </fieldset>
             ))}
