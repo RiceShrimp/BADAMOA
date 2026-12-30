@@ -6,6 +6,7 @@ import { api } from "./api";
 import { type Applied, type EngineRunInfo, FINDING, type ResultItem, count, message } from "./engine";
 import { keyOf } from "./keys";
 import { Icon, Stat, duration, timeAgo, usePolling } from "./ui";
+import "./runFound.css";
 
 /** Where a finished run stands (the Hub's ``module_put.state``). */
 export interface RunStands {
