@@ -10,7 +10,7 @@ import pytest
 from conftest import ADMIN
 from fastapi.testclient import TestClient
 
-from badamoa.hub import migration, services
+from badamoa.hub import hub_storage, migration, services
 from badamoa.hub.app import create_app
 from badamoa.hub.config import HubSettings
 from badamoa.hub.models import HubSetting, Node
@@ -47,6 +47,10 @@ def test_a_hub_moves_to_another_pc_with_one_file(client, admin, settings, tmp_pa
     with hub.db.session() as db:  # this PC's own node, and settings that belong to this PC
         services.ensure_local_node(db, {"hostname": "OLDPC"}, "0.78.0")
         db.add(HubSetting(key="hub.address", value={"url": "http://10.0.0.1:8470"}))
+
+    # the Hub's own count of its folder is one for the whole process: a Hub of a test before (they live on for a while)
+    # may have filled it in, or this one before the file above was there. Without it the folder is counted here and now
+    monkeypatch.setattr(hub_storage, "measured", dict)
 
     # ---- what an export takes, and the export: the Hub reads but no longer changes
     seen = client.get("/api/migration", headers=admin).json()
