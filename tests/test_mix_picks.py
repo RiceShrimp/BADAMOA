@@ -225,6 +225,9 @@ def test_more_than_there_is_is_told_of(client, admin, many):
     # held up by another limit
     sources = [{"dataset": many["big"], "pick": "site", "limits": {"train": {"images": 100, "per_group": 20}}}]
     assert "묶음마다 최대" in _mix(client, admin, many, sources, dry_run=True)["notes"][0]
+    sources[0]["limits"]["train"] = {"share": 0.5, "per_group": 20}
+    told = _mix(client, admin, many, sources, dry_run=True)["notes"][0]
+    assert told.startswith("big: train 50%(120장)를 적었지만 묶음마다 최대")
     # evenly over what its images do not have
     sources = [{"dataset": many["flat"], "pick": "site", "limits": {"train": {"images": 5}}}]
     seen = _mix(client, admin, many, sources, dry_run=True)

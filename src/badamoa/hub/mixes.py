@@ -803,7 +803,9 @@ def _told(sources: list[dict[str, Any]], said_of: list[dict[str, Any]]) -> list[
             why = f"뽑을 수 있는 이미지가 {there:,}장이라"
         else:
             why = "묶음마다 최대나 배경 비율에 걸려"
-        out.append(f"{said['name']}: train {asked:,}장을 적었지만 {why} {taken:,}장만 뽑습니다.")
+        share = ((source.get("limits") or {}).get("train") or {}).get("share")
+        wanted = f"{share * 100:g}%({asked:,}장)를" if share else f"{asked:,}장을"
+        out.append(f"{said['name']}: train {wanted} 적었지만 {why} {taken:,}장만 뽑습니다.")
     return out
 
 
