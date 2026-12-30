@@ -148,6 +148,8 @@ def test_nothing_moves_while_something_works_on_it(hub, release):  # noqa: F811
     database.commit()
     plan = hub.get(f"/api/datasets/{dataset_id}/move").json()
     assert plan["busy"] == ["탐색 1개"]
+    database.execute("UPDATE sweeps SET status = 'running' WHERE id = 's1'")  # the Hub may have ended the made-up search
+    database.commit()
     refused = hub.post(f"/api/datasets/{dataset_id}/move", json={"project_id": target["id"]})
     assert refused.status_code == 409 and "탐색 1개" in refused.json()["detail"]
     database.execute("UPDATE sweeps SET status = 'stopped' WHERE id = 's1'")
