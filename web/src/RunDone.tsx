@@ -31,12 +31,13 @@ const fileName = (name: string) => name.split(/[\\/]/).pop() ?? name;
 export function RunDone({ row, run, stands, names, onChanged }: { row: AutolabelRun; run: EngineRunInfo; stands: RunStands; names: string[]; onChanged: () => Promise<void> }) {
   const summary = run.summary ?? {};
   const compare = run.request.compare;
+  const leftOut = Object.values(summary.excluded ?? {}).reduce((a, b) => a + b, 0);
   const unread = (summary.errors ?? 0) + (summary.unanswered ?? 0);
   return (
     <>
       <div className={`stats ${compare ? "" : "three"}`}>
         <Stat icon="images" label="본 이미지" value={count(summary.images)} sub={unread ? `읽지 못한 이미지 ${count(unread)}장` : `걸린 시간 ${duration(row.duration_s)}`} />
-        <Stat icon="tag" label="라벨" value={count(summary.labels)} sub={`새로 찾은 것 ${count(summary.added)}개`} />
+        <Stat icon="tag" label="라벨" value={count(summary.labels)} sub={`새로 찾은 것 ${count(summary.added)}개${leftOut ? ` · 제외 ${count(leftOut)}개` : ""}`} />
         <Stat icon="alert" label="애매한 박스" value={count(summary.unsure)} sub={run.unnamed ? `이 중 ${count(run.unnamed)}개는 이름을 골라야 하는 기존 라벨` : "라벨에 넣지 않은 것"} />
         {compare && <Stat icon="review" label="있는 라벨과 다른 곳" value={summary.findings == null ? "–" : count(summary.findings)} sub="검수에서 하나씩 봅니다" />}
       </div>

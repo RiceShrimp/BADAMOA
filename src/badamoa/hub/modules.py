@@ -763,6 +763,7 @@ def run_rows(
                     "enabled": row is not None and row.enabled and not problem(row),  # else its result cannot be opened
                 },
                 "models": [called.get((run.module, m), m) for m in request.get("models") or []],
+                "model_ids": list(request.get("models") or []),
                 "labels": [entry["name"] for entry in request.get("labels") or []],
                 "compare": (request.get("compare") or {}).get("mode"),
                 "job_id": run.job_id,

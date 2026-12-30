@@ -350,6 +350,7 @@ def test_the_autolabel_screen_names_the_models_and_lists_the_runs_beside_the_oth
     assert hub.get("/api/autolabel/runs", params={"project_id": project}).json() == []
     (row,) = hub.get("/api/autolabel/runs", params={"project_id": project, "engines": True}).json()
     assert (row["id"], row["kind"], row["status"], row["models"]) == (run_id, "engine", "succeeded", ["Boxes"])
+    assert row["model_ids"] == ["boxes"]
     assert row["module"] == {"name": NAME, "title": "가짜 라벨러", "enabled": True} and row["labels"] == ["car", "person"]
     assert row["dataset"]["name"] == "street" and row["result"]["images"] == 8 and row["started_by"] == "admin"
     assert (row["node_name"], row["gpus"], row["compare"], row["applied"]) == ("train-node", 0, "add", 0)

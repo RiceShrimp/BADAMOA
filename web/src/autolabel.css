@@ -480,3 +480,41 @@
 .al-resting > .al-pick {
   margin-top: 8px;
 }
+
+/* what is not to be taken for a label, under the labels to find */
+.al-beside {
+  display: grid;
+  gap: 4px;
+  margin-top: 12px;
+}
+.al-beside input {
+  max-width: 480px;
+}
+
+/* what a run was told: by label the words and classes of every model, then what is left out */
+.run-asked {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+.run-asked > div {
+  display: grid;
+  grid-template-columns: minmax(84px, max-content) 1fr;
+  gap: 4px 14px;
+  align-items: baseline;
+}
+.run-asked dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0;
+}
+.run-way {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.al-chip.run-out {
+  text-decoration: line-through;
+}

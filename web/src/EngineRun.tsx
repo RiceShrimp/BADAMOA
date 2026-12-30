@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { AutolabelRun } from "./AutolabelRuns";
-import { Fact, StatusBadge, modelName } from "./AutolabelRuns";
+import { StatusBadge, modelName } from "./AutolabelRuns";
 import { AllProjects } from "./ProjectPicker";
 import { Boxes } from "./RunBoxes";
 import { RunDone, type RunStands } from "./RunDone";
+import { RunSettings } from "./RunSettings";
 import { LogTail } from "./Training";
 import { api } from "./api";
 import { type EngineProgress, type EngineRunInfo, callModule, count, message } from "./engine";
@@ -114,6 +115,7 @@ export function EngineRun({ row, module, onChanged }: { row: AutolabelRun; modul
       {run?.state === "queued" && <div className="notice">{run.waiting || "차례를 기다리는 중입니다."}</div>}
       {run && (going || run.state === "failed") && <Progress run={run} reached={row.reached} models={row.models ?? []} />}
       {run?.state === "stopped" && <div className="notice">중간에 멈춘 실행입니다. 다시 돌리면 처음부터 합니다.</div>}
+      {going && <RunSettings row={row} run={run} title={module.title} />}
       {run?.state === "running" && run.live?.url && <Live live={run.live} names={names} models={row.models ?? []} ids={request?.models ?? []} />}
 
       {run?.state === "done" && summary && stands && (
@@ -129,22 +131,7 @@ export function EngineRun({ row, module, onChanged }: { row: AutolabelRun; modul
           }}
         />
       )}
-      <section className="board-section">
-        <h2>설정</h2>
-        <div className="card al-facts">
-          <div className="facts">
-            <Fact label="모델">{(row.models ?? []).join(", ") || "–"}</Fact>
-            <Fact label="찾은 라벨">{names.join(", ") || "–"}</Fact>
-            <Fact label="이미 있는 라벨">{row.compare === "check" ? "점검만" : row.compare === "add" ? "빠진 것만 더함" : "쓰지 않음"}</Fact>
-            <Fact label="서버">
-              {row.node_name ?? "–"} · {row.gpus ? `GPU${row.gpu_indices?.length ? ` ${row.gpu_indices.join(", ")}` : ""}` : "CPU"}
-            </Fact>
-            <Fact label="프로그램">
-              {module.title} {run?.module_version ?? ""}
-            </Fact>
-          </div>
-        </div>
-      </section>
+      {!going && <RunSettings row={row} run={run} title={module.title} />}
       {row.job_id && <LogTail key={row.job_id} jobId={row.job_id} live={going} open={run?.state === "failed"} />}
     </>
   );

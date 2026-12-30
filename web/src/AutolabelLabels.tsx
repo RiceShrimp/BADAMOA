@@ -24,6 +24,7 @@ export function LabelsStep({
   module,
   project,
   onEarlier,
+  children,
 }: {
   n: number;
   labels: Label[];
@@ -35,6 +36,7 @@ export function LabelsStep({
   module: string;
   project: string;
   onEarlier: (labels: Label[], models: string[]) => void;
+  children?: ReactNode; // settings that belong to what is searched for
 }) {
   const [editing, setEditing] = useState<Label | "new" | null>(null);
   const [earlier, setEarlier] = useState(false);
@@ -124,6 +126,7 @@ export function LabelsStep({
           })}
         </ol>
       )}
+      {children}
       {editing && <LabelDialog label={editing === "new" ? null : editing} labels={labels} models={models} onClose={() => setEditing(null)} onSave={(next) => (setEditing(null), onChange(next))} />}
       {earlier && <EarlierDialog module={module} project={project} onClose={() => setEarlier(false)} onPick={(found, ids) => (setEarlier(false), onEarlier(found, ids))} />}
     </Step>

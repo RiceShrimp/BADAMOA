@@ -42,7 +42,15 @@ export interface EngineSetting {
   default?: unknown;
   help?: string;
   when?: string; // "compare" · "text" · "mixed": only then it means anything
+  place?: string; // "labels": shown with the labels to find, not among the other settings
+  needs?: string[]; // models of which one has to run with it
 }
+
+/** What a setting is set to, in words. */
+export const settingSays = (s: EngineSetting, value: unknown): string => {
+  const now = value ?? s.default;
+  return s.type === "choice" ? (s.choices?.find(([v]) => v === now)?.[1] ?? String(now ?? "–")) : String(now ?? "").trim() || "없음";
+};
 
 export interface Engine {
   name: string;
@@ -151,6 +159,7 @@ export interface EngineRunInfo {
     seconds?: number;
     errors?: number;
     unanswered?: number;
+    excluded?: Record<string, number>; // boxes left out for being something excluded, by its word
   } | null;
   error?: string;
   waiting?: string;

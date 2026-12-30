@@ -50,6 +50,7 @@ export interface AutolabelRun {
   name?: string;
   module?: { name: string; title: string; enabled: boolean };
   models?: string[];
+  model_ids?: string[]; // the same, by what the labeler itself calls them
   labels?: string[];
   compare?: "check" | "add" | null;
   gpu_indices?: number[];
@@ -88,12 +89,17 @@ export function StatusBadge({ status }: { status: string }) {
   return <Badge kind={STATUS_KIND[status] ?? "idle"}>{STATUS_LABEL[status] ?? status}</Badge>;
 }
 
+/** What a labeler's model is called; while it runs the row knows them only by their names in order. */
+const engineModel = (run: AutolabelRun, id?: string) => run.models?.[(run.model_ids ?? []).indexOf(id ?? "")] ?? "";
+
 /** Labels it drew, as one line: predicted images · labels · accepted · without any. */
 export function Outcome({ run }: { run: AutolabelRun }) {
   const r = run.result;
   if (run.status === "failed") return <span className="bad-text small ellipsis">{run.error || "실패"}</span>;
   if (GOING.includes(run.status)) {
-    const doing = run.kind === "engine" ? "이미지를 보는 중" : `이미지 ${n(run.items)}장 예측 중`;
+    const at = run.kind === "engine" && run.reached?.stage === "detect" && run.reached.total ? run.reached : null;
+    const doing =
+      run.kind !== "engine" ? `이미지 ${n(run.items)}장 예측 중` : at ? `${engineModel(run, at.model)} ${n(at.done)} / ${n(at.total)}장` : "이미지를 보는 중";
     return <span className="muted small">{run.status === "queued" ? (run.wait_reason ?? "차례를 기다리는 중") : doing}</span>;
   }
   if (!r) return <span className="muted small">–</span>;

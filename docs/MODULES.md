@@ -129,7 +129,7 @@ entry = "web/module.html"       # 자체 화면 (없어도 됨)
 ```
 
 - `models`: `{"id","name","kind":"fixed"|"text","family","ready":bool,"classes":[{"id":0,"name":"car"}],"about","seconds":0.03|null,"gb":1}`. `text`(말로 찾는 모델)는 `classes`가 빈 목록입니다. `gb`는 GPU 메모리입니다. 없어도 되는 필드: `needs_gpu`(CPU로 돌릴 수 없음), `download_gb`(처음 쓸 때 받는 크기. 화면에 "처음 쓸 때 받음 · N GB"로 나옴), `one_of`(같은 값을 적은 모델은 한 모델의 여러 모드. 화면에서 하나만 고르게 함)
-- `settings`: `{"key","title","type":"choice"|"text"|"number","choices":[[값,이름]],"default","help","when":"compare"|"text"|"mixed"|""}`
+- `settings`: `{"key","title","type":"choice"|"text"|"number","choices":[[값,이름]],"default","help","when":"compare"|"text"|"mixed"|""}`. 없어도 되는 필드: `place`("labels"면 다른 설정과 떨어져 찾을 라벨 아래에 나옴), `needs`(모델 id의 목록. 이 가운데 하나가 함께 돌 때만 쓸 수 있음)
 
 **run**
 
@@ -151,7 +151,7 @@ entry = "web/module.html"       # 자체 화면 (없어도 됨)
 - `{"event":"progress","stage":"detect","model":"detector-a","done":120,"total":4000}` (stage: inputs, detect, write)
 - `{"event":"live","image":"<id>","model":"…","boxes":[[라벨 번호,cx,cy,w,h,점수],…]}`
 - `{"event":"error","message":"…"}` 뒤에 0이 아닌 종료 코드. 이 말이 화면에 실패 이유로 나옵니다
-- `{"event":"result","files":{"labels":"labels.jsonl","findings":"findings.jsonl"},"paint_unsure":true,"summary":{"images","labels","added","unsure","findings","seconds"}}` (파일은 `out` 안에 있어야 함. `paint_unsure`는 없어도 되고, 없으면 `true`)
+- `{"event":"result","files":{"labels":"labels.jsonl","findings":"findings.jsonl"},"paint_unsure":true,"summary":{"images","labels","added","unsure","findings","seconds"}}` (파일은 `out` 안에 있어야 함. `summary.excluded`는 `{"단어": 뺀 박스 수}`이고 없어도 됨. `paint_unsure`는 없어도 되고, 없으면 `true`)
 
 **labels.jsonl**: 한 줄에 `{"id","labels":[[번호,cx,cy,w,h],…],"scores":[점수|null,…],"by":["original"|"model",…],"unsure":[[번호,cx,cy,w,h,점수],…],"hide":[[cx,cy,w,h],…],"among":[[번호,…]|null,…],"was":["기존 클래스"|null,…],"seen":[번호,…]}`. 읽지 못한 이미지는 `{"id","error":"…"}`입니다. `labels`는 실행 뒤 그 이미지의 라벨 전체, `unsure`는 라벨로 넣지 않은 애매한 박스, `seen`은 빠짐없이 찾은 라벨의 번호입니다. `unsure`나 `hide`가 있어도 `seen`에서 빼지 않습니다. 넣을 때 BADAMOA가 가릴 곳으로 보관합니다([위](#결과를-데이터셋에-넣기)). 줄에 `"paint_unsure":false`를 더하면 그 이미지의 `unsure`는 보관하지도 칠하지도 않습니다.
 

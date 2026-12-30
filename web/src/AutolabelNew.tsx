@@ -23,6 +23,7 @@ import {
   count,
   isReady,
   message,
+  settingSays,
   useEngines,
 } from "./engine";
 import { type Label, type Old, askedLabels, familiesOf, fromClasses, fromRequest, linkModels, oldMap, picksFrom, picksOf, wantedLabels } from "./engineLabels";
@@ -292,6 +293,8 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
   const settings = (engine?.settings ?? []).filter(
     (s) => !s.when || (s.when === "compare" ? compared : s.when === "text" ? text : s.when === "mixed" ? text && run.some((m) => m.kind === "fixed") : true),
   );
+  // the models a setting works with, when none of them runs: it does nothing then
+  const lacks = (s: EngineSetting) => (s.needs?.length && !run.some((m) => s.needs!.includes(m.id)) ? s.needs.map((id) => engine?.models.find((m) => m.id === id)?.name ?? id) : []);
   const cards = there?.gpus ?? [];
   const best = [...cards].sort((a, b) => Number(a.busy) - Number(b.busy) || (b.free_gb ?? 0) - (a.free_gb ?? 0))[0];
   const gpus = gpu === "cpu" ? [] : gpu === "auto" ? (best ? [best.index] : []) : gpu;
@@ -355,7 +358,7 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
           models: run.map((m) => m.id),
           labels: askedLabels(wantedNow, run),
           compare: compared && old.mode ? { mode: old.mode, map: oldMap(old, classes, labels) } : null,
-          settings: Object.fromEntries(settings.map((s) => [s.key, values[s.key] ?? s.default])),
+          settings: Object.fromEntries(settings.map((s) => [s.key, lacks(s).length ? s.default : (values[s.key] ?? s.default)])),
         };
         id = (await callModule<{ id: string }>(engine.name, "runs.start", { ...request })).id;
       } else {
@@ -545,13 +548,19 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
             change(linkModels(found, known));
             setTicked(engine.models.filter((m) => ids.includes(m.id)).map((m) => m.id));
           }}
-        />
+        >
+          {settings
+            .filter((s) => s.place === "labels")
+            .map((s) => (
+              <BesideLabels key={s.key} setting={s} value={values[s.key]} lacks={lacks(s)} onChange={(value) => setValues({ ...values, [s.key]: value })} />
+            ))}
+        </LabelsStep>
       )}
       {hasOld && info && <OldLabelsStep n={++n} classes={info.classes} labels={labels} labelled={info.labelled} images={info.images} old={old} onChange={setOld} />}
 
       {way === "engine" && (
         <Step n={++n} title="설정" hint="바꾸지 않아도 됩니다">
-          <EngineSettings settings={settings} values={values} onChange={(key, value) => setValues({ ...values, [key]: value })} />
+          <EngineSettings settings={settings.filter((s) => s.place !== "labels")} values={values} onChange={(key, value) => setValues({ ...values, [key]: value })} />
           <label className="al-name">
             실행 이름
             <input value={name} maxLength={120} onChange={(e) => setName(e.target.value)} placeholder={`${dataset?.name ?? ""} · 비우면 데이터셋 이름과 날짜`} />
@@ -784,11 +793,24 @@ function RegisteredLabels({ n, model }: { n: number; model: AutolabelModel | und
   );
 }
 
+/** A setting that belongs to what is searched for: what is not to be taken for a label. */
+function BesideLabels({ setting, value, lacks, onChange }: { setting: EngineSetting; value: unknown; lacks: string[]; onChange: (value: string) => void }) {
+  return (
+    <div className="al-beside">
+      <label className="al-field" htmlFor={`set-${setting.key}`}>
+        {setting.title}
+      </label>
+      <input id={`set-${setting.key}`} type="text" spellCheck={false} disabled={lacks.length > 0} value={String(value ?? setting.default ?? "")} onChange={(e) => onChange(e.target.value)} />
+      {lacks.length > 0 ? <span className="small al-warn">{lacks.join(" · ")}을(를) 함께 골라야 쓸 수 있습니다.</span> : setting.help && <span className="muted small">{setting.help}</span>}
+    </div>
+  );
+}
+
 /** The labeler's own settings, folded: what they are set to in one line, and the fields. */
 function EngineSettings({ settings, values, onChange }: { settings: EngineSetting[]; values: Record<string, unknown>; onChange: (key: string, value: unknown) => void }) {
   const [open, setOpen] = useState(false);
   const now = (s: EngineSetting) => values[s.key] ?? s.default;
-  const said = (s: EngineSetting) => (s.type === "choice" ? (s.choices?.find(([v]) => v === now(s))?.[1] ?? String(now(s))) : String(now(s) ?? "") || "없음");
+  const said = (s: EngineSetting) => settingSays(s, values[s.key]);
   if (settings.length === 0) return null;
   return (
     <>
