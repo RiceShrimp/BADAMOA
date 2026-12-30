@@ -28,6 +28,8 @@ import {
   visible,
 } from "./inferTypes";
 import { Icon, Modal, copyText, timeAgo, usePolling } from "./ui";
+import { leaving } from "./leave";
+import { composing } from "./keys";
 
 const MODEL_KEY = "badamoa.infer.models";
 const SHOWN_KEY = "badamoa.infer.shown";
@@ -139,7 +141,7 @@ export function Infer({ isAdmin }: { isAdmin: boolean }) {
           lookRef.current = next;
           lastLook = next.id;
           setError(null);
-          window.history.replaceState(null, "", `#/infer/look/${next.id}`);
+          leaving.setAddress(`#/infer/look/${next.id}`);
         } catch (e) {
           setError(e instanceof Error ? e.message : String(e));
         }
@@ -177,7 +179,7 @@ export function Infer({ isAdmin }: { isAdmin: boolean }) {
           setOptions(found.options);
         } catch (e) {
           setError(e instanceof ApiError && e.status === 404 ? "본 기록이 지워졌거나 기간이 지났습니다. 새로 시작하세요." : String((e as Error).message));
-          window.history.replaceState(null, "", "#/infer");
+          leaving.setAddress("#/infer");
         }
         return;
       }
@@ -314,7 +316,7 @@ export function Infer({ isAdmin }: { isAdmin: boolean }) {
     const next = inputs.filter((_, i) => i !== n);
     if (!next.length) {
       reset();
-      window.history.replaceState(null, "", "#/infer");
+      leaving.setAddress("#/infer");
       return;
     }
     setAt((a) => Math.min(a > n ? a - 1 : a, next.length - 1));
@@ -645,7 +647,7 @@ function Words({ value, onChange }: { value: string; onChange: (words: string) =
       <input
         value={text}
         onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => e.key === "Enter" && send()}
+        onKeyDown={(e) => e.key === "Enter" && !composing(e.nativeEvent) && send()}
         onBlur={send}
         placeholder="찾을 것을 쉼표로 (예: car, person)"
         aria-label="찾을 단어"

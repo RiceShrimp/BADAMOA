@@ -4,6 +4,8 @@ import remarkGfm from "remark-gfm";
 import { api } from "./api";
 import "./guides.css";
 import { copyText, Icon, usePolling } from "./ui";
+import { leaving } from "./leave";
+import { composing, keyOf } from "./keys";
 
 export interface GuideInfo {
   name: string;
@@ -186,7 +188,7 @@ function HeadingAnchor({ href, id }: { href: string; id: string }) {
       title="이 부분의 링크 복사"
       onClick={async (e) => {
         e.preventDefault();
-        window.history.replaceState(null, "", href);
+        leaving.setAddress(href);
         document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
         if (await copyText(window.location.href)) {
           setCopied(true);
@@ -326,7 +328,7 @@ export function GuidesPage({ name, section }: { name?: string; section?: string 
             href={to}
             onClick={(e) => {
               e.preventDefault();
-              window.history.replaceState(null, "", to);
+              leaving.setAddress(to);
               document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
             }}
           >
@@ -472,7 +474,7 @@ export function GuidesPage({ name, section }: { name?: string; section?: string 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = e.target instanceof HTMLElement && (e.target.closest("input, textarea, select") || e.target.isContentEditable);
-      if (e.key !== "/" || typing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (keyOf(e) !== "/" || typing || e.ctrlKey || e.metaKey || e.altKey) return;
       e.preventDefault();
       setTocOpen(true);
       window.setTimeout(() => searchRef.current?.focus(), 0);
@@ -482,7 +484,7 @@ export function GuidesPage({ name, section }: { name?: string; section?: string 
   }, []);
 
   const go = (id: string) => {
-    window.history.replaceState(null, "", target(id));
+    leaving.setAddress(target(id));
     document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
     setTocOpen(false);
   };
@@ -597,6 +599,7 @@ export function GuidesPage({ name, section }: { name?: string; section?: string 
               aria-label="설명서에서 찾기"
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
+                if (composing(e.nativeEvent)) return;
                 if (e.key === "Enter") {
                   e.preventDefault();
                   step(e.shiftKey ? -1 : 1);

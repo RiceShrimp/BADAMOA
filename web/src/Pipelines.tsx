@@ -22,7 +22,8 @@ import { NewRun } from "./Training";
 import { type NodeInfo, api } from "./api";
 import type { TreeDataset } from "./catalogTypes";
 import { METRIC_LABEL, type ModelInfo, keyMetrics } from "./trainTypes";
-import { Icon, Modal, Stat, duration, timeAgo, usePolling } from "./ui";
+import { leaving } from "./leave";
+import { Icon, Modal, Stat, duration, timeAgo, usePolling, useTyped, useUnsaved } from "./ui";
 import { VIDEO_DEFAULTS, VideoFields, type VideoSettings } from "./VideoImport";
 import "./pipelines.css";
 
@@ -535,6 +536,8 @@ function Composer({ templateId = "", pipelineId = "" }: { templateId?: string; p
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
+  const { typed, reset, form } = useTyped();
+  useUnsaved(typed, undefined, reset);
   const project = projects?.find((p) => p.id === (editing?.project_id ?? projectId));
 
   useEffect(() => {
@@ -682,7 +685,7 @@ function Composer({ templateId = "", pipelineId = "" }: { templateId?: string; p
     );
   if (!data || (!editing && pipelineId) || !templates) return <div className="muted">불러오는 중…</div>;
   return (
-    <>
+    <div {...form}>
       <nav className="page-crumbs">
         <AllProjects page="pipelines">파이프라인</AllProjects>
         {project && <a href={projectHref("pipelines", project.id)}>{project.name}</a>}
@@ -704,7 +707,16 @@ function Composer({ templateId = "", pipelineId = "" }: { templateId?: string; p
           {!editing && (
             <label>
               시작
-              <select value={from?.id ?? ""} onChange={(e) => (window.location.hash = e.target.value ? `#/pipelines/new/${e.target.value}` : "#/pipelines/new")}>
+              <select
+                value={from?.id ?? ""}
+                onChange={(e) => {
+                  const to = e.target.value ? `#/pipelines/new/${e.target.value}` : "#/pipelines/new";
+                  if (!leaving.mayLeave()) return; // it puts other steps in place of these
+                  leaving.grant(to);
+                  window.location.hash = to;
+                }}
+                data-free
+              >
                 <option value="">빈 파이프라인</option>
                 {templates.map((t) => (
                   <option key={t.id} value={t.id}>
@@ -738,13 +750,13 @@ function Composer({ templateId = "", pipelineId = "" }: { templateId?: string; p
                   <span className="muted small ellipsis">{describe(s, steps, i, data)}</span>
                 </button>
                 <span className="pl-compose-tools">
-                  <button type="button" className="icon-button" disabled={i === 0} onClick={() => move(i, -1)} title="위로" aria-label="위로">
+                  <button type="button" className="icon-button" data-edits disabled={i === 0} onClick={() => move(i, -1)} title="위로" aria-label="위로">
                     ↑
                   </button>
-                  <button type="button" className="icon-button" disabled={i === steps.length - 1} onClick={() => move(i, 1)} title="아래로" aria-label="아래로">
+                  <button type="button" className="icon-button" data-edits disabled={i === steps.length - 1} onClick={() => move(i, 1)} title="아래로" aria-label="아래로">
                     ↓
                   </button>
-                  <button type="button" className="icon-button" onClick={() => setSteps(steps.filter((x) => x.key !== s.key))} title="빼기" aria-label="빼기">
+                  <button type="button" className="icon-button" data-edits onClick={() => setSteps(steps.filter((x) => x.key !== s.key))} title="빼기" aria-label="빼기">
                     <Icon name="x" size={13} />
                   </button>
                 </span>
@@ -784,7 +796,7 @@ function Composer({ templateId = "", pipelineId = "" }: { templateId?: string; p
                 <div key={g.group}>
                   <div className="eyebrow">{g.group}</div>
                   {g.kinds.map((k) => (
-                    <button type="button" key={k.kind} className="pl-add-item" onClick={() => add(k.kind)}>
+                    <button type="button" key={k.kind} className="pl-add-item" data-edits onClick={() => add(k.kind)}>
                       <strong>{k.label}</strong>
                       <span className="muted small">{k.what}</span>
                     </button>
@@ -851,7 +863,7 @@ function Composer({ templateId = "", pipelineId = "" }: { templateId?: string; p
           </button>
         </div>
       </div>
-    </>
+    </div>
   );
 }
 
