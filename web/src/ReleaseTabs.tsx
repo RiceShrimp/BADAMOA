@@ -3,7 +3,7 @@ import { METRIC_NAME, SPLIT_COLOR } from "./DataBoard";
 import { api } from "./api";
 import { type ReleaseInfo, SPLIT_LABEL, STATE_LABEL, type TreeDataset, bytesLabel, classColor } from "./catalogTypes";
 import { metric } from "./trainTypes";
-import { Icon, timeAgo, usePolling } from "./ui";
+import { Icon, timeAgo, usePolling, pressed } from "./ui";
 
 interface Charts {
   splits: Record<string, number>;
@@ -59,7 +59,8 @@ export function ClassesTab({
   const head = (key: typeof sort.key, label: string, right = false) => (
     <th
       className={`sortable ${right ? "right" : ""}`}
-      onClick={() => setSort(sort.key === key ? { key, dir: sort.dir === 1 ? -1 : 1 } : { key, dir: key === "name" || key === "id" ? 1 : -1 })}
+      {...pressed(() => setSort(sort.key === key ? { key, dir: sort.dir === 1 ? -1 : 1 } : { key, dir: key === "name" || key === "id" ? 1 : -1 }))}
+      aria-sort={sort.key === key ? (sort.dir === 1 ? "ascending" : "descending") : undefined}
     >
       {label}
       {sort.key === key ? (sort.dir === 1 ? " ↑" : " ↓") : ""}

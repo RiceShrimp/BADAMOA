@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { TagList } from "./Annotate";
 import { METRIC_LABEL, type Run, STAGE_LABEL, keyMetrics, metric } from "./trainTypes";
-import { Badge, STATUS_LABEL, duration, timeAgo, openRow } from "./ui";
+import { Badge, STATUS_LABEL, duration, timeAgo, openRow, pressed } from "./ui";
 
 /** Settings that are bookkeeping rather than a choice worth a column. */
 const HIDDEN_SETTINGS = new Set([
@@ -295,7 +295,7 @@ export function RunTable({
     <th
       key={key}
       className={`sortable ${numeric ? "right" : ""}`}
-      onClick={() => sortBy(key)}
+      {...pressed(() => sortBy(key))}
       aria-sort={sort?.key === key ? (sort.dir === 1 ? "ascending" : "descending") : undefined}
       title="눌러서 정렬"
     >

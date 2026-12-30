@@ -471,9 +471,11 @@ if (typeof document !== "undefined")
   });
 
 /** A row of a table that opens something: with the mouse, and with Enter once Tab is on it. */
-export function openRow(open: () => void) {
+export const openRow = (open: () => void) => ({ className: "clickable", ...pressed(open) });
+
+/** The same for anything else that is no button and does something when clicked (a column's heading that sorts). */
+export function pressed(open: () => void) {
   return {
-    className: "clickable",
     tabIndex: 0,
     onClick: open,
     onKeyDown: (e: ReactKey) => {

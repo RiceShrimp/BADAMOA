@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useRef } from "react";
 import { classColor } from "./catalogTypes";
 import { metric } from "./trainTypes";
-import { useDialogFocus } from "./ui";
+import { useDialogFocus, pressed } from "./ui";
 
 export interface MediaFile {
   name: string;
@@ -482,7 +482,8 @@ function TableView({
                   <th
                     key={c}
                     className="sortable"
-                    onClick={() => setSort(sort?.col === i ? { col: i, dir: sort.dir === 1 ? -1 : 1 } : { col: i, dir: 1 })}
+                    {...pressed(() => setSort(sort?.col === i ? { col: i, dir: sort.dir === 1 ? -1 : 1 } : { col: i, dir: 1 }))}
+                    aria-sort={sort?.col === i ? (sort.dir === 1 ? "ascending" : "descending") : undefined}
                   >
                     {c}
                     {sort?.col === i ? (sort.dir === 1 ? " ↑" : " ↓") : ""}

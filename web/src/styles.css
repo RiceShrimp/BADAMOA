@@ -529,6 +529,7 @@ tr:focus-visible,
   outline-offset: 2px;
 }
 tr:focus-visible,
+th:focus-visible,
 .nav-item:focus-visible {
   outline-offset: -2px; /* inside: a table and the menu cut off what sticks out */
 }
