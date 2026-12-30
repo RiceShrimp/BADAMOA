@@ -2,7 +2,7 @@ import { LayoutSwitch, layoutClass, useCardLayout } from "./CardLayout";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { type BoardProject, useBoardFilter } from "./Boards";
 import { ClassFilter } from "./ClassFilter";
-import { Collage, SPLIT_COLOR, Shot, rememberProject } from "./DataBoard";
+import { Collage, SPLIT_COLOR, Shot } from "./DataBoard";
 import { ItemViewer } from "./ItemViewer";
 import { EvalPlaceFields, useEvalPlace, usePlaces } from "./ModelOps";
 import { MixNotice } from "./Mixes";
@@ -11,7 +11,7 @@ import type { ItemFilter } from "./ReleaseMaker";
 import { NewSetDialog } from "./Labeling";
 import { OrderReset, SortHandle, SortItem, Sortable, useOrder } from "./Order";
 import { Pager, usePaging } from "./Pager";
-import { useProject } from "./ProjectPicker";
+import { AllProjects, useInProject, useProject } from "./ProjectPicker";
 import { colorFor } from "./ReleaseTabs";
 import { api } from "./api";
 import { AliasChip } from "./Annotate";
@@ -325,11 +325,11 @@ function ProjectReviewCard({ group }: { group: ReviewProject }) {
   const lines = useOrder(`review.datasets.${project.id}`, datasets, datasetId).ordered; // as on the project's own screen
   return (
     <div className="data-card review-card">
-      <a className="data-card-link" href={`#/review/project/${project.id}`} onClick={() => rememberProject(project.id)}>
+      <a className="data-card-link" href={`#/review/project/${project.id}`}>
         <Collage shots={datasets[0].collage} colorOf={classColor} />
         <div className="data-card-body">
           <div className="data-card-title">
-            <span className="with-grip"><SortHandle /><strong>{project.name}</strong></span>
+            <span className="with-grip"><SortHandle /><strong title={project.name}>{project.name}</strong></span>
           </div>
           <div className="muted small">
             데이터셋 {datasets.length} · 이미지 {images.toLocaleString()}
@@ -347,7 +347,7 @@ function ProjectReviewCard({ group }: { group: ReviewProject }) {
       </a>
       <div className="board-lines">
         {lines.slice(0, LINES).map((c) => (
-          <a key={c.dataset.id} href={`#/review/${c.release.id}`} className="board-line" onClick={() => rememberProject(project.id)}>
+          <a key={c.dataset.id} href={`#/review/${c.release.id}`} className="board-line">
             <Icon name="database" size={12} />
             <span className="ellipsis">
               {c.dataset.name} <span className="muted">{versionName(c)}</span>
@@ -367,7 +367,6 @@ function ProjectReviewCard({ group }: { group: ReviewProject }) {
 function ReviewProjectPage({ projectId }: { projectId: string }) {
   const { data: board, error } = useReviewBoard();
   const { projects } = useProject();
-  useEffect(() => rememberProject(projectId), [projectId]);
   const mine = useMemo(() => (board?.datasets ?? []).filter((c) => c.project.id === projectId), [board, projectId]);
   const order = useOrder(`review.datasets.${projectId}`, mine, datasetId);
   const [layout, setLayout] = useCardLayout("review");
@@ -377,7 +376,7 @@ function ReviewProjectPage({ projectId }: { projectId: string }) {
   return (
     <>
       <nav className="page-crumbs">
-        <a href="#/review">검수</a>
+        <AllProjects page="review">검수</AllProjects>
         {project?.folder && <span>{project.folder}</span>}
         <strong>{project?.name ?? "…"}</strong>
       </nav>
@@ -416,7 +415,7 @@ function DatasetReviewCard({ card: c }: { card: ReviewCard }) {
       <Collage shots={c.collage} colorOf={classColor} title={c.flagged_shots ? "검사에 걸린 이미지" : undefined} />
       <div className="data-card-body">
         <div className="data-card-title">
-          <span className="with-grip"><SortHandle /><strong>{c.dataset.name}</strong></span>
+          <span className="with-grip"><SortHandle /><strong title={c.dataset.name}>{c.dataset.name}</strong></span>
           {c.release.draft && <span className="tag accent">작업 중</span>}
         </div>
         <div className="muted small">
@@ -515,9 +514,7 @@ function ReviewPage({ releaseId }: { releaseId: string }) {
     30000,
     [projectId],
   );
-  useEffect(() => {
-    if (projectId) rememberProject(projectId);
-  }, [projectId]);
+  useInProject(projectId);
   // This dataset's versions to check: its work in progress (where fixes go) first, then its versions, newest first.
   const choices = useMemo(
     () =>
@@ -537,7 +534,7 @@ function ReviewPage({ releaseId }: { releaseId: string }) {
   return (
     <>
       <nav className="page-crumbs">
-        <a href="#/review">검수</a>
+        <AllProjects page="review">검수</AllProjects>
         {project?.folder && <span>{project.folder}</span>}
         {projectId ? <a href={`#/review/project/${projectId}`}>{project?.name ?? "프로젝트"}</a> : <span>…</span>}
         <strong>{release ? `${release.dataset.name} ${title}` : "…"}</strong>

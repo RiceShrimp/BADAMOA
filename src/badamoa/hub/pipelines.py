@@ -512,7 +512,7 @@ def _note_of(config: dict[str, Any], out: dict[str, Any]) -> None:
 
 def _set_of(config: dict[str, Any], out: dict[str, Any]) -> None:
     """A labeling set's settings, as 라벨링 묶음 만들기 and 새 오토라벨 take them: its name, images to a part (or all of
-    it to one person), whether someone approves the work (검수하기, off unless asked)."""
+    it to one person), whether someone approves the work (확인하기, off unless asked)."""
     divide = str(config.get("divide") or "size")
     if divide not in DIVIDE:
         raise ServiceError(400, "나누기는 size(일감 하나에 몇 장) · one(한 사람에게 모두)입니다.")
@@ -2019,7 +2019,7 @@ def _summary(db: Session, project: Project | None, dataset: Dataset | None, step
         return said + (f" · 확신도 {c['accept']} 이상 자동 승인" if c.get("accept") is not None else "")
     if kind == "label":
         parts = "한 사람에게 모두" if c.get("divide") == "one" else f"일감 하나에 {c.get('part_size', 50)}장"
-        return f"{parts}{' · 검수하기' if c.get('review') else ''} · 사람이 끝낼 때까지 기다림"
+        return f"{parts}{' · 확인하기' if c.get('review') else ''} · 사람이 끝낼 때까지 기다림"
     if kind == "mix":
         return f"재료의 최신 버전에서 같은 규칙으로 {_version_said(c)}"
     if kind == "confirm":
@@ -2184,6 +2184,7 @@ def pipeline_view(db: Session, settings: HubSettings, pipeline: Pipeline, detail
         "id": pipeline.id,
         "name": pipeline.name,
         "project_id": pipeline.project_id,
+        "project": {"id": project.id, "name": project.name} if project else None,
         "dataset": {"id": dataset.id, "name": dataset.name, "task": catalog.dataset_task(dataset)} if dataset else None,
         "steps": _steps_view(db, project, dataset, pipeline.steps),
         "trigger": pipeline.trigger,
@@ -2201,23 +2202,28 @@ def pipeline_view(db: Session, settings: HubSettings, pipeline: Pipeline, detail
     return view
 
 
-def board(db: Session, settings: HubSettings, project_id: str) -> dict[str, Any]:
-    """The 파이프라인 screen for a project: its saved pipelines, and the runs (theirs and the ones without)."""
-    catalog.get_project(db, project_id)
+def board(db: Session, settings: HubSettings, project_id: str = "") -> dict[str, Any]:
+    """The 파이프라인 screen: a project's saved pipelines and runs (theirs and the ones without), or with no project
+    those of every project not in the trash."""
+    if project_id:
+        catalog.get_project(db, project_id)
+        owners = [project_id]
+    else:
+        owners = list(db.scalars(select(Project.id).where(Project.deleted_at.is_(None))))
     pipelines = db.scalars(
         select(Pipeline)
-        .where(Pipeline.project_id == project_id, Pipeline.deleted_at.is_(None))
+        .where(Pipeline.project_id.in_(owners), Pipeline.deleted_at.is_(None))
         .order_by(Pipeline.created_at.desc())
     ).all()
     runs = db.scalars(
         select(PipelineRun)
-        .where(PipelineRun.project_id == project_id)
+        .where(PipelineRun.project_id.in_(owners))
         .order_by(PipelineRun.created_at.desc())
         .limit(MAX_RUNS_SHOWN)
     ).all()
     counts = dict(
         db.execute(
-            select(PipelineRun.status, func.count()).where(PipelineRun.project_id == project_id).group_by(PipelineRun.status)
+            select(PipelineRun.status, func.count()).where(PipelineRun.project_id.in_(owners)).group_by(PipelineRun.status)
         ).all()
     )
     promoted = sum(

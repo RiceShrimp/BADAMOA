@@ -108,12 +108,19 @@
   gap: 5px;
   padding: 10px 12px 12px;
 }
+/* the name has the line to itself; its tags (task, version, 작업 중) go on the next */
 .data-card-title {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 5px 6px;
   min-width: 0;
+}
+.data-card-title > :first-child {
+  flex: 1 0 100%;
+}
+.data-card-title > strong:first-child {
+  max-width: 100%;
 }
 .data-card-title strong {
   min-width: 0;
@@ -1023,10 +1030,6 @@ tr.clickable:hover td {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-}
-.title-tags {
-  flex-wrap: nowrap;
-  flex-shrink: 0;
 }
 .task-tags {
   margin: 2px 0;

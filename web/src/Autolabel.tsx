@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 import { type BoardProject, useBoardFilter } from "./Boards";
 import { AutolabelNew } from "./AutolabelNew";
 import { type AutolabelResult, type AutolabelRun, GOING, Outcome, RunPage, RunsTable, StatusBadge, modelName, targetName } from "./AutolabelRuns";
-import { TaskTags, rememberProject } from "./DataBoard";
+import { TaskTags } from "./DataBoard";
 import { InstallHere, PrepareServer } from "./EngineSetup";
 import { type Order, OrderReset, SortHandle, SortItem, Sortable, useOrder } from "./Order";
-import { ProjectPicker, useProject } from "./ProjectPicker";
+import { AllProjects, useInProject, useProject } from "./ProjectPicker";
 import { api } from "./api";
 import type { AutolabelStatus } from "./catalogTypes";
 import { type EngineModel, count as n, useEngines } from "./engine";
@@ -253,7 +253,7 @@ function AutolabelBoard({ isAdmin }: { isAdmin: boolean }) {
 function ProjectBoardCard({ card: c }: { card: ProjectCard }) {
   return (
     <div className={`data-card${c.runs === 0 && c.models === 0 ? " board-quiet" : ""}`}>
-      <a className="data-card-link" href={`#/autolabel/project/${c.project.id}`} onClick={() => rememberProject(c.project.id)}>
+      <a className="data-card-link" href={`#/autolabel/project/${c.project.id}`}>
         <div className="data-card-body">
           <div className="data-card-title">
             <span className="with-grip">
@@ -327,8 +327,8 @@ function ProjectBoardCard({ card: c }: { card: ProjectCard }) {
 // ---- a project's runs and sets -----------------------------------------------------------
 
 function ProjectRuns({ projectId }: { projectId: string }) {
-  const { projects, choose } = useProject();
-  useEffect(() => rememberProject(projectId), [projectId]);
+  const { projects } = useProject();
+  useInProject(projectId);
   const [going, setGoing] = useState(false);
   const { data: runs, error } = usePolling(
     () => api<AutolabelRun[]>(`/autolabel/runs?engines=true&project_id=${projectId}`),
@@ -349,7 +349,7 @@ function ProjectRuns({ projectId }: { projectId: string }) {
   return (
     <>
       <nav className="page-crumbs">
-        <a href="#/autolabel">오토라벨</a>
+        <AllProjects page="autolabel">오토라벨</AllProjects>
         {project?.folder && <span>{project.folder}</span>}
         <strong>{project?.name ?? "…"}</strong>
       </nav>
@@ -361,14 +361,6 @@ function ProjectRuns({ projectId }: { projectId: string }) {
           </p>
         </div>
         <div className="head-actions">
-          <ProjectPicker
-            projects={projects}
-            projectId={projectId}
-            onChange={(id) => {
-              choose(id);
-              window.location.hash = `#/autolabel/project/${id}`;
-            }}
-          />
           <a className="btn primary" href="#/autolabel/new">
             <Icon name="plus" />새 오토라벨
           </a>
@@ -413,7 +405,7 @@ function ProjectRuns({ projectId }: { projectId: string }) {
                       <a href={`#/labeling/${s.id}`}>
                         <strong>{s.name}</strong>
                       </a>
-                      <span className="muted small"> · {s.review ? "검수함" : "검수 없음"}</span>
+                      <span className="muted small"> · {s.review ? "확인 있음" : "확인 없음"}</span>
                     </td>
                     <td>{s.dataset?.name ?? "–"}</td>
                     <td className="right num">

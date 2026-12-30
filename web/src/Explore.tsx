@@ -3,10 +3,10 @@ import { useDebounced } from "./Annotate";
 import { useBoardFilter } from "./Boards";
 import { ItemViewer } from "./ItemViewer";
 import { colorFor } from "./ReleaseTabs";
-import { TaskTags, rememberProject } from "./DataBoard";
+import { TaskTags } from "./DataBoard";
 import { type Order, OrderReset, SortHandle, SortItem, Sortable, useOrder } from "./Order";
 import { DataAfterChoice, type GpuChoice, GpuChips, ImagesNote, PlaceGrid, PlaceRow, type PlaceServer, ServerSelect, copiedTo, gpuBody, spaceShort } from "./ServerPlace";
-import { ProjectPicker, useProject } from "./ProjectPicker";
+import { AllProjects, ProjectPicker, useInProject, useProject } from "./ProjectPicker";
 import { LogTail } from "./Training";
 import { api, apiUpload } from "./api";
 import type { ReleaseInfo, TreeDataset } from "./catalogTypes";
@@ -294,12 +294,12 @@ function Meter({ done, total }: { done: number; total: number }) {
 function ProjectBoardCard({ card: c }: { card: ProjectCard }) {
   return (
     <div className={`data-card${c.embedded === 0 && c.jobs === 0 ? " board-quiet" : ""}`}>
-      <a className="data-card-link" href={`#/explore/project/${c.project.id}`} onClick={() => rememberProject(c.project.id)}>
+      <a className="data-card-link" href={`#/explore/project/${c.project.id}`}>
         <div className="data-card-body">
           <div className="data-card-title">
             <span className="with-grip">
               <SortHandle />
-              <strong>{c.project.name}</strong>
+              <strong title={c.project.name}>{c.project.name}</strong>
             </span>
             {c.going > 0 && <Badge kind="running">도는 중 {c.going}</Badge>}
           </div>
@@ -363,9 +363,9 @@ export function NewEmbedding({
   onClose: () => void;
   onStarted: (jobId: string) => void;
 }) {
-  const { projects, projectId: remembered, choose } = useProject();
-  const [picked, setPicked] = useState(fixedProject ?? "");
-  const projectId = fixedProject ?? (picked || remembered);
+  const { projects, projectId: first } = useProject();
+  const [picked, setPicked] = useState(""); // on the board of every project it is picked here
+  const projectId = fixedProject ?? (picked || first);
   const { data: rows } = usePolling(
     () => (projectId ? api<VersionRow[]>(`/projects/${projectId}/explore/versions`) : Promise.resolve(null)),
     0,
@@ -433,7 +433,6 @@ export function NewEmbedding({
             projectId={projectId}
             onChange={(id) => {
               setPicked(id);
-              choose(id);
               setReleaseId("");
             }}
           />
@@ -632,6 +631,7 @@ function EmbedJobPage({ jobId }: { jobId: string }) {
   const [going, setGoing] = useState(false);
   const { data: job, error, refresh } = usePolling(() => api<EmbedJob>(`/embeddings/jobs/${jobId}`), going ? 3000 : 20000, [jobId]);
   useEffect(() => setGoing(GOING.includes(job?.status ?? "")), [job?.status]);
+  useInProject(job?.project?.id);
   const [failed, setFailed] = useState<string | null>(null);
   const [again, setAgain] = useState(false);
   if (error && !job) return <div className="error">{error}</div>;
@@ -650,7 +650,7 @@ function EmbedJobPage({ jobId }: { jobId: string }) {
   return (
     <>
       <nav className="page-crumbs">
-        <a href="#/explore">이미지 탐색</a>
+        <AllProjects page="explore">이미지 탐색</AllProjects>
         {job.project && <a href={`#/explore/project/${job.project.id}`}>{job.project.name}</a>}
         <strong>임베딩 기록</strong>
       </nav>
@@ -802,8 +802,7 @@ function VersionEmbeddings({ projectId, nudge, onStart }: { projectId: string; n
 
 /** A project's images found by words or by another image, its versions' vectors, and its embedding jobs. */
 function ExploreProject({ projectId, like = 0 }: { projectId: string; like?: number }) {
-  const { projects, choose } = useProject();
-  useEffect(() => rememberProject(projectId), [projectId]);
+  const { projects } = useProject();
   const project = projects?.find((p) => p.id === projectId);
   const [status, setStatus] = useState<ExploreStatus | null>(null);
   const [tree, setTree] = useState<TreeDataset[]>([]);
@@ -932,7 +931,7 @@ function ExploreProject({ projectId, like = 0 }: { projectId: string; like?: num
   return (
     <>
       <nav className="page-crumbs">
-        <a href="#/explore">이미지 탐색</a>
+        <AllProjects page="explore">이미지 탐색</AllProjects>
         {project?.folder && <span>{project.folder}</span>}
         <strong>{project?.name ?? "…"}</strong>
       </nav>
@@ -944,14 +943,6 @@ function ExploreProject({ projectId, like = 0 }: { projectId: string; like?: num
           </p>
         </div>
         <div className="head-actions">
-          <ProjectPicker
-            projects={projects}
-            projectId={projectId}
-            onChange={(id) => {
-              choose(id);
-              window.location.hash = `#/explore/project/${id}`;
-            }}
-          />
           <button className="primary" onClick={() => setStarting({})}>
             <Icon name="plus" />새 임베딩
           </button>

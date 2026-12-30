@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { AliasChip } from "./Annotate";
 import { EngineRun } from "./EngineRun";
+import { AllProjects, useInProject } from "./ProjectPicker";
 import { LogTail } from "./Training";
 import { api } from "./api";
 import { type EngineProgress, count as n } from "./engine";
@@ -210,6 +211,7 @@ export function RunPage({ opId }: { opId: string }) {
   const [going, setGoing] = useState(false);
   const { data: run, error, refresh } = usePolling(() => api<RunDetail>(`/autolabel/runs/${opId}`), going ? 3000 : 20000, [opId]);
   useEffect(() => setGoing(GOING.includes(run?.status ?? "")), [run?.status]);
+  useInProject(run?.project?.id);
   const [failed, setFailed] = useState<string | null>(null);
   if (error && !run) return <div className="error">{error}</div>;
   if (!run) return <div className="muted">불러오는 중…</div>;
@@ -228,7 +230,7 @@ export function RunPage({ opId }: { opId: string }) {
   return (
     <>
       <nav className="page-crumbs">
-        <a href="#/autolabel">오토라벨</a>
+        <AllProjects page="autolabel">오토라벨</AllProjects>
         {run.project && <a href={`#/autolabel/project/${run.project.id}`}>{run.project.name}</a>}
         <strong>기록</strong>
       </nav>
@@ -293,7 +295,7 @@ export function RunPage({ opId }: { opId: string }) {
       {run.status === "succeeded" && run.set && (
         <div className="notice small">
           {run.current
-            ? `"${run.set.name}"에서 라벨 안 한 이미지를 열면 이 기록의 예측에서 시작합니다${run.accept != null ? ` · 자동 승인한 이미지는 ${run.set.review ? "검수" : "완료"}로 갔습니다` : ""}.`
+            ? `"${run.set.name}"에서 라벨 안 한 이미지를 열면 이 기록의 예측에서 시작합니다${run.accept != null ? ` · 자동 승인한 이미지는 ${run.set.review ? "확인으로" : "완료로"} 갔습니다` : ""}.`
             : `"${run.set.name}"에는 이후 다른 오토라벨이 돌았습니다. 라벨링은 가장 최근 것의 예측에서 시작합니다.`}
         </div>
       )}

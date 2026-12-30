@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { rememberProject } from "./DataBoard";
 import { type Missing, MissingClasses, missingOf } from "./EngineApply";
 import type { ModuleInfo } from "./Modules";
+import { rememberProject, rememberedProject } from "./ProjectPicker";
 import { api } from "./api";
 import { type Applied, type EngineRunInfo, callModule, message } from "./engine";
 
@@ -19,14 +19,6 @@ const CALLS = new Set([
   "runs.decide",
   "runs.apply",
 ]);
-
-function rememberedProject(): string {
-  try {
-    return localStorage.getItem("badamoa.project") ?? "";
-  } catch {
-    return "";
-  }
-}
 
 const themeNow = () => (document.documentElement.dataset.theme === "dark" ? "dark" : "light");
 

@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from . import activity as feeds
 from . import (
     address,
     admin,
@@ -234,6 +235,14 @@ def activity(
     return services.list_activity(db, limit)
 
 
+@router.get("/activity/feed")
+def activity_feed(
+    limit: int = 8, _: User = Depends(current_user), db: Session = Depends(db_session)
+) -> list[dict[str, Any]]:
+    """The home screen's 최근 활동: a sentence for each line, the same thing done in a row as one line with a count."""
+    return feeds.feed(db, limit)
+
+
 # ---- users (admin) -------------------------------------------------------------
 
 
@@ -338,8 +347,7 @@ def get_node(
     node = services.get_node(db, node_id)
     data = services.node_view(db, hub.settings, node)
     data["disk_forecast"] = resources.disk_forecast(db, node)
-    names = {node.id: node.name}
-    data["recent_jobs"] = [services.serialize_job(j, names) for j in services.list_jobs(db, None, node.id, 10)]
+    data["recent_jobs"] = services.job_views(db, hub.settings, services.list_jobs(db, None, node.id, 10))
     return data
 
 
@@ -660,8 +668,24 @@ def list_jobs(
     db: Session = Depends(db_session),
     hub: Hub = Depends(get_hub),
 ) -> list[dict[str, Any]]:
-    names = services.node_name_map(db)
-    return [services.job_view(db, hub.settings, j, names) for j in services.list_jobs(db, status, node_id, limit)]
+    return services.job_views(db, hub.settings, services.list_jobs(db, status, node_id, limit))
+
+
+@router.get("/jobs/page")
+def page_jobs(
+    status: str | None = None,
+    kind: str | None = None,
+    page: int = 0,
+    page_size: int = 60,
+    _: User = Depends(current_user),
+    db: Session = Depends(db_session),
+    hub: Hub = Depends(get_hub),
+) -> dict[str, Any]:
+    """The 작업 screen: a page of every job, with true counts by state and kind. A row leaves out what only the job
+    itself shows (its parameters and result can be long)."""
+    found = services.page_jobs(db, status, kind, page, page_size)
+    rows = services.job_views(db, hub.settings, found["jobs"])
+    return {**found, "jobs": [{k: v for k, v in row.items() if k not in ("params", "result")} for row in rows]}
 
 
 @router.post("/jobs")
@@ -679,7 +703,7 @@ def create_job(
 def get_job(
     job_id: str, _: User = Depends(current_user), db: Session = Depends(db_session), hub: Hub = Depends(get_hub)
 ) -> dict:
-    return services.job_view(db, hub.settings, services.get_job(db, job_id))
+    return services.job_views(db, hub.settings, [services.get_job(db, job_id)])[0]
 
 
 @router.get("/jobs/{job_id}/logs")

@@ -125,9 +125,12 @@ def listing(db: Session, settings: HubSettings, user: User) -> list[dict[str, An
     return [{**m, "source": module_sources.source(db, settings, m["name"])} for m in found]
 
 
-def install(db: Session, user: User, settings: HubSettings, storage: Storage, path: Path, via: str = "ui") -> Module:
+def install(
+    db: Session, user: User, settings: HubSettings, storage: Storage, path: Path, via: str = "ui", host: str = ""
+) -> Module:
     """Keep an uploaded module file: a new module (switched on when this Hub knows its contract), or a new version
-    of an installed one, which stays as it is when the new one cannot be switched on."""
+    of an installed one, which stays as it is when the new one cannot be switched on. ``host``: where the file was
+    fetched from (``module_sources``)."""
     services.require_admin(user)
     try:
         manifest = module_format.read(path)
@@ -148,9 +151,10 @@ def install(db: Session, user: User, settings: HubSettings, storage: Storage, pa
     row.title, row.version, row.manifest = manifest.title, manifest.version, manifest.model_dump()
     row.blob, row.bytes = blob, size
     row.installed_by, row.installed_at = user.id, utcnow()
-    services.audit(
-        db, user.id, via, "module.install", row.name, version=row.version, before=before.get("version"), problem=why or None
-    )
+    told = {"version": row.version, "before": before.get("version"), "problem": why or None}
+    if host:
+        told["host"] = host
+    services.audit(db, user.id, via, "module.fetch" if host else "module.install", row.name, **told)
     db.flush()
     _let_go(db, settings, {before["blob"]} if before and before["blob"] != blob else set())
     return row
@@ -463,6 +467,7 @@ def _call_describe(db: Session, settings: HubSettings, user: User, row: Module, 
     elif known.blob != row.blob:
         known.description = {}
     job = _job(db, user, row, node, "describe", {}, gpus=0)
+    services.audit(db, user.id, "ui", "module.prepare", node.id, module=row.name, name=node.name)
     known.blob, known.job_id, known.error, known.told = row.blob, job.id, "", False
     return {"state": "running", "description": known.description or None, "error": ""}
 

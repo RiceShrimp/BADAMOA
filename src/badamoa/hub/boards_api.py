@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from . import boards
+from . import boards, pipelines
 from .deps import Hub, current_user, db_session, get_hub
 from .models import User
 
@@ -46,3 +46,11 @@ def models(
 ) -> dict[str, Any]:
     """Each project's models: the ones with an alias, the best, the newest."""
     return boards.models_board(db, hub.settings)
+
+
+@router.get("/pipelines")
+def pipelines_board(
+    _: User = Depends(current_user), db: Session = Depends(db_session), hub: Hub = Depends(get_hub)
+) -> dict[str, Any]:
+    """Every project's saved pipelines and the newest runs (a project's own: ``/projects/{id}/pipelines``)."""
+    return pipelines.board(db, hub.settings)

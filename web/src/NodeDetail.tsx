@@ -531,8 +531,9 @@ export function NodeDetail({ nodeId, isAdmin }: { nodeId: string; isAdmin: boole
             )}
             {node.recent_jobs.map((job) => (
               <tr key={job.id}>
-                <td>
-                  <strong>{job.title}</strong> <span className="mono muted small">{job.type}</span>
+                <td className="job-cell">
+                  <strong>{job.label ?? job.title}</strong>
+                  {job.subject && <span title={job.subject}> · {job.subject}</span>}
                 </td>
                 <td>
                   <Badge kind={job.status}>{STATUS_LABEL[job.status]}</Badge>

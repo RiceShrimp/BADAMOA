@@ -274,7 +274,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         """작업의 상태, 실행 노드, 결과 또는 오류를 반환합니다."""
         user_of(ctx)
         with hub.db.session() as db:
-            return services.job_view(db, hub.settings, services.get_job(db, job_id))
+            return services.job_views(db, hub.settings, [services.get_job(db, job_id)])[0]
 
     @mcp.tool(title="작업 완료 대기", annotations=READ_ONLY)
     @guarded
@@ -301,8 +301,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         """최근 작업 목록. status(queued|running|succeeded|failed|canceled)와 node_id로 거를 수 있습니다."""
         user_of(ctx)
         with hub.db.session() as db:
-            names = services.node_name_map(db)
-            return [services.job_view(db, hub.settings, j, names) for j in services.list_jobs(db, status, node_id, limit)]
+            return services.job_views(db, hub.settings, services.list_jobs(db, status, node_id, limit))
 
     @mcp.tool(title="작업 로그", annotations=READ_ONLY)
     @guarded
@@ -682,7 +681,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
     @mcp.tool(title="라벨링 묶음 조회", annotations=READ_ONLY)
     @guarded
     def get_label_set(set_id: str, ctx: Context) -> dict[str, Any]:
-        """라벨링 묶음의 일감마다 맡은 사람 · 검수자 · 상태별 수 · 보드 칸(unassigned · labeling · review · done)과
+        """라벨링 묶음의 일감마다 라벨링할 사람 · 확인할 사람 · 상태별 수 · 보드 칸(unassigned · labeling · review · done)과
         라벨링할 곳(open_release_id). 일감의 이미지는 list_release_items(open_release_id, label_set=…)로 봅니다."""
         user = user_of(ctx)
         with hub.db.session() as db:
@@ -701,7 +700,8 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
     ) -> dict[str, Any]:
         """최신 버전(또는 작업 중)의 이미지로 라벨링 묶음을 만들어 part_size장씩 일감으로 나눕니다. filter: 버전 화면의
         필터 {"split", "state"(예: "unlabelled"), "class_id", "site", "camera", "q"}와 "edited"(작업 중에서 고친 것),
-        "suspect"(평가 id: 그 평가에서 어긋난 이미지, 많이 어긋난 순). 라벨은 데이터셋의 작업 중에 모입니다."""
+        "suspect"(평가 id: 그 평가에서 어긋난 이미지, 많이 어긋난 순). review: 다른 사람이 확인(승인 · 돌려보내기)할지.
+        라벨은 데이터셋의 작업 중에 모입니다."""
         user = user_of(ctx)
         with hub.db.session() as db:
             found = labeling.create_set(
@@ -722,7 +722,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
     ) -> dict[str, Any]:
         """등록한 모델로 라벨링 묶음의 "아직 안 함" 이미지에 라벨을 먼저 그립니다(오토라벨). model_id를 비우면 쓸 수 있는
         모델 목록(problem이 비어 있는 것이 쓸 수 있는 것)을 돌려줍니다. keep: 이보다 낮은 확신도의 예측은 버림(기본 0.25).
-        accept: 주면 예측이 모두 이 확신도 이상인 이미지는 바로 작업 중에 저장하고 검수(검수 없는 묶음은 완료)로 보냅니다.
+        accept: 주면 예측이 모두 이 확신도 이상인 이미지는 바로 작업 중에 저장하고 확인(확인 없는 묶음은 완료)으로 보냅니다.
         나머지는 라벨링하는 사람이 그 이미지를 열 때 모델이 그린 것에서 시작합니다. 사람이 라벨링한 이미지는 건드리지
         않습니다. node_id: 돌릴 서버(servers.nodes 중 fits인 것, 비우면 이미지가 있는 서버). 이미지가 없는 서버면 묶음의
         아직 안 한 이미지를 먼저 받은 뒤 돕니다. 진행은 get_label_set의 autolabel(status · result)로 봅니다."""

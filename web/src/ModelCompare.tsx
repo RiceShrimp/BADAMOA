@@ -1,3 +1,4 @@
+import { AllProjects } from "./ProjectPicker";
 import { useState } from "react";
 import { useDebounced } from "./Annotate";
 import { api } from "./api";
@@ -75,7 +76,7 @@ export function ModelCompare({ ids }: { ids: string[] }) {
   return (
     <>
       <nav className="page-crumbs">
-        <a href="#/models">모델</a>
+        <AllProjects page="models">모델</AllProjects>
         <strong>비교</strong>
       </nav>
       <div className="page-head">

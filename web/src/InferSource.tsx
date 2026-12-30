@@ -4,7 +4,7 @@ import { type GridItem, type ItemPage, type ReleaseInfo, SPLIT_LABEL, STATE_LABE
 import { ClassFilter } from "./ClassFilter";
 import type { InferLimits, InputSpec } from "./inferTypes";
 import { type Uploads, uploader } from "./inferUploads";
-import { useProject } from "./ProjectPicker";
+import { rememberProject, useProject } from "./ProjectPicker";
 import { Icon, usePolling } from "./ui";
 
 const TAB_KEY = "badamoa.infer.source";
@@ -147,7 +147,7 @@ function FromDataset({
   replaces: boolean;
   onAdd: (specs: InputSpec[], replace: boolean) => void;
 }) {
-  const { projects, projectId, choose } = useProject();
+  const { projects, projectId, choose, chosen } = useProject();
   const [release, setRelease] = useState(start);
   const [split, setSplit] = useState<string | null>(null);
   const [state, setState] = useState("");
@@ -163,8 +163,7 @@ function FromDataset({
   useEffect(() => {
     if (!start) return;
     setComing(start);
-    void api<ReleaseInfo>(`/releases/${start}`).then((info) => choose(info.project_id), () => setComing(""));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    void api<ReleaseInfo>(`/releases/${start}`).then((info) => rememberProject(info.project_id), () => setComing(""));
   }, [start]);
   const { data: tree } = usePolling(() => (projectId ? api<TreeDataset[]>(`/projects/${projectId}/datasets`) : Promise.resolve([])), 0, [projectId]);
   const sets = useMemo(() => (tree ?? []).filter((d) => d.releases.some((r) => !r.deleted_at && r.status !== "building")), [tree]);
@@ -213,7 +212,7 @@ function FromDataset({
   return (
     <>
       <div className="infer-row wrap">
-        {(projects?.length ?? 0) > 1 && (
+        {!chosen && (projects?.length ?? 0) > 1 && (
           <select value={projectId} onChange={(e) => choose(e.target.value)} aria-label="프로젝트">
             {projects?.map((p) => (
               <option key={p.id} value={p.id}>

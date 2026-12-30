@@ -369,10 +369,10 @@ def _work(
             raise Failed(f"그 주소의 파일은 다른 모듈({manifest.title})입니다. 지금 쓰는 것은 그대로 두었습니다.")
         with database.session() as db:
             user = db.get(User, user_id)  # still an admin: the install asks again
-            row = modules.install(db, user, settings, catalog.storage_for(str(settings.storage_dir)), temp)
+            storage = catalog.storage_for(str(settings.storage_dir))
+            row = modules.install(db, user, settings, storage, temp, host=_parts(url)[0])
             if keep:
                 _keep(db, settings, user, row.name, url, key, confirmed)
-            services.audit(db, user_id, "ui", "module.fetch", row.name, host=_parts(url)[0], kept=keep)
             db.flush()
             told["module"] = modules.view(db, settings, row)
         told.update(state="done")

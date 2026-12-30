@@ -4,7 +4,7 @@ import { Agents } from "./Agents";
 import { Autolabel } from "./Autolabel";
 import { ApiError, type NodeInfo, type User, api, getToken, setToken } from "./api";
 import { Datasets } from "./Datasets";
-import { TRASH_EVENT } from "./catalogTypes";
+import { type Project, TRASH_EVENT } from "./catalogTypes";
 import { Home } from "./Home";
 import { Infer } from "./Infer";
 import { Jobs } from "./Jobs";
@@ -20,6 +20,8 @@ import { GuidesPage } from "./Guides";
 import { Explore } from "./Explore";
 import { ReleasesPage, hasUnseenRelease } from "./ReleaseNotes";
 import { Settings } from "./Settings";
+import { ProjectChoice, rememberProject, useChosenProject } from "./ProjectPicker";
+import { PROJECT_PAGES, hrefOnChoice, projectHref, routeProject } from "./projectRoute";
 import { Training } from "./Training";
 import { TrashPage } from "./Trash";
 import { Icon, Logo, usePolling, useTheme } from "./ui";
@@ -152,7 +154,53 @@ export function App() {
   };
 
   const [, , sub, arg] = hash.split("/"); // #/<page>/<id>/<extra>
-  return <Shell user={user} version={version} page={page} sub={sub || undefined} arg={arg || undefined} onLogout={logout} />;
+  return <Shell user={user} version={version} page={page} hash={hash} sub={sub || undefined} arg={arg || undefined} onLogout={logout} />;
+}
+
+/**
+ * The project the screens are in. An address that names one (or the board of every project) decides, so back, forward
+ * and a reload show what they did; else the last one opened or chosen. A project gone since is no choice any more.
+ */
+function useProjectChoice(hash: string) {
+  const { data: projects, refresh } = usePolling(() => api<Project[]>("/projects"), 30000);
+  const routed = routeProject(hash);
+  const remembered = useChosenProject();
+  const value = routed ?? remembered;
+  useEffect(() => {
+    if (routed !== null) rememberProject(routed);
+  }, [routed]);
+
+  const [looked, setLooked] = useState(""); // an id the list lacks: it may be newer than the list, so asked once more
+  const [gone, setGone] = useState(false);
+  const missing = value !== "" && projects !== null && !projects.some((p) => p.id === value);
+  useEffect(() => {
+    if (!missing) return;
+    let alive = true;
+    void api<Project[]>("/projects").then(
+      (now) => alive && (now.some((p) => p.id === value) ? void refresh() : setLooked(value)),
+      () => undefined, // no answer says nothing about the project
+    );
+    return () => {
+      alive = false;
+    };
+  }, [missing, value]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!missing || looked !== value) return;
+    setGone(true);
+    rememberProject("");
+    if (routed) window.location.replace(projectHref(hash.split("/")[1], ""));
+  }, [missing, looked, value, routed, hash]);
+  useEffect(() => {
+    if (value) setGone(false);
+  }, [value]);
+
+  const choose = (id: string) => {
+    const to = hrefOnChoice(hash, id);
+    rememberProject(id);
+    setGone(false);
+    if (to !== null) window.location.hash = to; // else the screen follows the choice itself
+  };
+  return { projects, value, choose, gone, forget: () => setGone(false) };
 }
 
 /** The Hub being moved to another PC (``/setup/status``'s ``migration``). */
@@ -166,6 +214,7 @@ function Shell({
   user,
   version,
   page,
+  hash,
   sub,
   arg,
   onLogout,
@@ -173,11 +222,13 @@ function Shell({
   user: User;
   version: string;
   page: Page;
+  hash: string;
   sub?: string;
   arg?: string;
   onLogout: () => void;
 }) {
   const [theme, toggleTheme] = useTheme();
+  const project = useProjectChoice(hash);
   const { data: nodes } = usePolling(() => api<NodeInfo[]>("/nodes"), 10000);
   const { data: binned, refresh: recount } = usePolling(() => api<{ total: number }>("/trash/count"), 30000);
   useEffect(() => {
@@ -235,7 +286,7 @@ function Shell({
                 item.page ? (
                   <a
                     key={item.label}
-                    href={`#/${item.page}`}
+                    href={projectHref(item.page, project.value)}
                     className={`nav-item ${page === item.page ? "active" : ""}`}
                     title={item.page === "trash" ? "지운 것을 되살리거나 완전히 지웁니다" : undefined}
                   >
@@ -276,6 +327,9 @@ function Shell({
           <div className="crumbs">
             {current?.group && <span>{current.group}</span>}
             <strong>{current?.label}</strong>
+            {PROJECT_PAGES.includes(page) && (
+              <ProjectChoice projects={project.projects} value={project.value} onChoose={project.choose} />
+            )}
           </div>
           <div className="topbar-right">
             <ImportTray />
@@ -284,9 +338,9 @@ function Shell({
               <i />
               노드 {online}/{nodes?.length ?? 0} 온라인
             </a>
-            <a className="pill plain" href="#/guides/manual" title="사용 설명서 · 템플릿 가이드">
+            <a className="pill plain" href="#/guides/manual" aria-label="설명서" title="사용 설명서 · 템플릿 가이드">
               <Icon name="book" size={13} />
-              설명서
+              <span className="pill-word">설명서</span>
             </a>
             <a
               className={`pill plain ${unseen ? "new" : ""}`}
@@ -334,6 +388,17 @@ function Shell({
             MOA가 업데이트되었습니다(v{updated}). 새로고침하면 바뀐 화면을 씁니다.
             <button className="small primary" onClick={() => window.location.reload()}>
               새로고침
+            </button>
+          </div>
+        )}
+        {project.gone && (
+          <div className="update-bar" role="status">
+            보던 프로젝트가 지워져 모든 프로젝트를 보여 줍니다. 휴지통에 있으면 되살릴 수 있습니다.
+            <a className="btn small" href="#/trash">
+              휴지통
+            </a>
+            <button className="small" onClick={project.forget}>
+              닫기
             </button>
           </div>
         )}

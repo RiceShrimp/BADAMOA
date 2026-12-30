@@ -1,4 +1,5 @@
 import { api } from "./api";
+import { useInProject } from "./ProjectPicker";
 import { RunTable } from "./RunTable";
 import { METRIC_LABEL, type Run, type RunStatus, type TemplateParam, keyMetrics, metric } from "./trainTypes";
 
@@ -354,6 +355,7 @@ function SettingChart({
 export function SweepView({ sweepId }: { sweepId: string }) {
   const { data: sweep, error, refresh } = usePolling(() => api<Sweep>(`/sweeps/${sweepId}`), 3000, [sweepId]);
   const projectId = sweep?.project_id ?? "";
+  useInProject(projectId);
   const { data: runs } = usePolling(
     () => (projectId ? api<Run[]>(`/projects/${projectId}/runs?sweep=${sweepId}`) : Promise.resolve([])),
     sweep?.status === "running" ? 3000 : 20000,

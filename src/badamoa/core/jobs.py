@@ -237,7 +237,7 @@ BUILTIN_JOB_TYPES: dict[str, JobTypeSpec] = {
         ),
         JobTypeSpec(
             type="module.run",
-            title="모듈 작업",
+            title="설치한 모델로 오토라벨",
             description="설치한 모듈을 서버에서 돌립니다: 할 수 있는 것을 묻거나(describe), 버전의 이미지에 돌립니다(run).",
             hidden=True,
             params_schema={
@@ -318,6 +318,27 @@ BUILTIN_JOB_TYPES: dict[str, JobTypeSpec] = {
             params_schema={
                 "type": "object",
                 "properties": {"kind": {"type": "string"}, "items": {"type": "array", "items": {"type": "string"}}},
+            },
+        ),
+        JobTypeSpec(
+            type="env.push",
+            title="Docker 이미지 올리기",
+            description="모델 종류나 환경이 쓰는 Docker 이미지를 Hub의 PC에서 레지스트리로 올립니다.",
+            hidden=True,
+            params_schema={"type": "object", "properties": {"image": {"type": "string"}, "via": {"type": "string"}}},
+        ),
+        JobTypeSpec(
+            type="node.docker_move",
+            title="Docker 이미지 옮기기",
+            description="서버의 Docker 이미지를 다른 디스크로 옮깁니다. 옮기는 동안 그 서버의 Docker가 멈춥니다.",
+            hidden=True,
+            params_schema={
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string"},
+                    "remove_old": {"type": "boolean", "default": True},
+                    "stop_containers": {"type": "boolean", "default": False},
+                },
             },
         ),
         JobTypeSpec(

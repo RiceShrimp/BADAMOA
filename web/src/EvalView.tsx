@@ -1,3 +1,4 @@
+import { AllProjects, useInProject } from "./ProjectPicker";
 import { useState } from "react";
 import { FileList } from "./Files";
 import { OrderReset, SortHandle, SortItem, Sortable, useOrder } from "./Order";
@@ -63,6 +64,7 @@ const modelName = (m: ModelRef | null) => (m ? `${m.name} v${m.version}` : "지�
  */
 export function EvalView({ opId }: { opId: string }) {
   const { data: op, error, refresh } = usePolling(() => api<OpDetail>(`/model-ops/${opId}`), 3000, [opId]);
+  useInProject(op?.model?.project_id);
   // The splits in the order this person dragged them into, the same on every evaluation: the first one's numbers
   // are the cards on top (val above train: val's)
   const splitOrder = useOrder("eval-splits", op ? Object.keys(op.split_metrics) : null, (s: string) => s);
@@ -108,7 +110,7 @@ export function EvalView({ opId }: { opId: string }) {
   return (
     <>
       <nav className="page-crumbs">
-        <a href="#/models">모델</a>
+        <AllProjects page="models">모델</AllProjects>
         {op.model && <a href={`#/models/project/${op.model.project_id}`}>목록</a>}
         {op.model ? <a href={`#/models/${op.model.id}`}>{modelName(op.model)}</a> : <span>지운 모델</span>}
         <strong>{what}</strong>
@@ -431,10 +433,12 @@ function ClassCompare({ rows }: { rows: BoardRow[] }) {
 
 /** ``#/models/evals/<version>``: the comparison board on its own (from a dataset version's 모델 tab). */
 export function EvalBoardPage({ releaseId }: { releaseId: string }) {
+  const { data: release } = usePolling(() => api<{ project_id: string }>(`/releases/${releaseId}`), 0, [releaseId]);
+  useInProject(release?.project_id);
   return (
     <>
       <nav className="page-crumbs">
-        <a href="#/models">모델</a>
+        <AllProjects page="models">모델</AllProjects>
         <a href={`#/datasets/${releaseId}/models`}>데이터셋 버전</a>
         <strong>평가 비교</strong>
       </nav>

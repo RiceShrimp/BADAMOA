@@ -5,9 +5,8 @@ import { ClassList, LabelsStep } from "./AutolabelLabels";
 import { OldLabelsStep } from "./AutolabelOld";
 import type { AutolabelRun, RunDetail } from "./AutolabelRuns";
 import { Step } from "./AutolabelStep";
-import { rememberProject } from "./DataBoard";
 import { InstallHere, PrepareServer, environmentSays, fetchSays } from "./EngineSetup";
-import { ProjectPicker, useProject } from "./ProjectPicker";
+import { AllProjects, ProjectPicker, rememberProject, useProject } from "./ProjectPicker";
 import { DataAfterChoice, type GpuChoice, GpuChips, ImagesNote, PlaceGrid, PlaceRow, type PlaceServer, ServerSelect, copiedTo, gpuBody, spaceShort } from "./ServerPlace";
 import { api } from "./api";
 import { type AutolabelModel, type LabelSetView, type ReleaseInfo, sameTask, taskLabel } from "./catalogTypes";
@@ -69,7 +68,10 @@ function roughly(seconds: number): string {
  */
 export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
   const open = useRef(asked()).current;
-  const { projects, projectId, choose } = useProject();
+  // the project chosen in the top bar; with 모든 프로젝트 the one picked here, which is asked for first
+  const { projects, projectId: offered, choose, chosen: inOne } = useProject();
+  const [asking, setAsking] = useState(""); // picked here
+  const projectId = inOne || asking || projects?.length === 1 ? offered : "";
   const { engines, refresh: refreshEngines } = useEngines(15000);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -101,7 +103,7 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
   const [registered, setRegistered] = useState("");
   const [engineName, setEngineName] = useState("");
   const [ticked, setTicked] = useState<string[]>([]);
-  const chosen = useRef(false); // a person picked models: they stay when the data changes
+  const touched = useRef(false); // a person picked models: they stay when the data changes
   const query = dataset ? `release_id=${dataset.release.id}` : set ? `set_id=${set.id}` : "";
   const { data: offer, error: offerError } = usePolling(() => (query ? api<Offer>(`/autolabel/models?${query}`) : Promise.resolve(null)), 0, [query]);
   const engine = engines?.find((e) => e.name === engineName);
@@ -184,15 +186,15 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
     const go = async () => {
       if (open.what === "set") {
         const found = await api<LabelSetView>(`/label-sets/${open.id}`);
-        choose(found.project_id);
+        rememberProject(found.project_id);
         setTarget({ kind: "set", id: found.id });
       } else if (open.what === "release") {
         const found = await api<ReleaseInfo>(`/releases/${open.id}`);
-        choose(found.project_id);
+        rememberProject(found.project_id);
         setTarget({ kind: "dataset", id: found.dataset.id });
       } else {
         const run = await api<RunDetail>(`/autolabel/runs/${open.id}`);
-        if (run.project) choose(run.project.id);
+        if (run.project) rememberProject(run.project.id);
         if (run.kind === "engine" && run.module) {
           const { request } = await callModule<EngineRunInfo>(run.module.name, "runs.get", { id: run.id });
           if (run.dataset) setTarget({ kind: "dataset", id: run.dataset.id });
@@ -206,13 +208,28 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
           setAccepting(run.accept != null);
           setAccept(run.accept ?? 0.8);
         }
-        chosen.current = true;
+        touched.current = true;
       }
     };
     go()
       .catch((e) => setError(message(e)))
       .finally(() => setArrived(true));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // another project was chosen: what was put together is of the one before
+  const last = useRef("");
+  useEffect(() => {
+    if (arrived && last.current && last.current !== projectId) {
+      setTarget(null);
+      setRegistered("");
+      setTicked([]);
+      setLabels([]);
+      setOld({ mode: "", picks: {} });
+      setName("");
+      setServerId("");
+      edited.current = touched.current = false;
+    }
+    last.current = projectId;
+  }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
   // nothing named: the dataset with the most images without labels (else the first), or the set waiting
   useEffect(() => {
     if (!targets) return;
@@ -228,7 +245,7 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
       setWanted("");
       return pickRegistered(wanted);
     }
-    if (chosen.current) return;
+    if (touched.current) return;
     const first = (kind: EngineModel["kind"]) => {
       for (const e of dataset && boxes ? engines : []) {
         const found = e.models.filter((m) => m.kind === kind);
@@ -357,7 +374,8 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
   return (
     <div className="al-new">
       <nav className="page-crumbs">
-        <a href="#/autolabel">오토라벨</a>
+        <AllProjects page="autolabel">오토라벨</AllProjects>
+        {projectId && <a href={`#/autolabel/project/${projectId}`}>{projects?.find((p) => p.id === projectId)?.name}</a>}
         <strong>새 오토라벨</strong>
       </nav>
       <div className="page-head">
@@ -365,21 +383,11 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
           <h1>새 오토라벨</h1>
           <p className="muted">데이터와 모델을 고르면 나머지는 채워져 있습니다. 필요한 것만 바꾸고 시작하세요.</p>
         </div>
-        <div className="head-actions">
-          <ProjectPicker
-            projects={projects}
-            projectId={projectId}
-            onChange={(id) => {
-              choose(id);
-              rememberProject(id);
-              setTarget(null);
-              setRegistered("");
-              setTicked([]);
-              setLabels([]);
-              edited.current = chosen.current = false;
-            }}
-          />
-        </div>
+        {!inOne && (projects?.length ?? 0) > 1 && (
+          <div className="head-actions">
+            <ProjectPicker projects={projects} projectId={projectId} blank="프로젝트를 고르세요" onChange={(id) => (setAsking(id), choose(id))} />
+          </div>
+        )}
       </div>
 
       <Step
@@ -397,7 +405,8 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
           )
         }
       >
-        {!targets && <p className="muted small">불러오는 중…</p>}
+        {projects && !projectId && <p className="small">{projects.length ? "오른쪽 위에서 프로젝트를 먼저 고르세요." : "아직 프로젝트가 없습니다. 데이터셋 화면에서 먼저 만드세요."}</p>}
+        {!targets && projectId && <p className="muted small">불러오는 중…</p>}
         {targets && open.what === "set" && target?.id === open.id && !set && <div className="notice">고른 묶음에는 라벨 안 한 이미지가 없습니다. 다른 것을 고르세요.</div>}
         {targets && tab === "dataset" && targets.datasets.length === 0 && (
           <p className="small">
@@ -463,7 +472,7 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
               const why = m.problem || (without === 0 ? "라벨 안 한 이미지가 없습니다" : "");
               return (
                 <label key={m.id} className={`al-pick ${registered === m.id ? "on" : ""} ${why ? "off" : ""}`} title={why || undefined}>
-                  <input type="radio" name="registered" checked={registered === m.id} disabled={Boolean(why)} onChange={() => ((chosen.current = true), pickRegistered(m.id))} />
+                  <input type="radio" name="registered" checked={registered === m.id} disabled={Boolean(why)} onChange={() => ((touched.current = true), pickRegistered(m.id))} />
                   <span>
                     <strong>
                       {m.name} v{m.version}
@@ -484,14 +493,14 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
                 이 프로젝트에 등록한 모델이 없습니다. <a href="#/training">학습</a>하거나 <a href="#/models">모델</a> 화면에서 가중치를 올리면 나옵니다.
               </p>
             )}
-            <EngineModels kind="fixed" server={way === "engine" ? server?.id : undefined} engines={engines} picked={registered ? [] : ticked} of={engineName} off={!dataset || !boxes} onTick={(e, id, on) => ((chosen.current = true), tick(e, id, on))} labels={labels} />
+            <EngineModels kind="fixed" server={way === "engine" ? server?.id : undefined} engines={engines} picked={registered ? [] : ticked} of={engineName} off={!dataset || !boxes} onTick={(e, id, on) => ((touched.current = true), tick(e, id, on))} labels={labels} />
           </ModelGroup>
           <ModelGroup icon="wand" title="Open-Voca" about="찾을 것을 글로 적는 모델">
             {engines?.length === 0 && <InstallHere isAdmin={isAdmin} onInstalled={() => void refreshEngines()} />}
             {engines
               ?.filter((e) => e.models.length === 0)
               .map((e) => <PrepareServer key={e.name} engine={e} onReady={() => void refreshEngines()} />)}
-            <EngineModels kind="text" server={way === "engine" ? server?.id : undefined} engines={engines} picked={registered ? [] : ticked} of={engineName} off={!dataset || !boxes} onTick={(e, id, on) => ((chosen.current = true), tick(e, id, on))} labels={labels} />
+            <EngineModels kind="text" server={way === "engine" ? server?.id : undefined} engines={engines} picked={registered ? [] : ticked} of={engineName} off={!dataset || !boxes} onTick={(e, id, on) => ((touched.current = true), tick(e, id, on))} labels={labels} />
             {known.length > 0 && !boxes && <p className="muted small">박스(Det) 데이터셋에만 돌릴 수 있습니다.</p>}
             {known.length > 0 && target?.kind === "set" && (
               <p className="muted small">
@@ -547,7 +556,7 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
               {accepting && <input type="number" min={keep} max={1} step={0.05} value={accept} aria-label="자동 승인 확신도" onChange={(e) => setAccept(Number(e.target.value) || 0.8)} />}
               <span className="muted small">
                 {accepting
-                  ? `예측이 모두 이 확신도 이상인 이미지는 바로 저장해 ${(set ? set.review : review) ? "검수로" : "완료로"} 보냅니다`
+                  ? `예측이 모두 이 확신도 이상인 이미지는 바로 저장해 ${(set ? set.review : review) ? "확인으로" : "완료로"} 보냅니다`
                   : "켜면 확신도가 높은 이미지는 사람이 보지 않고 바로 저장합니다"}
               </span>
             </div>
@@ -575,7 +584,7 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
                   <input type="number" min={1} max={Math.max(1, images)} value={partSize} onChange={(e) => setPartSize(Math.min(Math.max(1, images), Math.max(1, Math.floor(Number(e.target.value)) || 1)))} />
                 </label>
                 <label className="check">
-                  <input type="checkbox" checked={review} onChange={(e) => setReview(e.target.checked)} /> 검수하기 (승인 · 돌려보내기)
+                  <input type="checkbox" checked={review} onChange={(e) => setReview(e.target.checked)} /> 다른 사람이 확인하기 (승인 · 돌려보내기)
                 </label>
               </>
             )}

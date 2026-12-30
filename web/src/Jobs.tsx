@@ -1,18 +1,40 @@
 import { useEffect, useRef, useState } from "react";
-import { type Job, type JobType, type LogLine, type NodeInfo, api } from "./api";
+import { Pager, usePaging } from "./Pager";
+import { type Job, type JobPage, type JobType, type LogLine, type NodeInfo, api, jobName } from "./api";
 import { Badge, Icon, Modal, STATUS_LABEL, Stat, VIA_LABEL, duration, timeAgo, usePolling } from "./ui";
 
 const FILTERS = ["all", "running", "queued", "succeeded", "failed", "canceled"] as const;
 type Filter = (typeof FILTERS)[number];
 
 export function Jobs() {
-  const { data: jobs, error, refresh } = usePolling(() => api<Job[]>("/jobs?limit=200"), 3000);
   const [filter, setFilter] = useState<Filter>("all");
+  const [kind, setKind] = useState("");
+  const { page, setPage, pageSize, setPageSize } = usePaging();
+  const query = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+  if (filter !== "all") query.set("status", filter);
+  if (kind) query.set("kind", kind);
+  const asked = query.toString();
+  const { data, error, refresh } = usePolling(() => api<JobPage>(`/jobs/page?${asked}`).then((got) => ({ ...got, asked })), 3000, [asked]);
   const [selected, setSelected] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const top = useRef<HTMLDivElement>(null);
 
-  const count = (status: string) => jobs?.filter((j) => j.status === status).length ?? 0;
-  const shown = jobs?.filter((j) => filter === "all" || j.status === filter);
+  // jobs went while a far page was open: the Hub answers with the last one there is
+  useEffect(() => {
+    if (data?.asked === asked && data.page < page) setPage(data.page);
+  }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const count = (of: "all" | "statuses", status?: Job["status"]) =>
+    !data ? "–" : (status ? data[of][status] : Object.values(data[of]).reduce((sum, n) => sum + n, 0)).toLocaleString();
+  const pages = Math.max(1, Math.ceil((data?.total ?? 0) / pageSize));
+  const pick = (next: { filter?: Filter; kind?: string }) => {
+    if (next.filter) setFilter(next.filter);
+    if (next.kind !== undefined) setKind(next.kind);
+    setPage(0);
+  };
+  const pager = (bottom = false) => (
+    <Pager page={page} pages={pages} onGo={setPage} pageSize={pageSize} onPageSize={setPageSize} bottom={bottom} top={top} />
+  );
 
   return (
     <>
@@ -28,30 +50,40 @@ export function Jobs() {
       </div>
 
       <div className="stats">
-        <Stat icon="activity" label="실행 중" value={count("running")} sub="지금 노드에서 도는 작업" />
-        <Stat icon="clock" label="대기" value={count("queued")} sub="노드 배정을 기다리는 작업" />
-        <Stat icon="check" label="성공" value={count("succeeded")} sub="최근 200개 기준" />
-        <Stat icon="alert" label="실패" value={count("failed")} sub="최근 200개 기준" />
+        <Stat icon="activity" label="실행 중" value={count("all", "running")} sub="지금 노드에서 도는 작업" />
+        <Stat icon="clock" label="대기" value={count("all", "queued")} sub="노드 배정을 기다리는 작업" />
+        <Stat icon="check" label="성공" value={count("all", "succeeded")} sub={`전체 ${count("all")}개 가운데`} />
+        <Stat icon="alert" label="실패" value={count("all", "failed")} sub={`전체 ${count("all")}개 가운데`} />
       </div>
 
-      <div className="chips" role="tablist" aria-label="상태 필터">
-        {FILTERS.map((f) => (
-          <button
-            key={f}
-            role="tab"
-            aria-selected={filter === f}
-            className={`chip ${filter === f ? "active" : ""}`}
-            onClick={() => setFilter(f)}
-          >
-            {f === "all" ? "전체" : STATUS_LABEL[f]}
-            <span>{f === "all" ? (jobs?.length ?? 0) : count(f)}</span>
-          </button>
-        ))}
+      <div className="chips job-filters" ref={top}>
+        <div className="chips" role="tablist" aria-label="상태 필터">
+          {FILTERS.map((f) => (
+            <button
+              key={f}
+              role="tab"
+              aria-selected={filter === f}
+              className={`chip ${filter === f ? "active" : ""}`}
+              onClick={() => pick({ filter: f })}
+            >
+              {f === "all" ? "전체" : STATUS_LABEL[f]} <span>{f === "all" ? count("statuses") : count("statuses", f)}</span>
+            </button>
+          ))}
+        </div>
+        <select value={kind} onChange={(e) => pick({ kind: e.target.value })} aria-label="작업 종류">
+          <option value="">모든 종류</option>
+          {data?.kinds.map((k) => (
+            <option key={k.kind} value={k.kind}>
+              {k.label} ({k.jobs.toLocaleString()})
+            </option>
+          ))}
+        </select>
       </div>
 
       {error && <div className="error">{error}</div>}
+      {pages > 1 && pager()}
       <div className="card table-wrap flush">
-        <table>
+        <table className="jobs">
           <thead>
             <tr>
               <th>작업</th>
@@ -63,18 +95,19 @@ export function Jobs() {
             </tr>
           </thead>
           <tbody>
-            {shown?.length === 0 && (
+            {data?.jobs.length === 0 && (
               <tr>
                 <td colSpan={6} className="empty">
-                  {filter === "all" ? "아직 실행한 작업이 없습니다." : "이 상태의 작업이 없습니다."}
+                  {filter === "all" && !kind ? "아직 실행한 작업이 없습니다." : "조건에 맞는 작업이 없습니다."}
                 </td>
               </tr>
             )}
-            {shown?.map((job) => (
+            {data?.jobs.map((job) => (
               <tr key={job.id} onClick={() => setSelected(job.id)} className="clickable">
-                <td>
-                  <strong>{job.title}</strong>
-                  <div className="muted small mono">{job.type}</div>
+                <td className="job-cell">
+                  <strong>{job.label}</strong>
+                  {job.subject && <span title={job.subject}> · {job.subject}</span>}
+                  {job.project && <div className="muted small">{job.project}</div>}
                 </td>
                 <td>
                   <Badge kind={job.status}>{STATUS_LABEL[job.status]}</Badge>
@@ -98,6 +131,7 @@ export function Jobs() {
           </tbody>
         </table>
       </div>
+      {pages > 1 && pager(true)}
       {selected && <JobDetail jobId={selected} onClose={() => setSelected(null)} />}
       {creating && (
         <NewJob
@@ -141,7 +175,7 @@ function JobDetail({ jobId, onClose }: { jobId: string; onClose: () => void }) {
   const active = job && (job.status === "queued" || job.status === "running");
 
   return (
-    <Modal title={job ? job.title : "작업"} onClose={onClose}>
+    <Modal title={job ? jobName(job) : "작업"} onClose={onClose}>
       {job && (
         <>
           <div className="facts">
@@ -168,6 +202,16 @@ function JobDetail({ jobId, onClose }: { jobId: string; onClose: () => void }) {
                 : job.gpus_requested > 0
                   ? `${job.gpus_requested}개 필요`
                   : "사용 안 함"}
+            </div>
+            {job.project && (
+              <div>
+                <div className="eyebrow">프로젝트</div>
+                {job.project}
+              </div>
+            )}
+            <div>
+              <div className="eyebrow">유형</div>
+              <span className="mono small">{job.type}</span>
             </div>
             <div>
               <div className="eyebrow">ID</div>

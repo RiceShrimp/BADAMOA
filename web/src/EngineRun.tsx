@@ -4,6 +4,7 @@ import { Fact, StatusBadge, modelName } from "./AutolabelRuns";
 import { EngineApply } from "./EngineApply";
 import { EngineResult } from "./EngineResult";
 import { Boxes } from "./EngineViewer";
+import { AllProjects } from "./ProjectPicker";
 import { LogTail } from "./Training";
 import { type EngineProgress, type EngineRunInfo, callModule, count, message } from "./engine";
 import { Icon, Stat, duration, timeAgo, usePolling } from "./ui";
@@ -64,7 +65,7 @@ export function EngineRun({ row, module, onChanged }: { row: AutolabelRun; modul
   return (
     <>
       <nav className="page-crumbs">
-        <a href="#/autolabel">오토라벨</a>
+        <AllProjects page="autolabel">오토라벨</AllProjects>
         {row.project && <a href={`#/autolabel/project/${row.project.id}`}>{row.project.name}</a>}
         <strong>기록</strong>
       </nav>

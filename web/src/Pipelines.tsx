@@ -14,10 +14,10 @@ import {
   whenStarted,
 } from "./FollowUps";
 import { LayoutSwitch, layoutClass, useCardLayout } from "./CardLayout";
-import { rememberProject } from "./DataBoard";
 import { isDataServer } from "./Datasets";
 import { FolderBrowser, LAYOUT_NAME } from "./FolderBrowser";
-import { ProjectPicker, useProject } from "./ProjectPicker";
+import { AllProjects, ProjectPicker, rememberProject, rememberedProject, useChosenProject, useInProject, useProject } from "./ProjectPicker";
+import { projectHref } from "./projectRoute";
 import { NewRun } from "./Training";
 import { type NodeInfo, api } from "./api";
 import type { TreeDataset } from "./catalogTypes";
@@ -40,6 +40,7 @@ interface PipelineView {
   id: string;
   name: string;
   project_id: string;
+  project: { id: string; name: string } | null;
   dataset: { id: string; name: string; task: string } | null;
   steps: StepLine[];
   trigger: "manual" | "new_version";
@@ -252,14 +253,14 @@ export function Pipelines({ sub, arg }: { sub?: string; arg?: string }) {
   if (sub === "p" && arg) return <PipelinePage key={arg} pipelineId={arg} />;
   if (sub === "new") return <Composer key={arg ?? "blank"} templateId={arg ?? ""} />;
   if (sub === "edit" && arg) return <Composer key={`edit-${arg}`} pipelineId={arg} />;
-  return <PipelineBoard />;
+  return <PipelineBoard key={sub === "project" ? arg : ""} projectId={sub === "project" ? (arg ?? "") : ""} />; // #/pipelines/project/<id>
 }
 
-function PipelineBoard() {
-  const { projects, projectId, choose } = useProject();
+function PipelineBoard({ projectId }: { projectId: string }) {
+  const { projects } = useProject();
   const [going, setGoing] = useState(false);
   const { data: board, error, refresh } = usePolling(
-    () => (projectId ? api<Board>(`/projects/${projectId}/pipelines`) : Promise.resolve(null)),
+    () => api<Board>(projectId ? `/projects/${projectId}/pipelines` : "/boards/pipelines"),
     going ? 3000 : 15000,
     [projectId],
   );
@@ -272,6 +273,12 @@ function PipelineBoard() {
 
   return (
     <>
+      {projectId && (
+        <nav className="page-crumbs">
+          <AllProjects page="pipelines">파이프라인</AllProjects>
+          <strong>{project?.name ?? "…"}</strong>
+        </nav>
+      )}
       <div className="page-head">
         <div>
           <h1>파이프라인</h1>
@@ -281,8 +288,7 @@ function PipelineBoard() {
           </p>
         </div>
         <div className="head-actions">
-          <ProjectPicker projects={projects} projectId={projectId} onChange={choose} />
-          <button className="primary" disabled={!projectId} onClick={() => (window.location.hash = "#/pipelines/new")}>
+          <button className="primary" disabled={!projects?.length} onClick={() => (window.location.hash = "#/pipelines/new")}>
             <Icon name="plus" />새 파이프라인
           </button>
         </div>
@@ -310,12 +316,12 @@ function PipelineBoard() {
         </h2>
         {board && board.pipelines.length === 0 && (
           <div className="card empty">
-            {project?.name ?? "이 프로젝트"}에 저장한 파이프라인이 없습니다. 위 템플릿에서 만들거나, 새 학습 창에서 "파이프라인으로 저장"을 고르세요.
+            {projectId ? `${project?.name ?? "이 프로젝트"}에 저장한` : "저장한"} 파이프라인이 없습니다. 위 템플릿에서 만들거나, 새 학습 창에서 "파이프라인으로 저장"을 고르세요.
           </div>
         )}
         <div className={`pl-cards${layoutClass(layout)}`}>
           {board?.pipelines.map((p) => (
-            <PipelineCard key={p.id} pipeline={p} onRan={() => void refresh()} />
+            <PipelineCard key={p.id} pipeline={p} project={projectId ? "" : (p.project?.name ?? "")} onRan={() => void refresh()} />
           ))}
         </div>
       </section>
@@ -324,7 +330,7 @@ function PipelineBoard() {
         <h2>
           실행 기록 <span className="muted">{board?.runs.length ?? ""}</span>
         </h2>
-        <RunRows runs={board?.runs ?? null} empty="아직 돌린 파이프라인이 없습니다. 새 학습 창의 &quot;학습 끝나면&quot;도 여기에 남습니다." />
+        <RunRows runs={board?.runs ?? null} showProject={!projectId} empty="아직 돌린 파이프라인이 없습니다. 새 학습 창의 &quot;학습 끝나면&quot;도 여기에 남습니다." />
       </section>
     </>
   );
@@ -381,7 +387,8 @@ function Templates({ templates, layout, onChanged }: { templates: PipelineTempla
   );
 }
 
-function PipelineCard({ pipeline: p, onRan }: { pipeline: PipelineView; onRan: () => void }) {
+/** ``project``: whose it is, on the board of every project. */
+function PipelineCard({ pipeline: p, project, onRan }: { pipeline: PipelineView; project: string; onRan: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const run = async () => {
@@ -405,6 +412,7 @@ function PipelineCard({ pipeline: p, onRan }: { pipeline: PipelineView; onRan: (
           {p.trigger === "new_version" ? <span className="tag accent">새 버전마다</span> : <span className="tag">직접 실행</span>}
         </div>
         <div className="muted small">
+          {project && `${project} · `}
           {p.dataset?.name ?? "지운 데이터셋"}
           {p.newest_release ? ` · 최신 ${p.newest_release.version}` : ""} · 실행 {p.runs}번
         </div>
@@ -430,7 +438,17 @@ function PipelineCard({ pipeline: p, onRan }: { pipeline: PipelineView; onRan: (
   );
 }
 
-function RunRows({ runs, empty, showPipeline = true }: { runs: PipelineRunView[] | null; empty: ReactNode; showPipeline?: boolean }) {
+function RunRows({
+  runs,
+  empty,
+  showPipeline = true,
+  showProject = false,
+}: {
+  runs: PipelineRunView[] | null;
+  empty: ReactNode;
+  showPipeline?: boolean;
+  showProject?: boolean;
+}) {
   if (!runs) return <p className="muted">불러오는 중…</p>;
   if (runs.length === 0) return <div className="card empty">{empty}</div>;
   return (
@@ -454,6 +472,7 @@ function RunRows({ runs, empty, showPipeline = true }: { runs: PipelineRunView[]
               <td className="pl-run-name">
                 <a href={`#/pipelines/run/${r.id}`}>{r.name || "이름 없음"}</a>
                 {showPipeline && <div className="muted small">{r.pipeline ? `파이프라인 ${r.pipeline.name}` : "저장하지 않은 단계"}</div>}
+                {showProject && <div className="muted small">{r.project.name}</div>}
               </td>
               <td className="nowrap">{r.release ? `${r.release.dataset} ${r.release.version}` : "지운 버전"}</td>
               <td>
@@ -499,7 +518,8 @@ const draftOf = (kind: StepKind, config: Record<string, unknown>, open = false):
 /** 새 파이프라인 (from a template or blank), or a saved one's steps changed. The steps are listed in order; each opens
  * to its settings; between them, whether the next one goes on when this one succeeds or only past its gate. */
 function Composer({ templateId = "", pipelineId = "" }: { templateId?: string; pipelineId?: string }) {
-  const { projects, projectId } = useProject();
+  const { projects } = useProject();
+  const projectId = useChosenProject();
   const [data, setData] = useState<ComposeData | null>(null);
   const [templates, setTemplates] = useState<PipelineTemplate[] | null>(null);
   const [editing, setEditing] = useState<PipelineView | null>(null);
@@ -629,18 +649,43 @@ function Composer({ templateId = "", pipelineId = "" }: { templateId?: string; p
     setError(null);
     try {
       await api("/pipeline-templates", { body: { name: keepName || name, description: keepNote, steps: body(), trigger } });
-      window.location.hash = "#/pipelines";
+      window.location.hash = projectHref("pipelines", rememberedProject());
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setBusy(false);
     }
   };
 
+  if (!pipelineId && projects && !projects.some((p) => p.id === projectId))
+    return (
+      <>
+        <nav className="page-crumbs">
+          <AllProjects page="pipelines">파이프라인</AllProjects>
+          <strong>새 파이프라인</strong>
+        </nav>
+        <div className="page-head">
+          <div>
+            <h1>새 파이프라인</h1>
+            <p className="muted">파이프라인은 한 프로젝트의 데이터셋에서 돕니다. 어느 프로젝트에 만들지 고르세요.</p>
+          </div>
+        </div>
+        <section className="card pl-which">
+          {projects.length > 0 ? (
+            <ProjectPicker projects={projects} projectId="" onChange={rememberProject} blank="프로젝트를 고르세요" />
+          ) : (
+            <p className="muted">
+              아직 프로젝트가 없습니다. 먼저 <a href="#/datasets">데이터셋</a>에서 프로젝트를 만들고 데이터셋을 가져오세요.
+            </p>
+          )}
+        </section>
+      </>
+    );
   if (!data || (!editing && pipelineId) || !templates) return <div className="muted">불러오는 중…</div>;
   return (
     <>
       <nav className="page-crumbs">
-        <a href="#/pipelines">파이프라인</a>
+        <AllProjects page="pipelines">파이프라인</AllProjects>
+        {project && <a href={projectHref("pipelines", project.id)}>{project.name}</a>}
         {editing ? <a href={`#/pipelines/p/${editing.id}`}>{editing.name}</a> : null}
         <strong>{editing ? "단계 고치기" : "새 파이프라인"}</strong>
       </nav>
@@ -793,7 +838,7 @@ function Composer({ templateId = "", pipelineId = "" }: { templateId?: string; p
         {blocked && <div className="error">이유가 적힌 단계를 고치면 저장할 수 있습니다.</div>}
         {error && <div className="error">{error}</div>}
         <div className="modal-actions">
-          <a className="btn" href={editing ? `#/pipelines/p/${editing.id}` : "#/pipelines"}>
+          <a className="btn" href={editing ? `#/pipelines/p/${editing.id}` : projectHref("pipelines", owner)}>
             취소
           </a>
           {!editing && keep && (
@@ -835,7 +880,7 @@ function describe(s: Draft, steps: Draft[], index: number, data: ComposeData): s
     case "label": {
       if (setMaker(steps, index) === "autolabel") return "오토라벨 묶음을 사람이 끝낼 때까지 기다림";
       const parts = c.divide === "one" ? "한 사람에게 모두" : `일감 하나에 ${Number(c.part_size ?? 50)}장`;
-      return `${parts}${c.review ? " · 검수하기" : ""} · 사람이 끝낼 때까지 기다림`;
+      return `${parts}${c.review ? " · 확인하기" : ""} · 사람이 끝낼 때까지 기다림`;
     }
     case "mix":
       return `재료의 최신 버전에서 같은 규칙으로 ${version}`;
@@ -1215,7 +1260,7 @@ function StepEditor({
                 disabled={!accepting}
                 onChange={(e) => set({ accept: Number(e.target.value) || 0.8 })}
               />
-              <span className="muted small">예측이 모두 이 확신도 이상인 이미지는 바로 저장해 {c.review ? "검수로" : "완료로"} 보냅니다</span>
+              <span className="muted small">예측이 모두 이 확신도 이상인 이미지는 바로 저장해 {c.review ? "확인으로" : "완료로"} 보냅니다</span>
             </label>
           </div>
         </>
@@ -1226,7 +1271,7 @@ function StepEditor({
       const fromAutolabel = setMaker(steps, index) === "autolabel";
       fields = fromAutolabel ? (
         <p className="muted small">
-          앞의 오토라벨이 만든 묶음을 사람이 끝낼 때까지 기다립니다. 묶음 이름 · 일감 · 검수하기는 오토라벨 단계에서 정합니다.
+          앞의 오토라벨이 만든 묶음을 사람이 끝낼 때까지 기다립니다. 묶음 이름 · 일감 · 확인하기는 오토라벨 단계에서 정합니다.
         </p>
       ) : (
         <>
@@ -1509,7 +1554,7 @@ function SetFields({
       </div>
       <div className="pl-check">
         <input id={`rv-${id}`} type="checkbox" checked={!!c.review} onChange={(e) => set({ review: e.target.checked })} />
-        <label htmlFor={`rv-${id}`}>검수하기 (승인 · 돌려보내기)</label>
+        <label htmlFor={`rv-${id}`}>다른 사람이 확인하기 (승인 · 돌려보내기)</label>
         <span className="pl-hint">맡길 사람은 묶음이 생긴 뒤 라벨링 보드에서 정합니다</span>
       </div>
     </>
@@ -1557,9 +1602,7 @@ function PipelinePage({ pipelineId }: { pipelineId: string }) {
   const [going, setGoing] = useState(false);
   const { data: p, error, refresh } = usePolling(() => api<PipelineView>(`/pipelines/${pipelineId}`), going ? 3000 : 15000, [pipelineId]);
   useEffect(() => setGoing((p?.going ?? 0) > 0), [p]);
-  useEffect(() => {
-    if (p) rememberProject(p.project_id);
-  }, [p]);
+  useInProject(p?.project_id);
   const [tree, setTree] = useState<TreeDataset[] | null>(null);
   const [release, setRelease] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1593,13 +1636,13 @@ function PipelinePage({ pipelineId }: { pipelineId: string }) {
     if (!window.confirm(`파이프라인 ${p.name}을(를) 지울까요? 지금까지의 실행 기록과 만든 모델은 그대로 남습니다.`)) return;
     void act(async () => {
       await api(`/pipelines/${p.id}`, { method: "DELETE" });
-      window.location.hash = "#/pipelines";
+      window.location.hash = projectHref("pipelines", rememberedProject());
     });
   };
   return (
     <>
       <nav className="page-crumbs">
-        <a href="#/pipelines">파이프라인</a>
+        <AllProjects page="pipelines">파이프라인</AllProjects>
         <strong>{p.name}</strong>
       </nav>
       <div className="page-head">
@@ -1693,7 +1736,7 @@ function KeepAsTemplate({ pipeline: p, onClose }: { pipeline: PipelineView; onCl
     setError(null);
     try {
       await api("/pipeline-templates", { body: { name, description: note, steps, trigger: p.trigger } });
-      window.location.hash = "#/pipelines";
+      window.location.hash = projectHref("pipelines", rememberedProject());
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setBusy(false);
@@ -1730,9 +1773,7 @@ function RunPage({ runId }: { runId: string }) {
   const [live, setLive] = useState(true);
   const { data: run, error, refresh } = usePolling(() => api<PipelineRunView>(`/pipeline-runs/${runId}`), live ? 2500 : 20000, [runId]);
   useEffect(() => setLive(!run || run.status === "running"), [run]);
-  useEffect(() => {
-    if (run) rememberProject(run.project.id);
-  }, [run]);
+  useInProject(run?.project.id);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   if (error && !run) return <div className="error">{error}</div>;
@@ -1756,7 +1797,7 @@ function RunPage({ runId }: { runId: string }) {
   return (
     <>
       <nav className="page-crumbs">
-        <a href="#/pipelines">파이프라인</a>
+        <AllProjects page="pipelines">파이프라인</AllProjects>
         {run.pipeline ? <a href={`#/pipelines/p/${run.pipeline.id}`}>{run.pipeline.name}</a> : <span>저장하지 않은 단계</span>}
         <strong>{run.name || "실행"}</strong>
       </nav>

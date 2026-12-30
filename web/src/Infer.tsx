@@ -1,3 +1,5 @@
+import { rememberProject, useChosenProject } from "./ProjectPicker";
+import { projectHref } from "./projectRoute";
 import "./infer.css";
 import { type DragEvent, Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, downloadFile } from "./api";
@@ -159,6 +161,7 @@ export function Infer({ isAdmin }: { isAdmin: boolean }) {
     setError(null);
   }, []);
 
+  const asked = useRef(""); // the model in the address, until its project is known
   const open = useCallback(
     async (kind: string, id: string) => {
       if (kind === "look" && id) {
@@ -186,7 +189,10 @@ export function Infer({ isAdmin }: { isAdmin: boolean }) {
       if (kind === "item" && id) {
         setIncoming({ kind: "item", release: id.slice(0, cut), id: Number(id.slice(cut + 1)) });
       }
-      if (kind === "model" && id) setPicked([{ what: `model:${id}` }]);
+      if (kind === "model" && id) {
+        asked.current = id;
+        setPicked([{ what: `model:${id}` }]);
+      }
     },
     [reset, take],
   );
@@ -202,15 +208,33 @@ export function Infer({ isAdmin }: { isAdmin: boolean }) {
     return () => window.removeEventListener("hashchange", go);
   }, [open]);
 
+  // with a project chosen in the top bar only its models are offered (and the modules', which are no project's)
+  const project = useChosenProject();
+  const offered = useMemo(() => models?.filter((m) => !project || !m.project || m.project.id === project) ?? null, [models, project]);
+  // opened from a model: its project is the one being worked in from here on
+  useEffect(() => {
+    if (!models || !asked.current) return;
+    const of = models.find((m) => m.what === `model:${asked.current}`)?.project;
+    asked.current = "";
+    if (of) rememberProject(of.id);
+  }, [models, picked]);
+  // another project chosen while nothing is looked at yet: begin with one of its models
+  const was = useRef(project);
+  useEffect(() => {
+    if (was.current === project) return;
+    was.current = project;
+    if (offered && !lookRef.current) setPicked((now) => (now.every((s) => offered.some((m) => m.what === s.what)) ? now : []));
+  }, [project, offered]);
+
   // the model to begin with: the one in the address, the last one used here, else an alias's, else the newest
   useEffect(() => {
-    if (!models || picked.length) return;
-    const usable = models.filter((m) => m.mode && !m.deleted);
+    if (!offered || picked.length) return;
+    const usable = offered.filter((m) => m.mode && !m.deleted);
     const last = kept<{ list: ModelSpec[] }>(MODEL_KEY, { list: [] }).list.filter((s) => usable.some((m) => m.what === s.what));
     const first = usable.find((m) => m.aliases.length) ?? usable[0];
     if (last.length) setPicked(last.slice(0, 1));
     else if (first) setPicked([{ what: first.what }]);
-  }, [models, picked.length]);
+  }, [offered, picked.length]);
 
   // an image came in the address (이미지 보기's "추론"): looked at as soon as a model of its task is known
   const arrived = useRef(""); // the version a model was chosen for
@@ -514,25 +538,31 @@ function ModelCard({
     30000,
     [what],
   );
+  const project = useChosenProject();
+  // what is picked stays in the list, whoever's it is (a look opened again)
+  const offered = useMemo(
+    () => (models ?? []).filter((m) => !project || !m.project || m.project.id === project || picked.some((p) => p.what === m.what)),
+    [models, project, picked],
+  );
   const groups = useMemo(() => {
     const by = new Map<string, InferModel[]>();
-    for (const m of models ?? []) {
+    for (const m of offered) {
       const name = m.project?.name ?? "오토라벨 모듈";
       by.set(name, [...(by.get(name) ?? []), m]);
     }
     return [...by];
-  }, [models]);
+  }, [offered]);
   if (models && models.length === 0) {
     return (
       <section className="card">
         <strong>모델</strong>
         <p className="muted infer-note">
-          아직 모델이 없습니다. <a href="#/training">학습</a>하거나 <a href="#/models">모델 화면</a>에서 가중치를 올리면 여기서 돌려 볼 수 있습니다.
+          아직 모델이 없습니다. <a href={projectHref("training", project)}>학습</a>하거나 <a href={projectHref("models", project)}>모델 화면</a>에서 가중치를 올리면 여기서 돌려 볼 수 있습니다.
         </p>
       </section>
     );
   }
-  const other = models?.find((m) => m.mode && !picked.some((p) => p.what === m.what));
+  const other = offered.find((m) => m.mode && !picked.some((p) => p.what === m.what));
   const someGpu = places?.some((p) => p.gpus && !p.why && (!options.node || p.id === options.node));
   return (
     <section className="card infer-models">
@@ -593,6 +623,11 @@ function ModelCard({
           </select>
         )}
       </div>
+      {project && models && !models.some((m) => m.project?.id === project) && (
+        <p className="muted small infer-note">
+          이 프로젝트에는 아직 모델이 없습니다. 다른 프로젝트의 모델을 쓰려면 위에서 &quot;모든 프로젝트&quot;를 고르세요.
+        </p>
+      )}
       {look?.models.map((m) => (
         <SessionLine key={m.what + m.asked} look={look} model={m} several={look.models.length > 1} onRefresh={onRefresh} take={take} />
       ))}

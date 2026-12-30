@@ -1810,12 +1810,12 @@ export function ItemViewer({
         {item && labeling && (
           <section className="labeling-panel">
             <div className="eyebrow">
-              {labeling.mode === "review" ? "검수" : "라벨링"} · {labeling.name} · 일감 {labeling.part + 1}
+              {labeling.mode === "review" ? "확인" : "라벨링"} · {labeling.name} · 일감 {labeling.part + 1}
             </div>
             {progress && (
               <div className="small">
                 {labeling.review
-                  ? `승인 ${progress.states.approved ?? 0} · 검수 대기 ${progress.states.labelled ?? 0} · 돌려받음 ${progress.states.rejected ?? 0} · 남음 ${progress.states.todo ?? 0}`
+                  ? `승인 ${progress.states.approved ?? 0} · 확인 대기 ${progress.states.labelled ?? 0} · 돌려받음 ${progress.states.rejected ?? 0} · 남음 ${progress.states.todo ?? 0}`
                   : `끝남 ${(progress.states.approved ?? 0) + (progress.states.labelled ?? 0)} / ${progress.size}`}
               </div>
             )}

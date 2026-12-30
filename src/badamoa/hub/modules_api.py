@@ -120,10 +120,11 @@ def stop_fetching(fetch_id: str, _: User = Depends(admin_user), hub: Hub = Depen
 
 @router.delete("/{name}/address")
 def forget_address(
-    name: str, _: User = Depends(admin_user), db: Session = Depends(db_session), hub: Hub = Depends(get_hub)
+    name: str, user: User = Depends(admin_user), db: Session = Depends(db_session), hub: Hub = Depends(get_hub)
 ) -> dict[str, Any]:
     """Forget the address and the key kept for a module."""
-    modules.get(db, name)
+    row = modules.get(db, name)
+    services.audit(db, user.id, "ui", "module.forget", row.name)
     module_sources.forget(db, hub.settings, name)
     db.commit()
     return {"ok": True}
