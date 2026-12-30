@@ -119,7 +119,7 @@ def hub_run(
     ] = None,
     verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
 ) -> None:
-    """Hub를 실행합니다. 기본값은 All-in-one(이 머신도 노드로 동작)입니다."""
+    """Hub를 실행합니다. 기본값은 All-in-one(이 머신도 서버로 동작)입니다."""
     _require_hub()
     _logging(verbose)
     import uvicorn
@@ -273,7 +273,7 @@ def hub_import(
 
 @hub_app.command("publish-wheel")
 def hub_publish_wheel(wheel: Path, home: HomeOpt = None) -> None:
-    """원격 노드 설치용 wheel을 Hub에 등록합니다 (Hub가 /install/simple/ 로 서빙)."""
+    """원격 서버 설치용 wheel을 Hub에 등록합니다 (Hub가 /install/simple/ 로 서빙)."""
     target = component_home("hub", home) / "wheels"
     target.mkdir(parents=True, exist_ok=True)
     shutil.copy2(wheel, target / wheel.name)
@@ -327,7 +327,7 @@ def node_join(
     home: HomeOpt = None,
     rejoin: Annotated[bool, typer.Option(help="이미 등록되어 있어도 새 서버로 다시 등록")] = False,
 ) -> None:
-    """이 머신을 Hub에 노드로 등록합니다. 이미 그 Hub에 등록된 머신이면 등록은 그대로 둡니다."""
+    """이 머신을 Hub에 서버로 등록합니다. 이미 그 Hub에 등록된 머신이면 등록은 그대로 둡니다."""
     from badamoa.node import agent, service
 
     node_dir = agent.node_home(home)
@@ -388,7 +388,7 @@ def node_run(
 
 @node_app.command("status")
 def node_status(home: HomeOpt = None) -> None:
-    """이 머신의 노드 설정과 하드웨어 정보를 보여줍니다."""
+    """이 머신의 서버 설정과 하드웨어 정보를 보여줍니다."""
     from badamoa.core import sysinfo
     from badamoa.node import agent
 
@@ -406,7 +406,7 @@ def node_status(home: HomeOpt = None) -> None:
 
 @node_app.command("start")
 def node_start(home: HomeOpt = None) -> None:
-    """Node Agent를 백그라운드로 켭니다. 이미 켜져 있으면 그대로 둡니다 (sudo 없이 설치한 노드가 부팅 시 씀)."""
+    """Node Agent를 백그라운드로 켭니다. 이미 켜져 있으면 그대로 둡니다 (sudo 없이 설치한 서버가 부팅 시 씀)."""
     from badamoa.node import agent, service
 
     node_dir = agent.node_home(home)
@@ -433,7 +433,7 @@ def node_trust_registries(
     """Hub의 모델 종류 · 환경이 쓰는 사내 Docker 레지스트리 중 HTTPS가 없는 것을 이 서버의 Docker에 허용합니다 (root).
 
     /etc/docker/daemon.json의 insecure-registries에 넣고 Docker가 다시 읽게 합니다(돌고 있는 컨테이너는 그대로).
-    노드 설치 · 업데이트(sudo)가 부르고, sudo 없이 설치한 노드에는 관리자가 <hub>/install/docker-registries.sh로 한 번."""
+    서버 설치 · 업데이트(sudo)가 부르고, sudo 없이 설치한 서버에는 관리자가 <hub>/install/docker-registries.sh로 한 번."""
     import httpx
 
     from badamoa.node import agent, registries
@@ -812,7 +812,7 @@ def dataset_import(
     hub: Annotated[str, typer.Option(envvar="BADAMOA_HUB_URL", help="Hub 주소")] = "http://localhost:8470",
     token: Annotated[str, typer.Option(envvar="BADAMOA_TOKEN", help="API 토큰 (웹 UI → 에이전트 연결)")] = "",
 ) -> None:
-    """노드에 있는 폴더를 데이터셋 버전으로 등록합니다. 영상 폴더면 화면을 뽑아 이미지로 등록합니다."""
+    """서버에 있는 폴더를 데이터셋 버전으로 등록합니다. 영상 폴더면 화면을 뽑아 이미지로 등록합니다."""
     import time
 
     import httpx

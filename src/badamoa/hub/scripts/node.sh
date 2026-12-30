@@ -76,4 +76,4 @@ if command -v docker >/dev/null 2>&1; then
   badamoa node trust-registries --hub "$HUB_URL" || true
 fi
 
-echo "BADAMOA node installed. Check the Hub UI → 노드."
+echo "BADAMOA node installed. Check the Hub UI → 서버."

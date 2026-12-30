@@ -143,7 +143,7 @@ export function ImagesNote({
       )}
       {short && (
         <span className="bad-text small">
-          남은 공간이 받을 양보다 적어 시작할 수 없습니다. <a href="#/nodes">노드</a> 설정에서 받은 이미지 보관 위치를 여유 있는 디스크로 바꾸거나 다른
+          남은 공간이 받을 양보다 적어 시작할 수 없습니다. <a href="#/nodes">서버</a> 설정에서 받은 이미지 보관 위치를 여유 있는 디스크로 바꾸거나 다른
           서버를 고르세요.
         </span>
       )}

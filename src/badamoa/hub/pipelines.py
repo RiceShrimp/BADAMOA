@@ -315,7 +315,7 @@ def _place_of(db: Session, config: dict[str, Any], out: dict[str, Any], kind: st
 
 
 MOVES_IMAGES = ("autolabel", "review", "eval", "sync", "embed")  # steps whose server may receive the images first
-# Where a step's work runs, by the role a server needs for it (노드 설정의 학습용 · 오토라벨용).
+# Where a step's work runs, by the role a server needs for it (서버 설정의 학습용 · 오토라벨용).
 PLACE_ROLE = {"autolabel": "autolabel", "review": "compute", "eval": "compute", "export": "compute"}  # AUTOLABELS · TRAINS
 
 

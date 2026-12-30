@@ -415,7 +415,7 @@ def browse_node(
         raise services.ServiceError(409, "서버가 꺼져 있어 폴더를 볼 수 없습니다. 경로를 직접 적으세요.")
     if not asks.answers_questions(node.agent_version or ""):
         raise services.ServiceError(
-            409, f"이 서버의 프로그램({node.agent_version})은 폴더 보기를 모릅니다. 노드 화면에서 업데이트하세요."
+            409, f"이 서버의 MOA({node.agent_version})는 폴더 보기를 모릅니다. 서버 화면에서 업데이트하세요."
         )
     db.close()  # nothing more from the database while waiting for the node
     return asks.ask(node.id, "browse", {"path": path, "hidden": hidden})

@@ -112,7 +112,7 @@ function columnsFor(runs: Run[], task: string): Column[] {
   ];
 }
 
-/** 노드 is among the columns to pick, not here: which server a run was on says little once it is over. */
+/** 서버 is among the columns to pick, not here: which server a run was on says little once it is over. */
 const defaultColumns = (task: string) => [...keyMetrics(task).map((k) => `m:${k}`), "i:model", "i:duration", "i:created"];
 
 /** Fixed columns can be sorted too. */

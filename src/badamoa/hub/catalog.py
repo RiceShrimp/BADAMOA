@@ -680,7 +680,7 @@ IMPORT_FORMATS = ("auto", "yolo", "coco", "imagefolder", "video")
 
 
 def import_node_problem(node: Node | None) -> None:
-    """A dataset is imported on a server that takes jobs and is a data server (노드 설정의 '데이터 서버용')."""
+    """A dataset is imported on a server that takes jobs and is a data server (서버 설정의 '데이터 서버용')."""
     from . import registry  # noqa: PLC0415  (registry loads this module's dependants)
 
     if node is None:

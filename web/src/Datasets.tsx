@@ -1083,7 +1083,7 @@ function nextVersion(d: TreeDataset): string {
   return `v${n}`;
 }
 
-/** A server datasets are imported on (노드 설정의 역할 '데이터 서버용'). */
+/** A server datasets are imported on (서버 설정의 역할 '데이터 서버용'). */
 export const isDataServer = (n: { enabled: boolean; roles?: string[] }) => n.enabled && (n.roles ?? []).includes("storage");
 
 export function ImportDialog({ projectId, onClose }: { projectId: string; onClose: () => void }) {

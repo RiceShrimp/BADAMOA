@@ -183,7 +183,7 @@ def main() -> int:
     if run.device != "cpu" and not torch.cuda.is_available():
         print(
             "GPU를 배정받았지만 이 환경의 PyTorch가 CUDA를 쓰지 못합니다. "
-            "노드의 드라이버를 확인하거나 BADAMOA_TORCH_BACKEND를 지정해 환경을 다시 만드세요.",
+            "서버의 드라이버를 확인하거나 BADAMOA_TORCH_BACKEND를 지정해 환경을 다시 만드세요.",
             file=sys.stderr,
         )
         return 3

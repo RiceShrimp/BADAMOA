@@ -30,7 +30,7 @@ choices = [
     "yolo26n.pt", "yolo26s.pt", "yolo26m.pt", "yolo26l.pt", "yolo26x.pt",
 ]
 custom = true
-help = "n이 가장 작고 빠르며 x가 가장 큽니다. 목록에 없는 가중치 이름이나 노드의 파일 경로도 쓸 수 있습니다."
+help = "n이 가장 작고 빠르며 x가 가장 큽니다. 목록에 없는 가중치 이름이나 서버의 파일 경로도 쓸 수 있습니다."
 
 [params.model.by_task.segment]
 default = "yolo11n-seg.pt"

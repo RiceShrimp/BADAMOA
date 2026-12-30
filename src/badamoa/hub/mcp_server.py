@@ -59,10 +59,10 @@ from .install import join_commands
 from .models import User
 
 INSTRUCTIONS = """\
-BADAMOA는 설치형 비전 MLOps 플랫폼입니다. 이 서버로 Hub에 연결된 노드(학습/저장/추론 서버)를
+BADAMOA는 설치형 비전 MLOps 플랫폼입니다. 이 MCP로 Hub에 연결된 서버(학습 · 저장 · 추론)를
 조회하고 작업(Job)을 실행·추적할 수 있습니다.
 
-- 먼저 list_nodes로 온라인 노드를 확인하세요.
+- 먼저 list_nodes로 온라인 서버를 확인하세요.
 - run_job은 작업을 큐에 넣고 즉시 반환합니다. wait_for_job으로 완료를 기다린 뒤 get_job_logs로 로그를 봅니다.
 - 실패한 작업은 get_job의 error와 로그 끝부분을 함께 확인하세요.
 - 학습: list_projects → list_datasets로 릴리스를 고르고 start_training으로 시작합니다.
@@ -175,18 +175,18 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
 
     # ---- tools: nodes --------------------------------------------------------
 
-    @mcp.tool(title="노드 목록", annotations=READ_ONLY)
+    @mcp.tool(title="서버 목록", annotations=READ_ONLY)
     @guarded
     def list_nodes(ctx: Context) -> list[dict[str, Any]]:
-        """Hub에 연결된 모든 노드와 상태(online/offline), OS, 역할, GPU, 현재 사용률을 반환합니다."""
+        """Hub에 연결된 모든 서버와 상태(online/offline), OS, 역할, GPU, 현재 사용률을 반환합니다."""
         user_of(ctx)
         with hub.db.session() as db:
             return services.list_nodes(db, hub.settings)
 
-    @mcp.tool(title="노드 상세", annotations=READ_ONLY)
+    @mcp.tool(title="서버 상세", annotations=READ_ONLY)
     @guarded
     def get_node(node_id: str, ctx: Context) -> dict[str, Any]:
-        """노드 하나의 상세 정보(하드웨어, 드라이버, 최근 지표)를 반환합니다."""
+        """서버 하나의 상세 정보(하드웨어, 드라이버, 최근 지표)를 반환합니다."""
         user_of(ctx)
         with hub.db.session() as db:
             return services.node_view(db, hub.settings, services.get_node(db, node_id))
@@ -203,10 +203,10 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         with hub.db.session() as db:
             return gpus.board(db, hub.settings)
 
-    @mcp.tool(title="노드 자원 이력", annotations=READ_ONLY)
+    @mcp.tool(title="서버 자원 이력", annotations=READ_ONLY)
     @guarded
     def get_node_metrics(node_id: str, ctx: Context, range: str = "1h") -> dict[str, Any]:
-        """노드의 자원 사용 이력을 요약합니다(시리즈별 평균·최대·최근값).
+        """서버의 자원 사용 이력을 요약합니다(시리즈별 평균·최대·최근값).
 
         range: 1h | 6h | 24h | 7d | 30d. 시리즈 예: cpu, mem, gpu0_util, gpu0_mem, gpu0_temp, power,
         disk_pct:<마운트>. 디스크 증가 추세와 가득 차는 예상 시점도 함께 반환합니다.
@@ -221,17 +221,17 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
             data["disk_forecast"] = resources.disk_forecast(db, node)
             return data
 
-    @mcp.tool(title="노드 추가 명령 생성", annotations=WRITE)
+    @mcp.tool(title="서버 추가 명령 생성", annotations=WRITE)
     @guarded
     def create_node_join_command(
         ctx: Context, roles: list[str] | None = None, ttl_minutes: int = 60, name: str = ""
     ) -> dict[str, Any]:
-        """원격 머신을 노드로 추가하는 1회용 설치 명령(Linux/Windows)을 만듭니다. 관리자 전용.
+        """원격 머신을 서버로 추가하는 1회용 설치 명령(Linux/Windows)을 만듭니다. 관리자 전용.
 
         roles: compute(학습용) | autolabel(오토라벨용) | inference(추론용) | storage(데이터 서버용) 중 선택 (기본: 전부).
-        반환된 명령을 원격 머신의 터미널에서 실행하면 노드가 Hub에 등록되고, 재부팅 뒤에도 자동으로 켜집니다.
+        반환된 명령을 원격 머신의 터미널에서 실행하면 서버가 Hub에 등록되고, 재부팅 뒤에도 자동으로 켜집니다.
         commands.linux_user: sudo 권한이 없는 Linux 계정용(그 계정의 홈에 설치, 그 계정의 crontab으로 부팅 시 실행).
-        name: 붙었을 때의 노드 이름 (비우면 그 서버의 hostname). 나중에 화면의 노드 설정에서 바꿀 수 있습니다.
+        name: 붙었을 때의 서버 이름 (비우면 그 서버의 hostname). 나중에 화면의 서버 설정에서 바꿀 수 있습니다.
         """
         user = user_of(ctx)
         with hub.db.session() as db:
@@ -264,7 +264,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         gpus: int | None = None,
         min_vram_mb: int = 0,
     ) -> dict[str, Any]:
-        """작업을 큐에 넣습니다. node_id를 생략하면 조건에 맞는 아무 온라인 노드가 실행합니다.
+        """작업을 큐에 넣습니다. node_id를 생략하면 조건에 맞는 아무 온라인 서버가 실행합니다.
 
         gpus: 필요한 GPU 수(생략하면 작업 유형의 기본값). 다른 사람이 쓰고 있는 GPU에는 배정되지 않으며,
         빈 GPU가 없으면 대기합니다. 이때 반환값의 wait_reason에 이유가 나옵니다.
@@ -278,7 +278,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
     @mcp.tool(title="작업 조회", annotations=READ_ONLY)
     @guarded
     def get_job(job_id: str, ctx: Context) -> dict[str, Any]:
-        """작업의 상태, 실행 노드, 결과 또는 오류를 반환합니다."""
+        """작업의 상태, 실행 서버, 결과 또는 오류를 반환합니다."""
         user_of(ctx)
         with hub.db.session() as db:
             return services.job_views(db, hub.settings, [services.get_job(db, job_id)])[0]
@@ -526,9 +526,9 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         video: dict[str, Any] | None = None,
         skip_info: bool = False,
     ) -> dict[str, Any]:
-        """노드에 있는 YOLO/COCO 형식 폴더를 복사 없이 새 릴리스로 등록합니다. 영상 폴더는 이미지를 뽑아 등록합니다.
+        """서버에 있는 YOLO/COCO 형식 폴더를 복사 없이 새 릴리스로 등록합니다. 영상 폴더는 이미지를 뽑아 등록합니다.
 
-        node_id는 데이터가 있는 노드, path는 그 노드에서의 폴더 경로입니다. format: auto | yolo | coco | imagefolder |
+        node_id는 데이터가 있는 서버, path는 그 서버에서의 폴더 경로입니다. format: auto | yolo | coco | imagefolder |
         video. auto는 이미지 없이 영상만 있는 폴더를 video로 봅니다.
         video: 영상에서 뽑는 방법 {"every": 몇 초마다(기본 2), "skip_same": 직전과 거의 같으면 건너뜀(기본 true),
         "max_frames": 영상 하나에서 최대 몇 장(기본 200, 0 = 제한 없음), "start" · "end": 시각(초 또는 "1:30")}.
@@ -1036,10 +1036,10 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         data_after: str = "",
         preset: str = "",
     ) -> dict[str, Any]:
-        """릴리스로 학습을 시작합니다. 학습은 그 릴리스의 이미지가 있는 노드에서 실행됩니다.
+        """릴리스로 학습을 시작합니다. 학습은 그 릴리스의 이미지가 있는 서버에서 실행됩니다.
 
         release_id 자리에 지문의 앞부분이나 "데이터셋@버전"을 줘도 됩니다.
-        nodes: 학습할 수 있는 노드 id들(비우면 이미지가 있는 노드). 이미지가 없는 노드면 먼저 이미지를 받은 뒤 학습합니다.
+        nodes: 학습할 수 있는 서버 id들(비우면 이미지가 있는 서버). 이미지가 없는 서버면 먼저 이미지를 받은 뒤 학습합니다.
         data_after: 그렇게 받은 이미지를 학습이 끝난 뒤 keep(남겨 두기, 다음 학습이 바로 시작) 또는
         delete(학습이 성공하면 지움). 남긴 것은 list_version_copies · remove_version_copy로 보고 지웁니다.
 
@@ -1053,7 +1053,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         여러 데이터셋으로 학습하려면 먼저 combine_for_training으로 릴리스 하나를 받아 release_id에 넣으세요.
         environment: 등록된 환경 이름(비우면 템플릿의 기본 환경, 없으면 자동 설치).
         classes: 학습할 클래스 id(비우면 전체). unlabelled: 라벨 안 된 이미지를 exclude(제외) 또는 background(배경).
-        gpus: 쓸 GPU 수(비우면 노드에 GPU가 있을 때 1, 0이면 CPU). GPU가 모두 사용 중이면 대기합니다.
+        gpus: 쓸 GPU 수(비우면 서버에 GPU가 있을 때 1, 0이면 CPU). GPU가 모두 사용 중이면 대기합니다.
         반환값의 job_id로 wait_for_job / get_job_logs를 쓰고, get_training_run으로 지표를 확인하세요.
         """
         user = user_of(ctx)
@@ -1402,9 +1402,9 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
 
     # ---- resources -----------------------------------------------------------
 
-    @mcp.resource("badamoa://nodes", name="nodes", title="노드 현황", mime_type="application/json")
+    @mcp.resource("badamoa://nodes", name="nodes", title="서버 현황", mime_type="application/json")
     def nodes_resource() -> str:
-        """연결된 노드와 현재 상태."""
+        """연결된 서버와 현재 상태."""
         with hub.db.session() as db:
             return json.dumps(services.list_nodes(db, hub.settings), ensure_ascii=False, indent=2)
 
@@ -1436,16 +1436,16 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         """실패한 작업의 원인을 찾습니다."""
         return (
             f"BADAMOA 작업 {job_id}가 실패했습니다. get_job으로 상태와 error를 확인하고, "
-            "get_job_logs로 로그 끝부분을 읽은 뒤, 실행된 노드를 get_node로 조회해 "
+            "get_job_logs로 로그 끝부분을 읽은 뒤, 실행된 서버를 get_node로 조회해 "
             "원인(환경·드라이버·메모리·파라미터 등)과 해결 방법을 한국어로 정리해 주세요."
         )
 
-    @mcp.prompt(name="node-health-report", title="노드 상태 점검")
+    @mcp.prompt(name="node-health-report", title="서버 상태 점검")
     def node_health_report() -> str:
-        """모든 노드의 상태를 점검합니다."""
+        """모든 서버의 상태를 점검합니다."""
         return (
-            "list_nodes로 BADAMOA의 모든 노드를 조회하고, 오프라인 노드, 디스크 여유가 10% 미만인 노드, "
-            "GPU 메모리가 거의 찬 노드를 찾아 표로 정리해 주세요. 온라인 노드마다 system.info 작업을 "
+            "list_nodes로 BADAMOA의 모든 서버를 조회하고, 오프라인 서버, 디스크 여유가 10% 미만인 서버, "
+            "GPU 메모리가 거의 찬 서버를 찾아 표로 정리해 주세요. 온라인 서버마다 system.info 작업을 "
             "실행해(run_job → wait_for_job) 드라이버·GPU 정보도 함께 확인해 주세요."
         )
 

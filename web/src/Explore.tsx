@@ -505,7 +505,7 @@ export function NewEmbedding({
               <ServerSelect servers={servers.nodes} value={nodeId} onChange={setNodeId} />
               {!servers.nodes.some((x) => x.fits) && (
                 <span className="bad-text small">
-                  임베딩을 만들 서버가 없습니다. <a href="#/nodes">노드</a> 화면에서 만들 서버의 설정 → 역할에 &quot;임베딩용&quot;을 켜세요.
+                  임베딩을 만들 서버가 없습니다. <a href="#/nodes">서버</a> 화면에서 만들 서버의 설정 → 역할에 &quot;임베딩용&quot;을 켜세요.
                 </span>
               )}
             </PlaceRow>

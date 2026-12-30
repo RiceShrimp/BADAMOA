@@ -12,7 +12,7 @@ import { type ReactNode, createContext, useContext, useMemo, useSyncExternalStor
 import { api, getToken } from "./api";
 
 /*
- * Cards and rows a person drags into their own order (datasets, 검수, 학습, 모델, 노드 …). Each screen's order is kept
+ * Cards and rows a person drags into their own order (datasets, 검수, 학습, 모델, 서버 …). Each screen's order is kept
  * on the Hub per person, so it is the same on any PC; one person's order changes nothing for anyone else.
  */
 

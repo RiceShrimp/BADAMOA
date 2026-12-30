@@ -618,7 +618,7 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
                 <ServerSelect servers={places} value={server?.id ?? ""} onChange={setServerId} />
                 {fitting.length === 0 && (
                   <span className="bad-text small">
-                    돌릴 수 있는 서버가 없습니다. <a href="#/nodes">노드</a> 화면에서 돌릴 서버의 설정 → 역할에 &quot;오토라벨용&quot;을 켜세요.
+                    돌릴 수 있는 서버가 없습니다. <a href="#/nodes">서버</a> 화면에서 돌릴 서버의 설정 → 역할에 &quot;오토라벨용&quot;을 켜세요.
                   </span>
                 )}
                 {server && <ImagesNote server={server} holder={servers.holder?.name} items={sendItems} bytes={sendBytes} what="대상 이미지" />}

@@ -1392,7 +1392,7 @@ function EmbedField({
   if (roleless.length > 0) {
     say = (
       <>
-        {roleless.map((r) => r.name).join(", ")}에는 &quot;임베딩용&quot; 역할이 없어 고를 수 없습니다. <a href="#/nodes">노드</a> 화면에서 그
+        {roleless.map((r) => r.name).join(", ")}에는 &quot;임베딩용&quot; 역할이 없어 고를 수 없습니다. <a href="#/nodes">서버</a> 화면에서 그
         서버의 설정 → 역할에 &quot;임베딩용&quot;을 켜세요.
       </>
     );

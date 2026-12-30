@@ -78,7 +78,7 @@ const NAV: { group?: string; hint?: string; items: NavItem[] }[] = [
     group: "Management",
     hint: "운영",
     items: [
-      { label: "노드", icon: "server", page: "nodes" },
+      { label: "서버", icon: "server", page: "nodes" },
       { label: "작업", icon: "activity", page: "jobs" },
       { label: "에이전트", icon: "bot", page: "agents" },
       { label: "설정", icon: "settings", page: "settings" },

@@ -139,9 +139,9 @@ export function Nodes({ isAdmin }: { isAdmin: boolean }) {
     <>
       <div className="page-head">
         <div>
-          <h1>노드</h1>
+          <h1>서버</h1>
           <p className="muted">
-            MOA에 연결한 서버를 노드라고 합니다. 서버마다 GPU를 한 판에 보여 줍니다. 칸이 차오른 높이는 GPU 메모리이고, 사람이 쓰는 GPU와 사람 전용으로 둔
+            MOA에 연결한 서버들입니다. 서버마다 GPU를 한 판에 보여 줍니다. 칸이 차오른 높이는 GPU 메모리이고, 사람이 쓰는 GPU와 사람 전용으로 둔
             GPU에는 작업을 보내지 않습니다.
           </p>
         </div>

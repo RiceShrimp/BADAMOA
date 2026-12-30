@@ -1,6 +1,6 @@
 /** How the address says which project a screen is in. No React here, so it can be tried alone. */
 
-/** The pages about projects' things. The others (홈 · 노드 · 작업 · 설정 …) are the Hub's own. */
+/** The pages about projects' things. The others (홈 · 서버 · 작업 · 설정 …) are the Hub's own. */
 export const PROJECT_PAGES = ["explore", "datasets", "labeling", "review", "autolabel", "training", "models", "infer", "pipelines"];
 
 /** Where a page opens: a project's, or with "" the board of every project. 추론 has one screen for both. */

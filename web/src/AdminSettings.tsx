@@ -529,7 +529,7 @@ export function GpuBusyPanel({ isAdmin }: { isAdmin: boolean }) {
         </div>
       )}
       <p className="muted small">
-        GPU 하나를 사람에게만 남겨 두려면 <a href="#/nodes">노드</a> 화면의 GPU 자리표에서 "사람 전용"으로 지정하세요.
+        GPU 하나를 사람에게만 남겨 두려면 <a href="#/nodes">서버</a> 화면의 GPU 자리표에서 "사람 전용"으로 지정하세요.
       </p>
     </section>
   );

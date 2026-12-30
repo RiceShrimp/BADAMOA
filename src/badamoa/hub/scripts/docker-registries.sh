@@ -18,7 +18,7 @@ for candidate in "$(command -v badamoa || true)" /opt/badamoa/bin/badamoa "${OWN
   if [ -n "$candidate" ] && [ -x "$candidate" ]; then BIN="$candidate"; break; fi
 done
 if [ -z "$BIN" ]; then
-  echo "badamoa is not installed on this server: connect it as a node first (Hub UI → 노드 → 서버 추가)" >&2
+  echo "badamoa is not installed on this server: connect it as a node first (Hub UI → 서버 → 서버 추가)" >&2
   exit 1
 fi
 

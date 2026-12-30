@@ -138,7 +138,7 @@ export function NodeDetail({ nodeId, isAdmin }: { nodeId: string; isAdmin: boole
   return (
     <>
       <a className="link back" href="#/nodes">
-        ← 노드
+        ← 서버
       </a>
       <div className="page-head">
         <div>

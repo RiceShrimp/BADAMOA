@@ -33,7 +33,7 @@ choices = [
     "yolo26n-seg.pt", "yolo26s-seg.pt", "yolo26m-seg.pt", "yolo26l-seg.pt", "yolo26x-seg.pt",
 ]
 custom = true
-help = "n이 가장 작고 빠르며 x가 가장 큽니다. 목록에 없는 가중치 이름이나 노드의 파일 경로도 쓸 수 있습니다."
+help = "n이 가장 작고 빠르며 x가 가장 큽니다. 목록에 없는 가중치 이름이나 서버의 파일 경로도 쓸 수 있습니다."
 
 [params.epochs]
 type = "integer"

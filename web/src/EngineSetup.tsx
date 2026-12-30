@@ -119,7 +119,7 @@ export function PrepareServer({ engine, onReady }: { engine: Engine; onReady: ()
   if (servers?.length === 0) {
     return (
       <p className="small engine-missing">
-        <strong>{engine.title}</strong>을(를) 설치했습니다. 돌릴 서버가 아직 없습니다. <a href="#/nodes">노드</a> 화면에서 쓸 서버의 설정 → 역할에
+        <strong>{engine.title}</strong>을(를) 설치했습니다. 돌릴 서버가 아직 없습니다. <a href="#/nodes">서버</a> 화면에서 쓸 서버의 설정 → 역할에
         &quot;오토라벨용&quot;을 켜세요.
       </p>
     );

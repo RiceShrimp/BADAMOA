@@ -55,4 +55,4 @@ Write-Host "==> registering startup task"
 & $badamoa node install-service
 if ($LASTEXITCODE -ne 0) { throw "service install failed" }
 
-Write-Host "BADAMOA node installed. Check the Hub UI -> 노드."
+Write-Host "BADAMOA node installed. Check the Hub UI -> 서버."

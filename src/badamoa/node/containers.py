@@ -402,7 +402,7 @@ def make_room(home: Path, command: str, image: str, log: Callable[[str], None]) 
     if _move_docker(home, path, need, log):
         return
     raise RuntimeError(
-        f"Docker 이미지를 받지 않았습니다: {path}의 디스크에 {why}. 노드 화면 → 저장 공간의 Docker 이미지 "
+        f"Docker 이미지를 받지 않았습니다: {path}의 디스크에 {why}. 서버 화면 → 저장 공간의 Docker 이미지 "
         "'다른 디스크로 옮기기'로 여유 있는 디스크로 옮기거나 쓰지 않는 Docker 이미지를 지운 뒤 다시 실행하세요."
     )
 

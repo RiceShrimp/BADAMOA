@@ -22,7 +22,7 @@ $env:UV_NO_MODIFY_PATH = "1"
 $uv = Join-Path $env:UV_INSTALL_DIR "uv.exe"
 if (-not (Test-Path $uv)) {
     $existing = Get-Command uv -ErrorAction SilentlyContinue
-    if (-not $existing) { throw "uv가 없습니다. 이 PC는 노드 설치 스크립트(node.ps1)로 설치되지 않았습니다." }
+    if (-not $existing) { throw "uv가 없습니다. 이 PC는 서버 설치 스크립트(node.ps1)로 설치되지 않았습니다." }
     $uv = $existing.Source
 }
 

@@ -134,11 +134,11 @@ Hub는 웹 화면, API, MCP 서버, 카탈로그와 모델 레지스트리를 �
 
 ### 학습 · 데이터 서버 붙이기
 
-1. 웹 화면의 **노드 → 서버 추가**에서 서버가 맡을 역할(학습용 · 오토라벨용 · 추론용 · 데이터 서버용 · 임베딩용)을 고릅니다. Ubuntu용과 Windows용 명령이 한 줄씩 나옵니다.
+1. 웹 화면의 **서버 → 서버 추가**에서 서버가 맡을 역할(학습용 · 오토라벨용 · 추론용 · 데이터 서버용 · 임베딩용)을 고릅니다. Ubuntu용과 Windows용 명령이 한 줄씩 나옵니다.
 
 2. 붙일 서버에서 그 명령을 실행합니다(Ubuntu는 `sudo`, Windows는 관리자 PowerShell).
 
-3. 자동 시작으로 등록되고, 잠시 뒤 노드 화면에 나타납니다. 재부팅해도 다시 켜져 Hub에 붙고, 이후 업데이트는 Hub 버전을 따라 서버가 스스로 합니다.
+3. 자동 시작으로 등록되고, 잠시 뒤 서버 화면에 나타납니다. 재부팅해도 다시 켜져 Hub에 붙고, 이후 업데이트는 Hub 버전을 따라 서버가 스스로 합니다.
 
 알아 둘 것:
 
@@ -287,11 +287,11 @@ Hub는 웹 화면, API, MCP 서버, 카탈로그와 모델 레지스트리를 �
 ### 서버와 Hub 상태
 
 <p align="center">
-  <img src="docs/img/feat-nodes.png" alt="노드 화면: 서버별 CPU · 메모리 · 디스크와 GPU 칸" width="49%">
+  <img src="docs/img/feat-nodes.png" alt="서버 화면: 서버별 CPU · 메모리 · 디스크와 GPU 칸" width="49%">
   <img src="docs/img/feat-home.png" alt="홈 화면: 데이터 · 모델 · 서버 · 저장 공간 숫자와 시작하기 목록" width="49%">
 </p>
 
-- 노드 화면은 서버마다 GPU 칸과 CPU · 메모리 · 디스크를 한 판에 보여 줍니다.
+- 서버 화면은 서버마다 GPU 칸과 CPU · 메모리 · 디스크를 한 판에 보여 줍니다.
 
 - 사람이 직접 쓰고 있는 GPU는 사용 중으로 보고 작업을 보내지 않습니다.
 
@@ -412,8 +412,8 @@ Hub는 웹 화면, API, MCP 서버, 카탈로그와 모델 레지스트리를 �
 
 ```
 src/badamoa/core       공용 스키마 · storage · 시스템 정보
-src/badamoa/hub        Hub: REST · 노드 프로토콜 · MCP · 웹 화면 제공
-src/badamoa/node       Node Agent · 데이터 가져오기 · 학습용 변환 · 환경 · 노드 간 전송
+src/badamoa/hub        Hub: REST · 서버 프로토콜 · MCP · 웹 화면 제공
+src/badamoa/node       Node Agent · 데이터 가져오기 · 학습용 변환 · 환경 · 서버 간 전송
 src/badamoa/templates  기본 모델 템플릿 · SDK(badamoa_sdk) · 새 템플릿의 뼈대
 web/                   웹 화면 (React + Vite)
 tests/                 단위 · API · E2E
