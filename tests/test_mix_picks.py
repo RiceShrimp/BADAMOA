@@ -288,6 +288,18 @@ def test_only_groups_there_are_can_be_picked_over(client, admin, many):
     assert groups(alone) == (10, {})  # every image its own camera and folder, and a single site
 
 
+def test_images_taken_from_videos_are_picked_over_videos(client, admin, many):
+    big = many["db"].get(Release, many["b1"])
+    rule = [{"dataset": many["big"], "pick": "camera", "limits": {"train": {"images": 20}}}]
+    path = f"/api/releases/{many['b1']}/pick-groups"
+    assert client.get(path, headers=admin).json()["films"] is False
+    assert "films" not in _mix(client, admin, many, rule, dry_run=True)["sources"][0]
+    big.stats = {**big.stats, "frames": {"items": 300, "videos": len(big.stats["cameras"])}}
+    many["db"].commit()
+    assert client.get(path, headers=admin).json()["films"] is True
+    assert _mix(client, admin, many, rule, dry_run=True)["sources"][0]["films"] is True
+
+
 def test_what_a_dataset_has_to_give(client, admin, many):
     def offered():
         got = client.get(f"/api/projects/{many['project']}/pick-from", headers=admin).json()
