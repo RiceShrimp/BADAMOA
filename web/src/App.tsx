@@ -34,9 +34,6 @@ interface NavItem {
 }
 
 /** The sidebar follows the product's own structure: the BADA pipeline stages, then MOA (operations). */
-/** Screens drawn for the other looks too (looks.css); the rest take their colours only. */
-const RESTYLED = new Set<Page>(["home", "nodes", "datasets", "training"]);
-
 const NAV: { group?: string; hint?: string; items: NavItem[] }[] = [
   { items: [{ label: "홈", icon: "home", page: "home" }] },
   {
@@ -340,7 +337,7 @@ function Shell({
             </button>
           </div>
         )}
-        <main className="content" data-restyled={RESTYLED.has(page) && !(page === "nodes" && sub) ? "" : undefined}>
+        <main className="content">
           {page === "home" && <Home user={user} nodes={nodes} />}
           {page === "explore" && <Explore sub={sub} arg={arg} />}
           {page === "datasets" && <Datasets sub={sub} arg={arg} isAdmin={isAdmin} />}

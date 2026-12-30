@@ -186,7 +186,9 @@
   letter-spacing: 0;
   text-transform: none;
 }
-:root[data-look] :is(button, .btn):not(.link, .icon-btn, .look-menu button, .board-add) {
+/* as weak as the usual rule, so that a control with a shape of its own keeps it */
+:where(:root[data-look]) button:where(:not(.icon-btn)),
+:where(:root[data-look]) .btn {
   border-radius: 10px;
 }
 :root[data-look] .eyebrow {
@@ -199,16 +201,16 @@
 }
 
 /* links lie on tinted ground here, not only on white */
-:root[data-look]:not([data-look="clear"]) .content :is(.link, .page-crumbs a) {
+:root[data-look]:not([data-look="clear"]) .content :is(.link, .page-crumbs a, .markdown a, .node-more > summary) {
   color: color-mix(in srgb, var(--accent) 80%, var(--text));
 }
-:root[data-look="liquid"] .content[data-restyled] :is(.link, .page-crumbs a):not(:is(.card, .data-card, .modal, .viewer) *) {
+:root[data-look="liquid"] .content :is(.link, .page-crumbs a):not(:is(.card, .data-card, .modal, .viewer) *) {
   color: color-mix(in srgb, var(--accent) 45%, var(--text));
 }
 
 /* ---- numbers and tags ---- */
 /* the numbers on one sheet; the lines between them are each cell's left shadow, cut off at the edge */
-:root[data-look] .content[data-restyled] .stats {
+:root[data-look] .content .stats {
   gap: 14px 0;
   padding: 16px 0;
   overflow: hidden;
@@ -217,14 +219,14 @@
   background: var(--surface);
   box-shadow: var(--shadow);
 }
-:root[data-look] .content[data-restyled] .stats .stat {
+:root[data-look] .content .stats .stat {
   padding: 0 18px;
   border: 0;
   border-radius: 0;
   background: none;
   box-shadow: -1px 0 0 var(--border);
 }
-:root[data-look] .content[data-restyled] .stats .stat-value {
+:root[data-look] .content .stats .stat-value {
   margin-top: 2px;
   font-size: 26px;
   font-weight: 600;
@@ -232,10 +234,10 @@
 }
 
 /* what a dataset is and which version: a tint instead of a box */
-:root[data-look] .content[data-restyled] .tag {
+:root[data-look] .content .tag {
   border-color: transparent;
 }
-:root[data-look] .content[data-restyled] .task-tag {
+:root[data-look] .content .task-tag {
   font-family: inherit;
   font-weight: 550;
 }
@@ -245,7 +247,7 @@
   opacity: 1;
 }
 :root[data-look] .sort-mark {
-  opacity: 0.8;
+  opacity: 1;
 }
 :root[data-look] .thumb {
   border-radius: 14px;
@@ -271,6 +273,45 @@
 }
 :root[data-look] .lineage-step {
   border-radius: 14px;
+}
+
+/* ---- labels, checks, pipelines ---- */
+:root[data-look] :is(.set-column, .check-group) {
+  border-radius: var(--radius);
+}
+:root[data-look] :is(.part-card, .check-card, .pl-compose-step, .pl-add-menu, .pl-follow, .explore-anchor) {
+  border-radius: 14px;
+}
+:root[data-look] :is(.infer-stage, .infer-drop, .infer-gone, .review-count, .review-step, .storage-items) {
+  border-radius: 12px;
+}
+:root[data-look] :is(.storage-bar, .explore-meter, .set-progress, .sync-bar, .infer-bar, .infer-bar i, .meter-bar, .meter-bar i) {
+  border-radius: 99px;
+}
+
+/* small text that is faint in the usual design */
+:root[data-look] .viewer button.primary kbd {
+  border-color: currentColor;
+  color: inherit;
+  opacity: 1;
+}
+:root[data-look] .data-card.board-quiet {
+  opacity: 0.94;
+}
+:root[data-look] .chip span {
+  opacity: 1;
+}
+:root[data-look] .tag.model-tag {
+  color: color-mix(in srgb, #8b6cf0 62%, var(--text));
+}
+:root[data-look="liquid"] .pl-tl-state.succeeded {
+  color: color-mix(in srgb, var(--ok) 86%, var(--text));
+}
+:root[data-look="liquid"] .data-card .bad-text {
+  color: color-mix(in srgb, var(--bad) 70%, var(--text));
+}
+:root[data-look="liquid"] details.node-more > summary {
+  color: color-mix(in srgb, var(--accent) 45%, var(--text));
 }
 
 /* ---- nodes ---- */
@@ -386,8 +427,15 @@
 :root:is([data-look="glass"], [data-look="liquid"]) .topbar {
   border-bottom-color: transparent;
 }
-:root:is([data-look="glass"], [data-look="liquid"]) :is(button, .btn):not(.link, .icon-btn, .look-menu button, .board-add) {
+:where(:root:is([data-look="glass"], [data-look="liquid"])) button:where(:not(.icon-btn)),
+:where(:root:is([data-look="glass"], [data-look="liquid"])) .btn {
   border-radius: 18px; /* a pill for a line of text; pictures and tiles are buttons too, and stay cards */
+}
+:root:is([data-look="glass"], [data-look="liquid"]) :is(.folder-chips button, .layout-switch, .layout-switch button, .infer-choice, .chip) {
+  border-radius: 99px;
+}
+:root:is([data-look="glass"], [data-look="liquid"]) .infer-any button {
+  border-radius: 18px 0 0 18px;
 }
 :root[data-look="glass"] .topbar {
   background: color-mix(in srgb, var(--bg) 60%, transparent);
@@ -457,19 +505,56 @@
   background: var(--pane-on);
   color: var(--text);
 }
-:root[data-look="liquid"] .content[data-restyled] :is(.card:not(.disk-alerts), .stats, .data-card, .board-count):not(:is(.modal, .viewer) *) {
+:root[data-look="liquid"] .content :is(
+    .card:not(.disk-alerts),
+    .stats,
+    .data-card,
+    .board-count,
+    .set-column,
+    .check-group,
+    .guides-panel,
+    .guides-body
+  ):not(:is(.modal, .viewer) *),
+:root[data-look="liquid"] .card.auth {
   border: 1px solid transparent;
   background: linear-gradient(var(--pane), var(--pane)) padding-box, var(--sea-soft) center / cover fixed padding-box, var(--rim) border-box;
 }
+/* long text gets a sheet to lie on; the usual design has it on the page itself */
+:root[data-look="liquid"] .guides-body {
+  padding: 22px 34px 34px;
+  border-radius: var(--radius);
+}
+:root[data-look="liquid"] .guides-panel {
+  padding: 12px;
+  border-radius: var(--radius);
+}
+:root[data-look="liquid"] .guides {
+  gap: 22px;
+}
+/* signing in: the water, and the form as a pane on it */
+:root:is([data-look="glass"], [data-look="liquid"]) .auth-bg {
+  background: none;
+}
 /* rows of numbers, curves and logs are read closely: the sea only just shows */
-:root[data-look="liquid"] .content[data-restyled] :is(.table-wrap, .epoch-chart, .chart, .eval-board, .fold, .chart-cards > .card, .draft-changes) {
+:root[data-look="liquid"] .content :is(
+    .table-wrap,
+    .card:has(table, pre, .storage-part, .storage-total, .storage-bar),
+    .epoch-chart,
+    .chart,
+    .eval-board,
+    .fold,
+    .chart-cards > .card,
+    .draft-changes,
+    .release-card,
+    .guides-body
+  ) {
   --pane: var(--pane-dense);
 }
-:root[data-look="liquid"] .content[data-restyled] .folder-chips button.active {
+:root[data-look="liquid"] .content .folder-chips button.active {
   background: var(--primary-bg);
   color: var(--primary-text);
 }
-:root[data-look="liquid"] .content[data-restyled] .board-count {
+:root[data-look="liquid"] .content .board-count {
   border-radius: 99px;
 }
 :root[data-look="liquid"] :is(.head-actions > button, .head-actions > .btn, .refresh-now > button):not(.primary, .primary-link) {
@@ -478,11 +563,7 @@
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: var(--lens, blur(6px));
 }
-/* text that lies on the water itself: the screens not done yet keep a calmer ground */
-:root[data-look="liquid"] .shell:has(.content:not([data-restyled])) {
-  background: linear-gradient(color-mix(in srgb, var(--bg) 82%, transparent) 0 0), var(--sea-soft) center / cover fixed;
-}
-:root[data-look="liquid"] .content[data-restyled] :is(.page-head p, .board-legend) {
+:root[data-look="liquid"] .content :is(.page-head p, .board-legend) {
   color: var(--text);
 }
 :root[data-look="liquid"] .role-chip {
@@ -507,7 +588,7 @@
   --gpu-fill: 20%;
 }
 /* the rows are see-through too, but one being dragged is not */
-:root[data-look="liquid"] .content[data-restyled] .sort-item:not(.dragging) > .board-row {
+:root[data-look="liquid"] .content .sort-item:not(.dragging) > .board-row {
   background: none;
 }
 :root[data-look="liquid"] .gpu-tile :is(.gpu-who, .gpu-who.quiet) {
