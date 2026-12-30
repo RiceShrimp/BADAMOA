@@ -164,6 +164,8 @@ export interface ReleaseStats {
   hidden?: { items: number; places: number }; // images with places to hide (none: left out)
   hidden_list?: HiddenListed; // of an import: what the folder's hidden.json gave
   info_list?: InfoListed; // of an import: what the folder's image_info.csv gave
+  came_in?: object; // of an import: what it had to tell (``CameIn`` asks for it in words)
+  no_label?: Record<string, number>; // images whose folder had no label file, by label state
   label_sources?: Record<string, number>; // where imported labels came from, as their list says: images of each
   partial?: number; // images labelled for some of the classes only: trainings leave them out
 }

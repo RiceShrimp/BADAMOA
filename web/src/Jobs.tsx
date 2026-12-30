@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { CameIn } from "./CameIn";
 import { Pager, usePaging } from "./Pager";
 import { type Job, type JobPage, type JobType, type LogLine, type NodeInfo, api, jobName } from "./api";
 import { Badge, Icon, Modal, STATUS_LABEL, Stat, VIA_LABEL, duration, timeAgo, usePolling } from "./ui";
@@ -232,6 +233,7 @@ function JobDetail({ jobId, onClose }: { jobId: string; onClose: () => void }) {
               ))
             )}
           </pre>
+          {job.type === "data.import" && job.status === "succeeded" && <ImportResult result={job.result} />}
           {job.result != null && (
             <details>
               <summary>결과 (JSON)</summary>
@@ -374,4 +376,10 @@ function NewJob({ onClose, onCreated }: { onClose: () => void; onCreated: (id: s
       </div>
     </Modal>
   );
+}
+
+/** What a dataset import brought in, on its job's record. */
+function ImportResult({ result }: { result: unknown }) {
+  const made = result as { release_id?: string; version?: string } | null;
+  return made?.release_id ? <CameIn releaseId={made.release_id} name={made.version ?? "version"} counts /> : null;
 }

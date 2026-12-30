@@ -79,6 +79,7 @@ _ADDED_COLUMNS = [
     ("module_run_items", "hides", "BOOLEAN DEFAULT 0"),
     ("module_run_items", "unnamed", "INTEGER DEFAULT 0"),
     ("module_run_items", "lost", "INTEGER DEFAULT 0"),
+    ("release_items", "no_label", "BOOLEAN DEFAULT 0"),
 ]
 
 
