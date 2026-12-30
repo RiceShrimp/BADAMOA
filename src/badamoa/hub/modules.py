@@ -33,7 +33,7 @@ from badamoa.core import modules as module_format
 from badamoa.core import tasks as task_names
 from badamoa.core.storage import Storage
 
-from . import asks, catalog, drafts, mixes, registry, resources, services, training, transfers
+from . import asks, catalog, drafts, findings, mixes, registry, resources, services, training, transfers
 from .catalog_models import Dataset, Item, LabelRevision, LabelSpace, Project, Release, ReleaseItem
 from .config import HubSettings
 from .db import Database, iso, utcnow, write_lock
@@ -790,7 +790,8 @@ def run_rows(
                 "result": run.summary or None,
                 "paint_unsure": run.paint_unsure,
                 "reached": run.progress or None,  # the last it said of its progress, also once it has ended
-                "applied": len(run.applied or []),
+                "applied": sum(1 for a in run.applied or [] if not a.get("undone")),
+                "dropped": run.dropped_at is not None,
             }
         )
     return out
@@ -874,6 +875,8 @@ def _call_decide(db: Session, settings: HubSettings, user: User, row: Module, ar
         member.decided_by, member.decided_at = user.id, utcnow()
     member.labels, member.classes = len(labels), _listed(b[0] for b in labels)
     _note(run, member)
+    db.flush()
+    findings.judge_again(db, findings._of_module(run), [member.item_id])
     return {}
 
 
@@ -1071,28 +1074,30 @@ def take_rows(db: Session, node: Node, job_id: str, rows: list[dict[str, Any]]) 
     for row in rows:
         image = str(row.get("id") or "") if isinstance(row, dict) else ""
         try:
-            clean, findings = _clean_row(row, classes)
+            clean, said = _clean_row(row, classes)
         except BadResult as e:
             raise ServiceError(400, f"모듈의 결과가 규격과 다릅니다 (이미지 {image or '?'}): {e}.") from e
-        ready.append((image, clean, findings))
+        ready.append((image, clean, said))
         unknown |= _unknown(row)
     ids = [int(image) for image, _, _ in ready if image.isdigit()]
     write_lock(db)
     query = select(ModuleRunItem).where(ModuleRunItem.run_id == run.id, ModuleRunItem.item_id.in_(ids))
     members = {str(m.item_id): m for m in db.scalars(query)}
-    for image, clean, findings in ready:
+    for image, clean, said in ready:
         member = members.get(image)
         if member is None:
             raise ServiceError(400, f"모듈의 결과가 규격과 다릅니다: 보낸 적 없는 이미지입니다 (id {image[:64] or '없음'}).")
         labels = clean.get("labels") or []
-        member.row, member.findings, member.done = clean, findings, True
-        member.labels, member.unsure, member.found = len(labels), len(clean.get("unsure") or []), len(findings)
-        member.classes, member.kinds = _listed(b[0] for b in labels), _listed(f["kind"] for f in findings)
+        member.row, member.findings, member.done = clean, said, True
+        member.labels, member.unsure, member.found = len(labels), len(clean.get("unsure") or []), len(said)
+        member.classes, member.kinds = _listed(b[0] for b in labels), _listed(f["kind"] for f in said)
         _note(run, member)
     answered = [members[image] for image, _, _ in ready]
     origins = _Origins(db, run, answered, {})
     for member in answered:
         member.lost = origins.lost(member)
+    db.flush()
+    findings.look(db, findings._of_module(run), {m.item_id: m.revision_id for m in answered})
     return len(ready), sorted(unknown)
 
 
@@ -1250,6 +1255,15 @@ class _Origins:
         there += sum(1 for b in due if any(_near(b[1:], h) for h in row.get("hide") or []))
         return max(0, len(due) - there)
 
+    def as_read(self, member: ModuleRunItem, current: LabelRevision) -> bool:
+        """The image still has the labels the module read: that revision, or the one made of it when classes were added
+        to the work in progress (``drafts._note_what_was_looked_for``: the same labels, once more)."""
+        read = self.read.get(member.revision_id)
+        if current.id == member.revision_id:
+            return True
+        again = read is not None and current.parent_id == read.id and current.source == read.source
+        return again and _alike(current.boxes or [], read.boxes or []) and _alike(current.hidden or [], read.hidden or [])
+
     def as_given(self, member: ModuleRunItem, boxes: list[list[float]], space: LabelSpace) -> list[list[float]]:
         """The labels as stored (``drafts.clean_boxes``); one lying exactly where a label the module read did keeps
         that one's numbers, also where it reaches over the image's edge a little."""
@@ -1315,8 +1329,10 @@ def _alike(a: list[list[Any]], b: list[list[Any]]) -> bool:
     return True
 
 
-def _ids(db: Session, run_id: str, after: int, answered: bool) -> list[int]:
+def _ids(db: Session, run_id: str, after: int, answered: bool, decided: bool = False) -> list[int]:
     query = select(ModuleRunItem.item_id).where(ModuleRunItem.run_id == run_id, ModuleRunItem.item_id > after)
+    if decided:
+        query = query.where(ModuleRunItem.decided_at.is_not(None))
     if answered:
         query = query.where(ModuleRunItem.done)
     return list(db.scalars(query.order_by(ModuleRunItem.item_id).limit(BATCH)))
@@ -1331,13 +1347,18 @@ def _usernames(db: Session) -> dict[str, str]:
     return dict(db.execute(select(User.id, User.username)).all())
 
 
-def apply(database: Database, user_id: str, name: str, args: dict[str, Any]) -> dict[str, Any]:
-    """Put a finished run's result into its dataset: the work in progress (``draft``) or a new version."""
+def apply(
+    database: Database, user_id: str, name: str, args: dict[str, Any], *, told: Callable[[int], None] | None = None,
+    added: list[str] | None = None, decided: bool = False, via: str = "ui",
+) -> dict[str, Any]:  # fmt: skip
+    """Put a finished run's result into its dataset: the work in progress (``draft``) or a new version. ``name``: the
+    module that asks ("": the Hub's own screen, which needs none). ``told``, ``added``, ``decided`` (only the images a
+    person decided about in the run): ``module_put.put``."""
     how = _text(args, "as")
     if how not in ("draft", "version"):
         raise ServiceError(400, "넣는 방법은 draft(작업 중에) 또는 version(새 버전으로)입니다.")
     with database.session() as db:
-        run = _run(db, _usable(db, name), args)
+        run = _run(db, _usable(db, name), args) if name else db.get(ModuleRun, _text(args, "id"))
         job = db.get(Job, run.job_id) if run.job_id else None
         if _state(run, job) != "done":
             raise ServiceError(409, "끝까지 돈 실행만 넣을 수 있습니다.")
@@ -1348,14 +1369,19 @@ def apply(database: Database, user_id: str, name: str, args: dict[str, Any]) -> 
         _applying.add(run_id)
     try:
         _nothing_lost(database, run_id)
-        done = _into_draft(database, user_id, run_id) if how == "draft" else _into_version(database, user_id, run_id, args)
+        if how == "draft":
+            done = _into_draft(database, user_id, run_id, told, decided)
+        else:
+            done = _into_version(database, user_id, run_id, args)
         with database.session() as db:
             write_lock(db)
             run = db.get(ModuleRun, run_id)
             by = db.get(User, user_id)
             entry = {"as": how, **done, "by": by.username if by else None, "at": iso(utcnow())}
+            if added:
+                entry["added_classes"] = added
             run.applied = [*(run.applied or []), entry]
-            services.audit(db, user_id, "ui", "module.apply", run_id, module=run.module, **{"as": how}, **done)
+            services.audit(db, user_id, via, "module.apply", run_id, module=run.module, **{"as": how}, **done)
         return done
     finally:
         with _applying_lock:
@@ -1443,10 +1469,12 @@ def _draft_plan(db: Session, run: ModuleRun) -> tuple[str, list[int], dict[int, 
     return release.id, mapped, renamed, {int(c["id"]) for c in space.classes} - set(mapped) - set(renamed)
 
 
-def _into_draft(database: Database, user_id: str, run_id: str) -> dict[str, Any]:
+def _into_draft(
+    database: Database, user_id: str, run_id: str, told: Callable[[int], None] | None = None, decided: bool = False
+) -> dict[str, Any]:
     """Into the work in progress. Only images whose labels are still the ones the module read (or that this run put
     there) change, and labels a person fixed only when a person decided in the run too. Classes the run did not
-    look at keep their labels."""
+    look at keep their labels. ``told``: how many images are done, after each batch."""
     with database.session() as db:
         release_id, mapped, renamed, kept = _draft_plan(db, db.get(ModuleRun, run_id))
         people = _usernames(db)
@@ -1455,7 +1483,7 @@ def _into_draft(database: Database, user_id: str, run_id: str) -> dict[str, Any]
     while True:
         with database.session() as db:
             write_lock(db)  # what a person saves meanwhile is seen before it is compared
-            ids = _ids(db, run_id, after, answered=True)
+            ids = _ids(db, run_id, after, answered=True, decided=decided)
             if not ids:
                 break
             after = ids[-1]
@@ -1465,6 +1493,8 @@ def _into_draft(database: Database, user_id: str, run_id: str) -> dict[str, Any]
                 raise ServiceError(409, why)
             where = draft or release
             _draft_batch(db, user_id, run_id, ids, where, draft, mapped, renamed, kept, people, counts)
+        if told is not None:
+            told(len(ids))
         time.sleep(BREATH_S)
     with database.session() as db:
         draft = drafts.draft_of(db, db.get(ModuleRun, run_id).dataset_id)
@@ -1514,7 +1544,7 @@ def _draft_batch(
         ours = member.applied_id is not None and current.id == member.applied_id
         whose = current.origin or "" if current.source.startswith("tidy:") else current.source
         a_persons = whose.startswith("human:") and member.decision is None
-        theirs = not ours and (current.id != member.revision_id or a_persons)
+        theirs = not ours and (not origins.as_read(member, current) or a_persons)
         as_hidden = _alike(hidden, current.hidden or [])
         if same and as_hidden and looked == before and (theirs or source == current.source):
             counts["painted"] += 1 if _to_hide(run, member, numbers) else 0
@@ -1538,6 +1568,8 @@ def _draft_batch(
     for member in members:
         if member.item_id in saved:
             member.applied_id = saved[member.item_id]
+    db.flush()
+    findings.look(db, findings._of_module(run), saved)  # what 검수 has to say of them, while they are at hand
 
 
 def _version_name(db: Session, dataset: Dataset, wanted: str) -> str:

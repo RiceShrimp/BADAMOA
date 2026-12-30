@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from . import autolabel, modules
+from . import autolabel, module_put, modules
 from .deps import Hub, current_user, db_session, get_hub
 from .models import User
 from .services import ServiceError
@@ -47,6 +47,41 @@ def run(
     op_id: str, _: User = Depends(current_user), db: Session = Depends(db_session), hub: Hub = Depends(get_hub)
 ) -> dict[str, Any]:
     return autolabel.run_view(db, hub.settings, op_id)
+
+
+@router.get("/runs/{run_id}/samples")
+def samples(
+    run_id: str, _: User = Depends(current_user), db: Session = Depends(db_session), hub: Hub = Depends(get_hub)
+) -> dict[str, Any]:
+    """An installed labeler's run: a few pictures it found the most on (``most``) and was least sure of (``doubt``)."""
+    return module_put.samples(db, hub.settings, run_id)
+
+
+@router.post("/runs/{run_id}/put")
+def put(run_id: str, user: User = Depends(current_user), hub: Hub = Depends(get_hub)) -> dict[str, Any]:
+    """Put its result into the dataset's work in progress, with the classes that has not (``stands.missing_classes`` of
+    the run). It goes on in the background: the run's ``stands`` says how far it is and when it is in."""
+    return module_put.put(hub.db, user.id, run_id)
+
+
+@router.post("/runs/{run_id}/undo")
+def undo(run_id: str, user: User = Depends(current_user), db: Session = Depends(db_session)) -> dict[str, Any]:
+    """Every image it changed in the work in progress back to the labels it had; one changed since stays (``kept``)."""
+    result = module_put.undo(db, user, run_id)
+    db.commit()
+    return result
+
+
+class Drop(BaseModel):
+    back: bool = False
+
+
+@router.post("/runs/{run_id}/drop")
+def drop(run_id: str, body: Drop, user: User = Depends(current_user), db: Session = Depends(db_session)) -> dict[str, Any]:
+    """버리기: its result is not used (``back``: after all). The run stays in the list."""
+    result = module_put.drop(db, user, run_id, body.back)
+    db.commit()
+    return result
 
 
 @router.get("/targets")

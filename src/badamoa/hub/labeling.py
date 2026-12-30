@@ -18,7 +18,7 @@ from typing import Any
 from sqlalchemy import delete, false, func, insert, select
 from sqlalchemy.orm import Session
 
-from . import catalog, checks, drafts, qa, services
+from . import catalog, checks, drafts, findings, qa, services
 from .catalog_models import (
     Dataset,
     ItemPrediction,
@@ -79,11 +79,14 @@ def _chosen(db: Session, release: Release, wanted: dict[str, Any]) -> Any:
             box_inside=wanted.get("box_inside") not in (False, "false"),
         ),
         at=qa.limits(str(wanted.get("rules") or "")),
+        least=findings.floors(str(wanted.get("least") or "")),
+        only_run=wanted.get("only_run") in (True, "true"),
         page=False,
     ).get("query")
     if query is None:  # only what the work in progress changed, and there is none
         return select(ReleaseItem.item_id).where(false())
-    if suspect and not picks and mistake not in checks.MISTAKES:  # an evaluation's images it got wrong, the most first
+    by_run = bool(suspect) and findings.is_run(db, suspect)
+    if suspect and not by_run and not picks and mistake not in checks.MISTAKES:  # an evaluation's: those it got wrong
         query = query.where(ItemPrediction.wrong > 0)
     return query.with_only_columns(ReleaseItem.item_id)
 

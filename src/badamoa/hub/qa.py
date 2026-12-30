@@ -433,35 +433,38 @@ def _taken_over(db: Session, release_id: str) -> QaRun:
     raise ServiceError(503, f"{name} 버전의 검수가 아직 끝나지 않았습니다. 잠시 뒤에 다시 여세요.")
 
 
-def _in_release(release_id: str) -> Any:
-    """QaResult rows with the release's own labels of the image (whose revision a judgement is kept for)."""
-    return (
+def _in_release(release_id: str, within: Any = None) -> Any:
+    """QaResult rows with the release's own labels of the image (whose revision a judgement is kept for). ``within``: a
+    condition on the images (이번 오토라벨만)."""
+    query = (
         select(QaResult)
         .join(ReleaseItem, and_(ReleaseItem.release_id == QaResult.release_id, ReleaseItem.item_id == QaResult.item_id))
         .where(QaResult.release_id == release_id)
     )
+    return query if within is None else query.where(within)
 
 
-def check_counts(db: Session, release_id: str) -> dict[str, tuple[int, int]]:
+def check_counts(db: Session, release_id: str, within: Any = None) -> dict[str, tuple[int, int]]:
     """Per check: (images still flagged, images someone let be)."""
     judged = checks.let_be(QaResult.check, QaResult.item_id, ReleaseItem.revision_id)
     rows = db.execute(
-        _in_release(release_id)
+        _in_release(release_id, within)
         .with_only_columns(QaResult.check, func.count(), func.sum(case((judged, 1), else_=0)))
         .group_by(QaResult.check)
     ).all()
     return {check: (total - (gone or 0), gone or 0) for check, total, gone in rows}
 
 
-def _scored_counts(db: Session, release_id: str, at: dict[str, float]) -> dict[str, dict[str, Any]]:
+def _scored_counts(db: Session, release_id: str, at: dict[str, float], within: Any = None) -> dict[str, dict[str, Any]]:
     """The box checks at these thresholds: images still flagged, images let be, and the count at each level."""
     out = {}
+    here = [] if within is None else [within]
     for check, limit in at.items():
         judged = checks.let_be(check, QaScore.item_id, ReleaseItem.revision_id)
         base = (
             select(QaScore.item_id)
             .join(ReleaseItem, _SCORED_ITEM)
-            .where(QaScore.release_id == release_id, QaScore.check == check)
+            .where(QaScore.release_id == release_id, QaScore.check == check, *here)
         )
         flagged = base.where(_within(check, limit))
         steps = LEVELS[check]
@@ -469,7 +472,7 @@ def _scored_counts(db: Session, release_id: str, at: dict[str, float]) -> dict[s
             select(*[func.coalesce(func.sum(case((_within(check, v), 1), else_=0)), 0) for v in steps])
             .select_from(QaScore)
             .join(ReleaseItem, _SCORED_ITEM)
-            .where(QaScore.release_id == release_id, QaScore.check == check, ~judged)
+            .where(QaScore.release_id == release_id, QaScore.check == check, ~judged, *here)
         ).one()
         out[check] = {
             "images": db.scalar(select(func.count()).select_from(flagged.where(~judged).subquery())) or 0,
@@ -519,16 +522,30 @@ def _model_counts(db: Session, release_id: str, op_id: str, counting: dict[str, 
 
 
 def summary(
-    db: Session, release: Release, counting: dict[str, float] | None = None, at: dict[str, float] | None = None
-) -> dict[str, Any]:
+    db: Session, release: Release, counting: dict[str, float] | None = None, at: dict[str, float] | None = None,
+    basis: str = "", least: dict[str, float] | None = None, only_run: bool = False,
+) -> dict[str, Any]:  # fmt: skip
     """The checks of a release: how many images each found (and how many were let be), and the evaluations that
     can add the model's view: counted at ``counting`` (FiftyOne's thresholds unless asked for others), and at each of
-    ``checks.levels`` beside, so the screen shows how the counts move with the threshold."""
+    ``checks.levels`` beside, so the screen shows how the counts move with the threshold.
+
+    ``runs``: the 오토라벨 runs that can be the basis instead (``findings.bases``). ``basis``: one of them: ``run`` is
+    then what it found (at ``least``: how doubtful, by check), and ``only_run`` counts the rule checks on its images
+    only. While its many images are first held against these labels ``run["judging"]`` says how far that is."""
     counting = counting or checks.rule()
     at = at or dict(DEFAULTS)
     done = run(db, release)
-    counts = check_counts(db, release.id)
-    scored = _scored_counts(db, release.id, at)  # the box checks at the thresholds asked for
+    from . import drafts, findings  # noqa: PLC0415  (they read the checks)
+
+    found_run, within = None, None
+    if basis:
+        run_ = findings.basis(db, release, basis)
+        judging = findings.ready(db, release, run_)
+        found_run = {**findings.counts(db, release, run_, least), "kind": run_.kind, "judging": judging}
+        within = findings.touched(run_.id) if only_run else None
+    counts = check_counts(db, release.id, within)
+    scored = _scored_counts(db, release.id, at, within)  # the box checks at the thresholds asked for
+    draft = release if release.status == "draft" else None
     evaluations = []
     for check in checks.release_checks(db, release):
         found = _model_counts(db, release.id, check["id"], counting)
@@ -549,6 +566,10 @@ def summary(
         "evaluations": evaluations,
         "pending": checks.pending(db, release),  # evaluations still going: the model's view comes when they end
         "rule": {**counting, "defaults": checks.DEFAULT_RULE},  # the thresholds counted at, and FiftyOne's
+        "runs": findings.bases(db, release),
+        "run": found_run,
+        # the work in progress itself: how many images it changed, and those with something put in that nobody saw
+        "draft": {"edited": drafts.edited_count(db, draft), "left": findings.left(db, draft)["images"]} if draft else None,
     }
 
 
@@ -680,7 +701,9 @@ def judgements(db: Session, release_id: str, check: str, item_ids: list[int]) ->
 def let_be(db: Session, user: User, release: Release, item_id: int, check: str, note: str = "", undo: bool = False) -> dict:
     """Judge what a check flagged on this image right ("문제 없음"), or take that back. Kept for the image's labels
     as they are in this release: the next version keeps it while the labels stay the same."""
-    if check not in CHECKS and check not in checks.MISTAKES:
+    from .findings import CHECKS as FOUND  # noqa: PLC0415  (it reads the checks)
+
+    if check not in CHECKS and check not in FOUND:
         raise ServiceError(400, "그런 검사가 없습니다.")
     member = db.get(ReleaseItem, (release.id, item_id))
     if member is None:

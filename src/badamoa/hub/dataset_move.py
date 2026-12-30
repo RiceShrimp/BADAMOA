@@ -32,7 +32,7 @@ from typing import Any
 from sqlalchemy import Table, bindparam, delete, func, insert, select, update
 from sqlalchemy.orm import Session
 
-from . import catalog, hub_storage, qa, services
+from . import catalog, findings, hub_storage, qa, services
 from .catalog_models import (
     Batch,
     Dataset,
@@ -53,7 +53,7 @@ from .catalog_models import (
 )
 from .db import write_lock
 from .models import Job, User
-from .module_models import ModuleRun, ModuleRunItem
+from .module_models import ModuleRun, ModuleRunItem, RunVerdict
 from .services import ServiceError
 from .train_models import ModelJob, ModelVersion, Pipeline, PipelineRun, Run, Sweep
 
@@ -507,6 +507,11 @@ def move(db: Session, user: User, dataset_id: str, project_id: str, name: str = 
         module_runs = select(ModuleRun.id).where(ModuleRun.dataset_id == dataset.id)
         read = ModuleRunItem.__table__
         _remap(db, read, read.c.run_id.in_(module_runs), item_map, rev_map)
+        verdicts = RunVerdict.__table__
+        _remap(db, verdicts, verdicts.c.run_id.in_(module_runs), item_map)
+        _remap(db, verdicts, verdicts.c.run_id.in_(ops), item_map)
+        for runs in (module_runs, ops):  # worked out anew for the labels as they are numbered there
+            findings.forget(db, runs)
     dropped = _leave_behind(db, copied, rev_map) if copied else 0
     alone = [i for i in items if i not in item_map]
     for chunk in _chunks(alone):
