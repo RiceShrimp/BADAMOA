@@ -1,3 +1,4 @@
+import { AllProjects, useInProject } from "./ProjectPicker";
 import { ReviewRecordCard } from "./ReviewRecord";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -7,7 +8,6 @@ import {
   ProjectPage,
   SPLIT_COLOR,
   Shot,
-  rememberProject,
   useFolders,
 } from "./DataBoard";
 import { ClassFilter } from "./ClassFilter";
@@ -89,7 +89,6 @@ export function Datasets({ sub, arg, isAdmin }: { sub?: string; arg?: string; is
           onClose={() => setCreating(null)}
           onCreated={(id) => {
             setCreating(null);
-            rememberProject(id);
             window.location.hash = `#/datasets/project/${id}`;
           }}
         />
@@ -159,6 +158,7 @@ function ReleaseView({
   projects: Project[];
 }) {
   const { data: release, error, refresh } = usePolling(() => api<ReleaseInfo>(`/releases/${releaseId}`), 10000, [releaseId]);
+  useInProject(release?.project_id);
   const [split, setSplit] = useState("all");
   const [state, setState] = useState("");
   // the images of any of these classes (none: all of them)
@@ -284,7 +284,7 @@ function ReleaseView({
   return (
     <>
       <nav className="page-crumbs">
-        <a href="#/datasets">데이터셋</a>
+        <AllProjects page="datasets">데이터셋</AllProjects>
         {project?.folder && <span>{project.folder}</span>}
         <a href={`#/datasets/project/${release.project_id}`}>{project?.name ?? "프로젝트"}</a>
         <strong>
@@ -380,12 +380,12 @@ function ReleaseView({
             </button>
           )}
           {release.status === "ready" && (
-            <a className="btn primary-link" href={`#/training/new/${release.id}`} onClick={() => rememberProject(release.project_id)}>
+            <a className="btn primary-link" href={`#/training/new/${release.id}`}>
               이 버전으로 학습
             </a>
           )}
           {release.status !== "building" && (
-            <a className="btn" href={`#/infer/release/${release.id}`} onClick={() => rememberProject(release.project_id)} title="이 버전의 이미지에 모델을 돌려 봅니다">
+            <a className="btn" href={`#/infer/release/${release.id}`} title="이 버전의 이미지에 모델을 돌려 봅니다">
               추론
             </a>
           )}

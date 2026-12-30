@@ -1,4 +1,6 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { AllProjects, useInProject, useProject } from "./ProjectPicker";
+import { projectHref } from "./projectRoute";
+import { type FormEvent, useEffect, useRef, useState, useMemo } from "react";
 import { type BoardProject, useBoardFilter } from "./Boards";
 import { Collage, type Shot } from "./DataBoard";
 import { ItemViewer, type LabelingMode } from "./ItemViewer";
@@ -54,7 +56,8 @@ function StateCounts({ states }: { states: Record<SetState, number> }) {
 
 /** Labeling: sets of images people label (and review) part by part. ``arg`` ("label-2", "review-0") opens a part. */
 export function Labeling({ setId, arg }: { setId?: string; arg?: string }) {
-  return setId ? <SetBoard key={setId} id={setId} arg={arg} /> : <LabelingBoard />;
+  if (setId === "project" && arg) return <LabelingBoard key={arg} projectId={arg} />; // #/labeling/project/<id>
+  return setId ? <SetBoard key={setId} id={setId} arg={arg} /> : <LabelingBoard key="" projectId="" />;
 }
 
 /** A part given to the viewer, with what is left for them in it. */
@@ -141,15 +144,44 @@ function SetGroupCards({ group: g, layout }: { group: SetGroup; layout: string }
   );
 }
 
-/** 라벨링's first screen: my parts and what is left in them, then every project's sets. */
-function LabelingBoard() {
-  const { data: board, error } = usePolling(() => api<LabelingBoardInfo>("/boards/labeling"), 15000);
+/** A board's things of one project only, with its own totals. */
+function ofProject(board: LabelingBoardInfo, projectId: string): LabelingBoardInfo {
+  const projects = board.projects.filter((g) => g.project.id === projectId);
+  const sets = projects.flatMap((g) => g.sets);
+  const sum = (of: (s: SetCard) => number) => sets.reduce((n, s) => n + of(s), 0);
+  return {
+    ...board,
+    projects,
+    mine: board.mine.filter((m) => m.project.id === projectId),
+    without: board.without.filter((p) => p.id === projectId),
+    totals: {
+      sets: sets.length,
+      items: sum((s) => s.items),
+      todo: sum((s) => s.states.todo + s.states.rejected),
+      review: sum((s) => (s.review ? s.states.labelled : 0)),
+      done: sum((s) => s.states.approved + (s.review ? 0 : s.states.labelled)),
+    },
+  };
+}
+
+/** 라벨링's first screen: my parts and what is left in them, then the sets of every project, or of one. */
+function LabelingBoard({ projectId }: { projectId: string }) {
+  const { data: all, error } = usePolling(() => api<LabelingBoardInfo>("/boards/labeling"), 15000);
+  const board = useMemo(() => (all && projectId ? ofProject(all, projectId) : all), [all, projectId]);
+  const { projects } = useProject();
+  const name = projects?.find((p) => p.id === projectId)?.name;
   const order = useOrder("labeling.projects", board?.projects, groupId);
   const { shown, tools, layout } = useBoardFilter(board ? order.ordered : null, projectOfGroup, "labeling");
   if (error && !board) return <div className="error">{error}</div>;
   const t = board?.totals;
   return (
     <>
+      {projectId && (
+        <nav className="page-crumbs">
+          <AllProjects page="labeling">라벨링</AllProjects>
+          <strong>{name ?? "…"}</strong>
+        </nav>
+      )}
       <div className="page-head">
         <div>
           <h1>라벨링</h1>
@@ -211,7 +243,8 @@ function LabelingBoard() {
 
       <section className="board-section">
         <h2>
-          프로젝트별 라벨링 묶음 <span className="muted small">프로젝트와 묶음은 끌어서 순서를 바꿉니다</span>
+          {projectId ? "라벨링 묶음" : "프로젝트별 라벨링 묶음"}{" "}
+          <span className="muted small">{projectId ? "묶음은" : "프로젝트와 묶음은"} 끌어서 순서를 바꿉니다</span>
           <span className="spacer" />
           <OrderReset order={order} />
         </h2>
@@ -228,7 +261,7 @@ function LabelingBoard() {
             </SortItem>
           ))}
         </Sortable>
-        {board && board.without.length > 0 && (
+        {board && !projectId && board.without.length > 0 && (
           <p className="muted small">
             묶음이 없는 프로젝트:{" "}
             {board.without.map((p, n) => (
@@ -249,6 +282,9 @@ function SetBoard({ id, arg }: { id: string; arg?: string }) {
   const [busy, setBusy] = useState(false); // 오토라벨 going: look more often
   const { data: set, error, refresh } = usePolling(() => api<LabelSetView>(`/label-sets/${id}`), busy ? 4000 : 15000, [id]);
   const [autolabeling, setAutolabeling] = useState(false);
+  useInProject(set?.project_id);
+  const { projects } = useProject();
+  const project = projects?.find((p) => p.id === set?.project_id);
   useEffect(() => setBusy(["queued", "running"].includes(set?.autolabel?.status ?? "")), [set?.autolabel?.status]);
   const openId = set?.open_release_id ?? "";
   const { data: release } = usePolling(() => (openId ? api<ReleaseInfo>(`/releases/${openId}`) : Promise.resolve(null)), 0, [openId]);
@@ -284,7 +320,7 @@ function SetBoard({ id, arg }: { id: string; arg?: string }) {
     if (!window.confirm(`라벨링 묶음 "${set.name}"을(를) 지울까요? 지금까지 저장한 라벨은 작업 중(또는 확정한 버전)에 그대로 남습니다.`)) return;
     try {
       await api(`/label-sets/${id}`, { method: "DELETE" });
-      window.location.hash = "#/labeling";
+      window.location.hash = projectHref("labeling", set.project_id);
     } catch (e) {
       setFailed(e instanceof Error ? e.message : String(e));
     }
@@ -304,7 +340,8 @@ function SetBoard({ id, arg }: { id: string; arg?: string }) {
   return (
     <>
       <nav className="page-crumbs">
-        <a href="#/labeling">라벨링</a>
+        <AllProjects page="labeling">라벨링</AllProjects>
+        {project && <a href={projectHref("labeling", project.id)}>{project.name}</a>}
         <strong>{set.name}</strong>
       </nav>
       <div className="page-head">

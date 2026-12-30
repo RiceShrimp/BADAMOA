@@ -6,8 +6,7 @@ import { ModelCompare } from "./ModelCompare";
 import { ModelOps } from "./ModelOps";
 import { UploadModel } from "./ModelUpload";
 import { ModelsBoard } from "./Boards";
-import { rememberProject } from "./DataBoard";
-import { ProjectPicker, useProject } from "./ProjectPicker";
+import { AllProjects, useInProject, useProject } from "./ProjectPicker";
 import { ClassTable } from "./Training";
 import { api } from "./api";
 import { announceTrash, bytesLabel, taskLabel } from "./catalogTypes";
@@ -25,20 +24,13 @@ import {
 import { Icon, Modal, Stat, timeAgo, usePolling } from "./ui";
 
 export function Models({ modelId, arg, isAdmin }: { modelId?: string; arg?: string; isAdmin: boolean }) {
-  const { projects, choose } = useProject();
+  const { projects } = useProject();
   const routed = modelId === "project" ? (arg ?? "") : ""; // #/models/project/<id>: that project's models
-  useEffect(() => {
-    if (routed) rememberProject(routed);
-  }, [routed]);
   if (routed)
     return (
       <ModelList
         projects={projects}
         projectId={projects?.some((p) => p.id === routed) ? routed : ""}
-        onProject={(id) => {
-          choose(id);
-          window.location.hash = `#/models/project/${id}`;
-        }}
       />
     );
   if (modelId === "eval" && arg) return <EvalView key={arg} opId={arg} />; // #/models/eval/<op>: one evaluation
@@ -52,11 +44,9 @@ export function Models({ modelId, arg, isAdmin }: { modelId?: string; arg?: stri
 function ModelList({
   projects,
   projectId,
-  onProject,
 }: {
   projects: ReturnType<typeof useProject>["projects"];
   projectId: string;
-  onProject: (id: string) => void;
 }) {
   const [typed, setTyped] = useState("");
   const [tag, setTag] = useState("");
@@ -94,7 +84,7 @@ function ModelList({
   return (
     <>
       <nav className="page-crumbs">
-        <a href="#/models">모델</a>
+        <AllProjects page="models">모델</AllProjects>
         <strong>{project?.name ?? "…"}</strong>
       </nav>
       <div className="page-head">
@@ -106,7 +96,6 @@ function ModelList({
           </p>
         </div>
         <div className="head-actions">
-          <ProjectPicker projects={projects} projectId={projectId} onChange={onProject} />
           <button className="btn" onClick={() => setUploading(true)} disabled={!projectId}>
             <Icon name="upload" size={14} /> 모델 올리기
           </button>
@@ -438,6 +427,7 @@ function ModelView({ modelId, isAdmin }: { modelId: string; isAdmin: boolean }) 
   const [failure, setFailure] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
   const projectOf = model?.project_id ?? "";
+  useInProject(projectOf);
   const { data: projectTags } = usePolling(
     () => (projectOf ? api<ProjectTags>(`/projects/${projectOf}/tags`) : Promise.resolve({ runs: [], models: [] })),
     60000,

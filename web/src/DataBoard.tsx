@@ -1,3 +1,4 @@
+import { AllProjects } from "./ProjectPicker";
 import { LayoutSwitch, layoutClass, useCardLayout } from "./CardLayout";
 import { type FormEvent, type KeyboardEvent as KeyEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
@@ -95,15 +96,7 @@ interface ModelGroup {
 
 export const METRIC_NAME: Record<string, string> = { map50_95: "mAP50-95", mask_map50_95: "mask mAP50-95", top1: "Top-1" };
 export const SPLIT_COLOR: Record<string, string> = { train: "var(--series-3)", val: "var(--series-1)", test: "var(--series-7)", "": "var(--idle)" };
-const PROJECT_KEY = "badamoa.project"; // the project other screens open with
-
-export function rememberProject(id: string) {
-  try {
-    localStorage.setItem(PROJECT_KEY, id);
-  } catch {
-    /* not remembered */
-  }
-}
+export { rememberProject } from "./ProjectPicker"; // where other screens look for it
 
 // ---- a thumbnail with its boxes, cropped to fill its cell -------------------------------
 
@@ -940,7 +933,7 @@ export function ProjectCard({
           {body}
         </div>
       ) : (
-        <a href={`#/datasets/project/${card.id}`} onClick={() => rememberProject(card.id)} className="data-card-link">
+        <a href={`#/datasets/project/${card.id}`} className="data-card-link">
           {body}
         </a>
       )}
@@ -978,7 +971,7 @@ function DatasetLines({ card, onPick }: { card: ProjectCardInfo; onPick?: () => 
             {line}
           </div>
         ) : (
-          <a key={d.id} href={`#/datasets/${d.release.id}`} className="board-line" title={title} onClick={() => rememberProject(card.id)}>
+          <a key={d.id} href={`#/datasets/${d.release.id}`} className="board-line" title={title}>
             {line}
           </a>
         );
@@ -1195,7 +1188,7 @@ export function ProjectPage({ projectId, onImport, isAdmin }: { projectId: strin
   return (
     <>
       <nav className="page-crumbs">
-        <a href="#/datasets">데이터셋</a>
+        <AllProjects page="datasets">데이터셋</AllProjects>
         {page.folder && <span>{page.folder}</span>}
         <strong>{page.name}</strong>
       </nav>
@@ -1223,7 +1216,7 @@ export function ProjectPage({ projectId, onImport, isAdmin }: { projectId: strin
               학습 재료 고르기
             </a>
           )}
-          <a className="btn" href={`#/training/project/${page.id}`} onClick={() => rememberProject(page.id)}>
+          <a className="btn" href={`#/training/project/${page.id}`}>
             학습
           </a>
           <button className="primary" onClick={onImport}>
@@ -1385,7 +1378,7 @@ export function ProjectPage({ projectId, onImport, isAdmin }: { projectId: strin
               <ol>
                 {g.models.map((m) => (
                   <li key={m.id}>
-                    <a href={`#/models/${m.id}`} onClick={() => rememberProject(page.id)}>
+                    <a href={`#/models/${m.id}`}>
                       {m.name}
                     </a>
                     {m.aliases.map((a) => (
@@ -1403,7 +1396,7 @@ export function ProjectPage({ projectId, onImport, isAdmin }: { projectId: strin
             {page.model_groups.length === 1 && `${METRIC_NAME[page.model_groups[0].metric] ?? page.model_groups[0].metric} 기준 · `}
             학습 {page.runs}회 · 탐색 {page.sweeps}회
           </div>
-          <a className="link small" href={`#/training/project/${page.id}`} onClick={() => rememberProject(page.id)}>
+          <a className="link small" href={`#/training/project/${page.id}`}>
             학습 화면에서 비교 <Icon name="arrow" size={12} />
           </a>
         </aside>

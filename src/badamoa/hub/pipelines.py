@@ -2184,6 +2184,7 @@ def pipeline_view(db: Session, settings: HubSettings, pipeline: Pipeline, detail
         "id": pipeline.id,
         "name": pipeline.name,
         "project_id": pipeline.project_id,
+        "project": {"id": project.id, "name": project.name} if project else None,
         "dataset": {"id": dataset.id, "name": dataset.name, "task": catalog.dataset_task(dataset)} if dataset else None,
         "steps": _steps_view(db, project, dataset, pipeline.steps),
         "trigger": pipeline.trigger,
@@ -2201,23 +2202,28 @@ def pipeline_view(db: Session, settings: HubSettings, pipeline: Pipeline, detail
     return view
 
 
-def board(db: Session, settings: HubSettings, project_id: str) -> dict[str, Any]:
-    """The 파이프라인 screen for a project: its saved pipelines, and the runs (theirs and the ones without)."""
-    catalog.get_project(db, project_id)
+def board(db: Session, settings: HubSettings, project_id: str = "") -> dict[str, Any]:
+    """The 파이프라인 screen: a project's saved pipelines and runs (theirs and the ones without), or with no project
+    those of every project not in the trash."""
+    if project_id:
+        catalog.get_project(db, project_id)
+        owners = [project_id]
+    else:
+        owners = list(db.scalars(select(Project.id).where(Project.deleted_at.is_(None))))
     pipelines = db.scalars(
         select(Pipeline)
-        .where(Pipeline.project_id == project_id, Pipeline.deleted_at.is_(None))
+        .where(Pipeline.project_id.in_(owners), Pipeline.deleted_at.is_(None))
         .order_by(Pipeline.created_at.desc())
     ).all()
     runs = db.scalars(
         select(PipelineRun)
-        .where(PipelineRun.project_id == project_id)
+        .where(PipelineRun.project_id.in_(owners))
         .order_by(PipelineRun.created_at.desc())
         .limit(MAX_RUNS_SHOWN)
     ).all()
     counts = dict(
         db.execute(
-            select(PipelineRun.status, func.count()).where(PipelineRun.project_id == project_id).group_by(PipelineRun.status)
+            select(PipelineRun.status, func.count()).where(PipelineRun.project_id.in_(owners)).group_by(PipelineRun.status)
         ).all()
     )
     promoted = sum(

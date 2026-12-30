@@ -22,8 +22,7 @@ import { type FormEvent, Fragment, type ReactNode, useEffect, useMemo, useRef, u
 import { LineChart } from "./Chart";
 import { EpochChart, type EpochSeries, FromZero } from "./EpochChart";
 import { TrainingBoard } from "./Boards";
-import { rememberProject } from "./DataBoard";
-import { ProjectPicker, useProject } from "./ProjectPicker";
+import { AllProjects, useChosenProject, useInProject, useProject } from "./ProjectPicker";
 import { RunTable } from "./RunTable";
 import { type Job, type LogLine, type MetricHistory, api } from "./api";
 import { type LabelClass, type ReleaseInfo, type TreeDataset, announceTrash, taskLabel } from "./catalogTypes";
@@ -58,11 +57,13 @@ const COMPARE_CHARTS: Record<string, string[]> = {
 };
 
 export function Training({ runId, arg }: { runId?: string; arg?: string }) {
-  const { projects, projectId, choose } = useProject();
+  const { projects } = useProject();
+  const chosen = useChosenProject();
   const routed = runId === "project" ? (arg ?? "") : ""; // #/training/project/<id>: that project's runs
-  useEffect(() => {
-    if (routed) rememberProject(routed); // other screens open on it too
-  }, [routed]);
+  const from = runId === "new" ? (arg ?? "") : ""; // #/training/new/<version>: in that version's project
+  const { data: version } = usePolling(() => (from ? api<{ id: string; project_id: string }>(`/releases/${from}`) : Promise.resolve(null)), 0, [from]);
+  const owner = from ? (version?.id === from ? version.project_id : "") : chosen;
+  useInProject(from ? owner : "");
 
   if (projects && projects.length === 0) {
     return (
@@ -90,15 +91,11 @@ export function Training({ runId, arg }: { runId?: string; arg?: string }) {
       <RunList
         projects={projects}
         projectId={projects?.some((p) => p.id === routed) ? routed : ""}
-        onProject={(id) => {
-          choose(id);
-          window.location.hash = `#/training/project/${id}`;
-        }}
         crumbs
       />
     );
-  if (runId === "new") return <RunList projects={projects} projectId={projectId} onProject={choose} startWith={arg ?? ""} />;
-  if (runId) return <RunView key={runId} runId={runId} />;
+  if (runId === "new" && (from || chosen)) return <RunList projects={projects} projectId={projects?.some((p) => p.id === owner) ? owner : ""} startWith={from} crumbs />;
+  if (runId && runId !== "new") return <RunView key={runId} runId={runId} />;
   return <TrainingBoard />;
 }
 
@@ -107,13 +104,11 @@ export function Training({ runId, arg }: { runId?: string; arg?: string }) {
 function RunList({
   projects,
   projectId,
-  onProject,
   startWith,
   crumbs = false,
 }: {
   projects: ReturnType<typeof useProject>["projects"];
   projectId: string;
-  onProject: (id: string) => void;
   startWith?: string;
   crumbs?: boolean; // opened from the first screen: the way back to it
 }) {
@@ -172,7 +167,7 @@ function RunList({
     <>
       {crumbs && (
         <nav className="page-crumbs">
-          <a href="#/training">학습</a>
+          <AllProjects page="training">학습</AllProjects>
           <strong>{project?.name ?? "…"}</strong>
         </nav>
       )}
@@ -182,7 +177,6 @@ function RunList({
           <p className="muted">데이터셋 버전을 골라 모델을 학습합니다. 표에서 실행을 체크하면 지표 곡선을 겹쳐 비교할 수 있습니다.</p>
         </div>
         <div className="head-actions">
-          <ProjectPicker projects={projects} projectId={projectId} onChange={onProject} />
           <button className="primary" onClick={() => setCreating(true)} disabled={!projectId}>
             <Icon name="plus" />새 학습
           </button>
@@ -621,6 +615,7 @@ function RunView({ runId }: { runId: string }) {
   const [working, setWorking] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const projectOf = run?.project_id ?? "";
+  useInProject(projectOf);
   const { data: projectTags } = usePolling(
     () => (projectOf ? api<ProjectTags>(`/projects/${projectOf}/tags`) : Promise.resolve({ runs: [], models: [] })),
     60000,

@@ -290,6 +290,71 @@ a.nav-item:hover {
   margin-left: 8px;
   opacity: 0.5;
 }
+/* which project the screens are in: beside where one is, on the pages about projects' things */
+.project-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 320px;
+  margin: 0 0 0 6px;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.project-choice:hover,
+.project-choice:focus-within {
+  border-color: var(--border-strong);
+}
+.project-choice.one {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.project-choice > .icon {
+  flex: none;
+}
+.crumbs .project-choice > .muted {
+  max-width: 90px;
+  overflow: hidden;
+  font: inherit;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  text-transform: none;
+  white-space: nowrap;
+}
+.crumbs .project-choice > .muted::after {
+  content: none;
+}
+.project-choice select {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  height: 28px;
+  margin: 0;
+  padding: 0 4px 0 2px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+.project-choice select:focus-visible {
+  outline: 0;
+}
+.project-choice:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.project-choice option,
+.project-choice optgroup {
+  background: var(--surface);
+  color: var(--text);
+}
 .topbar-right {
   display: flex;
   align-items: center;

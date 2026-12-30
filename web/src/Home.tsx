@@ -1,3 +1,5 @@
+import { useChosenProject } from "./ProjectPicker";
+import { projectHref } from "./projectRoute";
 import { LayoutSwitch, layoutClass, useCardLayout } from "./CardLayout";
 import { type ApiTokenInfo, type JobPage, type NodeInfo, type User, api } from "./api";
 import { bytesLabel } from "./catalogTypes";
@@ -43,6 +45,7 @@ const n = (value?: number) => (value ?? 0).toLocaleString();
 export function Home({ user, nodes }: { user: User; nodes: NodeInfo[] | null }) {
   const { data: home } = usePolling(() => api<HomeInfo>("/home"), 15000);
   const [layout, setLayout] = useCardLayout("home");
+  const project = useChosenProject(); // the two buttons open where the menu does
   const { data: storage } = usePolling(() => api<StorageInfo>("/storage"), 60000);
   const { data: jobs } = usePolling(() => api<JobPage>("/jobs/page?page_size=5"), 5000);
   const { data: tokens } = usePolling(() => api<ApiTokenInfo[]>("/tokens"), 30000);
@@ -70,11 +73,11 @@ export function Home({ user, nodes }: { user: User; nodes: NodeInfo[] | null }) 
           <p className="muted">데이터의 바다를 모아, 모델로. 지금 Hub의 상태입니다.</p>
         </div>
         <div className="head-actions">
-          <a className="btn" href="#/training">
+          <a className="btn" href={projectHref("training", project)}>
             <Icon name="chart" size={14} />
             학습
           </a>
-          <a className="btn primary-link" href="#/datasets">
+          <a className="btn primary-link" href={projectHref("datasets", project)}>
             <Icon name="database" size={14} />
             데이터
           </a>
