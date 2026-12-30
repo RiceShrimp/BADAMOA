@@ -508,11 +508,11 @@ def _register(
                     same = {} if params.get("full_read") else importer._unchanged(client, base, rest, folder)
                     unchanged += len(same)
                     scan = importer.Scan(format="video", classes=[], entries=rest)
-                    for items, bad in importer._batches(
+                    for items, broken in importer._batches(
                         importer._ordered(reading, importer.reader(folder, same), scan.entries, importer.WORKERS * 4)
                     ):
-                        post("/items", {"items": items, "skipped": bad})
-                        sent, skipped = sent + len(items), skipped + bad
+                        post("/items", {"items": items, "skipped": len(broken), **({"broken": broken} if broken else {})})
+                        sent, skipped = sent + len(items), skipped + len(broken)
                     done += 1
                     post("/items", {"items": [], "skipped": 0, "videos": [done, len(good)]})
                     row = {"name": video.name, "seconds": found["seconds"], "frames": len(entries), "same": found["same"]}

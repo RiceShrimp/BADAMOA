@@ -11,6 +11,9 @@ file type comes with the listing, so no call per image), label files are read
 many at a time, and how far each step got goes to the Hub as it goes:
 finding the images, reading their labels, then reading and sending the images.
 
+A label file with lines nobody can read is not a picture with nothing in it: its image is one nobody has labelled yet,
+and every such file, class number out of the list and picture that does not open is told of (``core.import_notes``).
+
 A file the project holds already — the same path in the folder, size and modification time as when an earlier
 import read it (a new version copied with ``rsync -a`` or ``cp -p``, the same folder again) — is not read again:
 the Hub says which, and only its labels are taken anew. ``full_read`` reads every file all the same.
@@ -22,21 +25,22 @@ import base64
 import hashlib
 import io
 import json
+import math
 import os
 import queue
 import re
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import httpx
 
-from badamoa.core import image_info
+from badamoa.core import image_info, import_notes
 from badamoa.core import tasks as task_names
 
 from . import hidden_list
@@ -52,6 +56,8 @@ SPLIT_ALIASES = {
     "testing": "test",
 }
 CHUNK = 200
+MOST_CLASSES = 20_000  # a number past this, and past the folder"s own list, is no class but a line misread
+OTHER_LABELS = (".xml", ".json")  # labels in a form that is not read (VOC, one JSON an image)
 
 
 def _workers() -> int:
@@ -68,6 +74,7 @@ def _workers() -> int:
 
 WORKERS = _workers()
 REPORT_EVERY_S = 5.0
+BROKEN_SAID = 100  # pictures that do not open named in the job's log (the Hub lists them all)
 # The thumbnail kept on the Hub for each image (a preview in lists; opening an image reads the original):
 # 256 px WebP at quality 60 since 0.61.0, about 4 KB (320 px JPEG at 75 before, about 11 KB)
 THUMB_SIDE = 256
@@ -96,6 +103,7 @@ class Entry:
     # labelled | background (nothing to find in it) | unlabelled (nobody has labelled it yet)
     state: str = "background"
     boxes: list[list[float]] = field(default_factory=list)
+    label_file: str = ""  # "none": there is no label file; "unread": there is one and nothing in it can be read
     # a picture taken from a video (``video``): which one, and when in it (milliseconds)
     camera: str = ""
     frame_ms: int | None = None
@@ -113,6 +121,7 @@ class Scan:
     keypoints: dict[str, Any] | None = None
     # split folders as the folder itself writes them, for images reached through a link: (where it is, "images/train")
     folders: list[tuple[Path, str]] = field(default_factory=list)
+    notes: import_notes.Notes = field(default_factory=import_notes.Notes)  # what a person should be told of
 
 
 # COCO's 17 body keypoints: the names and limbs used when a dataset gives none for 17 points.
@@ -179,7 +188,13 @@ def parse_yolo_yaml(text: str) -> dict[str, Any]:
             except ValueError:
                 pass
     if isinstance(names, dict):
-        names = [names[i] for i in sorted(names)]
+        top = max(names, default=-1)
+        if 0 <= min(names, default=0) and top < MOST_CLASSES:  # numbers left out keep the others in their places
+            if gaps := [i for i in range(top + 1) if i not in names]:
+                data["unnamed"] = gaps
+            names = [names.get(i, f"class_{i}") for i in range(top + 1)]
+        else:
+            names = [names[i] for i in sorted(names)]
     data["names"] = names or []
     return data
 
@@ -249,27 +264,65 @@ def _clamp(v: float, digits: int = DIGITS) -> float:
     return round(min(1.0, max(0.0, v)), digits)
 
 
+class Label(NamedTuple):
+    """What a label file says of its image. ``file``: "none" (there is none), "unread" (nothing in it can be read)."""
+
+    state: str
+    boxes: list[list[float]]
+    file: str = ""
+    bad: int = 0  # lines that could not be read
+    why: str = ""  # the first of them and what is wrong with it
+
+
+def _bad_line(number: int, why: str, line: str) -> str:
+    return f"{number}번째 줄: {why} — {line.strip()[:80]}"
+
+
 def _read_yolo_label(
-    path: Path, kpt_shape: list[int] | None = None, as_is: bool = False, digits: int = DIGITS
-) -> tuple[str, list[list[float]]]:
+    path: Path, kpt_shape: list[int] | None = None, as_is: bool = False, digits: int = DIGITS, most: int = MOST_CLASSES
+) -> Label:
     """Boxes of a YOLO label file: [class, cx, cy, w, h], then an outline (segmentation) or keypoints (pose).
 
+    An empty file says there is nothing to find. A line that is no label (a class by its name, commas, pixels, too few
+    values) is left out and counted; when no line can be read, nobody knows what is in the image.
+
     ``as_is`` (a task a team named): the box, then every value after it exactly as written —
-    nothing is taken for an outline, cut off or moved into 0..1.
+    nothing is taken for an outline, cut off or moved into 0..1. ``most``: class numbers from here on are none.
     """
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
     except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
-        return "unlabelled", []  # no label file: background or not labelled yet, by the import's rule (settle)
-    boxes = []
-    for line in text.splitlines():
+        return Label("unlabelled", [], "none")  # background or not labelled yet, by the import's rule (settle)
+    except PermissionError:
+        return Label("unlabelled", [], "unread", 0, "파일을 열 권한이 없음")
+    boxes: list[list[float]] = []
+    bad, first = 0, ""
+    for number, line in enumerate(text.splitlines(), 1):
         parts = line.split()
-        if len(parts) < 5:
+        if not parts:
             continue
+        why, cls, raw = "", 0, []
         try:
-            cls = int(float(parts[0]))
+            value = float(parts[0])
             raw = [float(v) for v in parts[1:]]
         except ValueError:
+            why = "쉼표로 나뉨" if "," in line else "숫자가 아닌 값"
+        else:
+            if len(raw) < 4:
+                why = "값이 모자람"
+            elif not math.isfinite(value + sum(raw)):
+                why = "숫자가 아닌 값"
+            elif value < 0 or value != int(value) or value >= most:
+                why = "클래스 번호가 아님"
+            else:
+                cls = int(value)
+                outline = not as_is and not kpt_shape and len(raw) >= 6 and len(raw) % 2 == 0
+                placed = raw if outline else raw[:4]
+                if max(placed) > 2 or min(placed) < -1:  # (a little past the edge is an object cut off there)
+                    why = "0~1이 아닌 좌표"
+        if why:
+            bad += 1
+            first = first or _bad_line(number, why, line)
             continue
         if as_is:
             boxes.append([cls, *(_clamp(v, digits) for v in raw[:4]), *raw[4:]])
@@ -284,15 +337,43 @@ def _read_yolo_label(
                 keypoints += [_clamp(x), _clamp(y), float(int(seen))]
             boxes.append([cls, *(_clamp(v, digits) for v in raw[:4]), *keypoints])
             continue
-        values = [_clamp(v) for v in raw]
-        if len(values) >= 6 and len(values) % 2 == 0:
+        if outline:
             # A segmentation label: the outline as x1 y1 x2 y2 …. Stored as its box followed by the outline.
+            values = [_clamp(v) for v in raw]
             xs, ys = values[0::2], values[1::2]
             box = [(min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, max(xs) - min(xs), max(ys) - min(ys)]
             boxes.append([cls, *(round(v, 5) for v in box), *values])
         else:
             boxes.append([cls, *(_clamp(v, digits) for v in raw[:4])])
-    return ("labelled" if boxes else "background"), boxes
+    if bad and not boxes:
+        return Label("unlabelled", [], "unread", bad, first)
+    return Label("labelled" if boxes else "background", boxes, "", bad, first)
+
+
+def _once(split_dirs: list[tuple[str, Path]], written: dict[str, str], notes: import_notes.Notes) -> list[Any]:
+    """The split folders, each image in one of them only: [(split, folder, folders below it that are another's)].
+
+    train and val may name one folder (small test sets do): its images are taken once, for the first that names it.
+    One inside the other: its images are its own, not the outer one's too. Both are told of."""
+    real = [os.path.realpath(folder) for _, folder in split_dirs]
+    named: dict[str, list[str]] = {}
+    for (split, _), where in zip(split_dirs, real, strict=True):
+        named.setdefault(where, []).append(split)
+    out, seen = [], set()
+    for (split, folder), where in zip(split_dirs, real, strict=True):
+        if where in seen:
+            continue
+        seen.add(where)
+        if len(named[where]) > 1:
+            same = {"splits": named[where], "into": split, "folder": written.get(split) or folder.name}
+            notes.said.setdefault("same", []).append(same)
+        below = []
+        for other, splits in named.items():
+            if other != where and other.startswith(os.path.join(where, "")):
+                below.append(os.path.join(folder, os.path.relpath(other, where), ""))
+                notes.said.setdefault("inside", []).append({"split": splits[0], "of": split})
+        out.append((split, folder, tuple(below)))
+    return out
 
 
 def scan_yolo(root: Path, as_is: bool = False, report: Report = _quiet) -> Scan:
@@ -303,6 +384,7 @@ def scan_yolo(root: Path, as_is: bool = False, report: Report = _quiet) -> Scan:
     if config.get("path") and Path(config["path"]).is_absolute() and Path(config["path"]).is_dir():
         base = Path(config["path"])
 
+    notes = import_notes.Notes()
     split_dirs: list[tuple[str, Path]] = []
     folders: list[tuple[Path, str]] = []
     for key in ("train", "val", "test"):
@@ -316,7 +398,7 @@ def scan_yolo(root: Path, as_is: bool = False, report: Report = _quiet) -> Scan:
                 if not Path(config[key]).is_absolute():
                     folders.append((candidate, Path(config[key]).as_posix()))
     if not split_dirs:
-        images = root / "images" if (root / "images").is_dir() else root
+        images = next((d for d in (root / "images", root / "JPEGImages") if d.is_dir()), root)
         # Folder names decide the split; COCO-style names such as "train2017" count too.
         named = [(_split_from_name(d.name), d) for d in sorted(images.iterdir()) if d.is_dir() and _split_from_name(d.name)]
         nested = [
@@ -325,11 +407,17 @@ def scan_yolo(root: Path, as_is: bool = False, report: Report = _quiet) -> Scan:
             if d.is_dir() and _split_from_name(d.name) and (d / "images").is_dir()
         ]
         split_dirs = named or nested or [("", images)]
+    has = {split for split, _ in split_dirs}
+    if gone := [[k, config[k][:200]] for k in ("train", "val", "test") if config.get(k) and k not in has]:
+        notes.said["gone"] = gone
 
     kpt_shape = config.get("kpt_shape") or None
     images: list[tuple[str, Path]] = []
-    for split, directory in split_dirs:
-        images += [(split, image) for image in _images_under(directory, report, len(images))]
+    for split, directory, others in _once(split_dirs, config, notes):
+        found = _images_under(directory, report, len(images))
+        if others:
+            found = [image for image in found if not str(image).startswith(others)]
+        images += [(split, image) for image in found]
     report("find", len(images), 0)
     # the dataset's own folders: an "images" folder above them is not where its labels are
     tops = tuple(dict.fromkeys((root, root.resolve(), base.resolve())))
@@ -342,34 +430,77 @@ def scan_yolo(root: Path, as_is: bool = False, report: Report = _quiet) -> Scan:
         if folder.resolve() != folder and not _yolo_label_path(folder / "x.jpg", tops).parent.is_dir()
     ]
 
-    def read(pair: tuple[str, Path]) -> Entry:
+    classes = list(config.get("names") or [])
+    if not classes and (root / "classes.txt").is_file():
+        text = (root / "classes.txt").read_text(encoding="utf-8")
+        classes = [line.strip() for line in text.splitlines() if line.strip()]
+    listed, unnamed = len(classes), set(config.get("unnamed") or [])
+    voc = next((d for d in (root / "Annotations", root / "annotations") if d.is_dir()), None)
+
+    def other_label(label: Path, beside: Path) -> Path | None:
+        """A label of the image in a form that is not read, where its label file would be."""
+        for suffix in OTHER_LABELS:
+            places = [label.with_suffix(suffix), beside.with_suffix(suffix)]
+            places += [voc / (label.stem + suffix)] if voc is not None else []
+            if found := next((p for p in places if listings.has(p)), None):
+                return found
+        return None
+
+    def read(pair: tuple[str, Path]) -> tuple[Entry, Label, Path]:
         split, image = pair
-        label = _yolo_label_path(image, tops)
+        path = _yolo_label_path(image, tops)
         for here, there in elsewhere:
             if str(image).startswith(here):
-                label = _yolo_label_path(there / str(image)[len(here) :])
-        state, boxes = _read_yolo_label(label, kpt_shape, as_is, digits)
+                path = _yolo_label_path(there / str(image)[len(here) :])
+        label = _read_yolo_label(path, kpt_shape, as_is, digits, max(MOST_CLASSES, listed))
         beside = image.with_suffix(".txt")
-        if state == "unlabelled" and label != beside and listings.has(beside):
+        if label.file == "none" and path != beside and listings.has(beside):
             # no labels folder for it, but a label file next to it (images/train/a.jpg + images/train/a.txt)
-            state, boxes = _read_yolo_label(beside, kpt_shape, as_is, digits)
-        return Entry(path=image, split=split, state=state, boxes=boxes)
+            path, label = beside, _read_yolo_label(beside, kpt_shape, as_is, digits, max(MOST_CLASSES, listed))
+        if label.file == "none" and (other := other_label(path, beside)) is not None:
+            path, label = other, Label("unlabelled", [], "unread", 0, f"{other.suffix} 라벨은 읽지 않음")
+        return Entry(path=image, split=split, state=label.state, boxes=label.boxes, label_file=label.file), label, path
 
-    entries = []
+    entries: list[Entry] = []
+    top, others = listed - 1, Counter()
     with ThreadPoolExecutor(LABEL_READERS) as pool:
-        for entry in _ordered(pool, read, images, LABEL_READERS * 8):
+        for entry, label, path in _ordered(pool, read, images, LABEL_READERS * 8):
             entries.append(entry)
             if len(entries) % 500 == 0:
                 report("labels", len(entries), len(images))
+            if label.why:
+                more = f" (못 읽은 줄 {label.bad:,}개)" if label.bad > 1 else ""
+                notes.add("unread" if label.file else "lines", _relative(path, root), label.why + more)
+                if label.file and path.suffix in OTHER_LABELS:
+                    others[path.suffix] += 1
+                elif not label.file:
+                    notes.said["bad"] = notes.said.get("bad", 0) + label.bad
+            strange: Counter[int] = Counter()
+            for box in entry.boxes:
+                if box[0] >= listed or box[0] in unnamed:
+                    strange[int(box[0])] += 1
+            if strange:
+                top = max(top, *strange)
+                if listed:
+                    for number, count in strange.items():
+                        notes.number(number, count)
+                    said = ", ".join(f"{n}번 {count:,}개" for n, count in sorted(strange.items())[:10])
+                    notes.add("class", _relative(path, root), said)
     report("labels", len(entries), len(images))
+    if others:
+        notes.said["other"] = dict(others)
 
-    classes = list(config.get("names") or [])
-    if not classes and (root / "classes.txt").is_file():
-        classes = [line.strip() for line in (root / "classes.txt").read_text(encoding="utf-8").splitlines() if line.strip()]
-    top = max((int(b[0]) for e in entries for b in e.boxes), default=-1)
-    classes += [f"class_{i}" for i in range(len(classes), top + 1)]
+    made = [f"class_{i}" for i in range(listed, top + 1)]
+    classes += made
+    if notes.numbers:
+        named = [f"class_{n}" for n in sorted(unnamed & set(notes.numbers))] + made
+        notes.said["made"] = {"names": named if len(named) < 3 else [named[0], named[-1]], "count": len(named)}
+    elif made:
+        notes.said["made"] = {"names": made if len(made) < 3 else [made[0], made[-1]], "count": len(made)}
+    if silent := sorted(unnamed - set(notes.numbers)):
+        notes.said["unnamed"] = silent[:5]
     keypoints = keypoint_info(kpt_shape[0]) if kpt_shape else None
-    return Scan(format="yolo", classes=classes, entries=entries, keypoints=keypoints, folders=folders)
+    return Scan(format="yolo", classes=classes, entries=entries, keypoints=keypoints, folders=folders, notes=notes)
 
 
 # ---- COCO ----------------------------------------------------------------------
@@ -439,14 +570,35 @@ class _Listings:
         return path.name in names
 
 
+def _coco_box(ann: dict[str, Any], w: float, h: float, digits: int) -> list[float] | str:
+    """A COCO annotation's box as fractions of the image, or what is wrong with it."""
+    if not w or not h:
+        return "이미지 크기(width, height)가 없음"
+    try:
+        x, y, bw, bh = (float(v) for v in ann["bbox"][:4])
+    except (KeyError, TypeError, ValueError):
+        return "박스(bbox)가 없음" if not ann.get("bbox") else f"읽을 수 없는 박스 {str(ann['bbox'])[:60]}"
+    if not math.isfinite(x + y + bw + bh):
+        return f"읽을 수 없는 박스 {str(ann['bbox'])[:60]}"
+    return [_clamp(v, digits) for v in ((x + bw / 2) / w, (y + bh / 2) / h, bw / w, bh / h)]
+
+
+# Two lists may name one image (its boxes in one file, its captions in another): the one that says most is taken
+_SAYS = {"unlabelled": 0, "background": 1, "labelled": 2}
+
+
 def scan_coco(root: Path, report: Report = _quiet) -> Scan:
+    """An image of the list without labels is one with nothing in it (COCO's way). One whose labels cannot be read
+    (no box, a category the list does not have) is one nobody knows: not labelled yet, and told of."""
     categories: dict[int, str] = {}
     keypoints: dict[str, Any] | None = None
     parsed = []
+    notes = import_notes.Notes()
     for path in _coco_files(root):
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (ValueError, OSError):
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (ValueError, OSError) as e:
+            notes.add("list", _relative(path, root), f"JSON으로 읽지 못함: {e}")
             continue
         if not isinstance(data, dict) or "images" not in data:
             continue
@@ -459,23 +611,39 @@ def scan_coco(root: Path, report: Report = _quiet) -> Scan:
     class_ids = sorted(categories)
     index = {cid: i for i, cid in enumerate(class_ids)}
 
-    entries = []
+    entries: list[Entry] = []
+    at: dict[Path, int] = {}  # where in ``entries`` an image is: listed in two files it is one image
+    unread: dict[int, str] = {}
     listings = _Listings()
     digits = _digits(root)
     total = sum(len(data["images"]) for _, data in parsed)
-    looked = 0
+    looked = both = lost = 0
     for path, data in parsed:
         split = _split_from_name(path.stem)
+        annotations = data.get("annotations") or []
+        # a list of captions, say: its images are not "labels that cannot be read" one by one
+        boxless = bool(annotations) and not any(ann.get("bbox") for ann in annotations)
+        if boxless:
+            notes.add("list", _relative(path, root), "박스(bbox)가 있는 라벨이 하나도 없음")
         boxes_by_image: dict[Any, list[list[float]]] = {}
+        bad: dict[Any, list[Any]] = {}  # an image's labels that cannot be read: how many, what the first is
+        strange: dict[Any, Counter[int]] = {}  # and those of a category the list does not have
+        strays = 0
         sizes = {img["id"]: (img.get("width") or 0, img.get("height") or 0) for img in data["images"]}
-        for ann in data.get("annotations", []):
-            w, h = sizes.get(ann.get("image_id"), (0, 0))
-            bbox = ann.get("bbox")
-            if not w or not h or not bbox or ann.get("category_id") not in index:
+        for ann in annotations if not boxless else ():
+            of = ann.get("image_id")
+            if of not in sizes:
+                strays += 1
                 continue
-            x, y, bw, bh = (float(v) for v in bbox[:4])
-            box = [index[ann["category_id"]], (x + bw / 2) / w, (y + bh / 2) / h, bw / w, bh / h]
-            row = [box[0], *(_clamp(v, digits) for v in box[1:])]
+            w, h = sizes[of]
+            box = _coco_box(ann, w, h, digits)
+            if isinstance(box, str):
+                bad.setdefault(of, [0, box])[0] += 1
+                continue
+            if ann.get("category_id") not in index:
+                strange.setdefault(of, Counter())[ann.get("category_id")] += 1
+                continue
+            row = [index[ann["category_id"]], *box]
             if keypoints:  # pose: the points (x, y, visibility), as fractions of the image
                 points = list(ann.get("keypoints") or [])
                 extra: list[float] = []
@@ -484,7 +652,9 @@ def scan_coco(root: Path, report: Report = _quiet) -> Scan:
                     extra += [_clamp(float(x) / w), _clamp(float(y) / h), float(int(seen))]
             else:  # kept only in segmentation projects; a detection project uses the box
                 extra = _coco_outline(ann.get("segmentation"), w, h)
-            boxes_by_image.setdefault(ann["image_id"], []).append([*row, *extra])
+            boxes_by_image.setdefault(of, []).append([*row, *extra])
+        if strays:
+            notes.add("list", _relative(path, root), f"이미지 목록에 없는 이미지의 라벨 {strays:,}개")
         for img in data["images"]:
             name = img["file_name"]
             candidates = [root / name, root / "images" / name, root / "images" / split / name, root / split / name]
@@ -494,12 +664,42 @@ def scan_coco(root: Path, report: Report = _quiet) -> Scan:
             if looked % 500 == 0:
                 report("labels", looked, total)
             if image is None:
+                notes.add("missing", str(name), f"{path.name}에 적힌 이미지")
                 continue
             boxes = boxes_by_image.get(img["id"], [])
-            state = "labelled" if boxes else "background"
-            entries.append(Entry(path=image, split=split, state=state, boxes=boxes))
+            wrong, numbers = bad.get(img["id"]), strange.get(img["id"])
+            why = [f"라벨 {wrong[0]:,}개: {wrong[1]}"] if wrong else []
+            if numbers:
+                said = ", ".join(f"{n}번 {count:,}개" for n, count in list(numbers.items())[:10])
+                why.append(f"목록에 없는 클래스 {said}")
+                for number, count in numbers.items():
+                    if isinstance(number, int):
+                        notes.number(number, count)
+                notes.add("class", _relative(image, root), said)
+            nothing = not boxes and (boxless or bool(why))
+            state = "labelled" if boxes else "unlabelled" if nothing else "background"
+            entry = Entry(path=image, split=split, state=state, boxes=boxes, label_file="unread" if nothing else "")
+            if boxes and wrong:
+                notes.add("lines", _relative(image, root), why[0])
+                lost += wrong[0]
+            place = at.setdefault(image, len(entries))
+            if place == len(entries):
+                entries.append(entry)
+            else:
+                first = entries[place]
+                both += bool(split and first.split and split != first.split)
+                if _SAYS[state] <= _SAYS[first.state]:
+                    continue
+                entries[place] = replace(entry, split=first.split or split)
+                unread.pop(place, None)
+            if nothing:
+                unread[place] = " · ".join(why) or f"{path.name}에 박스가 없음"
+    for place, why in unread.items():
+        notes.add("unread", _relative(entries[place].path, root), why)
+    notes.said |= {**({"bad": lost} if lost else {}), **({"both": both} if both else {})}
     report("labels", total, total)
-    return Scan(format="coco", classes=[categories[c] for c in class_ids], entries=entries, keypoints=keypoints)
+    classes = [categories[c] for c in class_ids]
+    return Scan(format="coco", classes=classes, entries=entries, keypoints=keypoints, notes=notes)
 
 
 # ---- classification: one folder per class ----------------------------------------
@@ -535,7 +735,12 @@ def _imagefolder_splits(root: Path) -> list[tuple[str, Path]]:
 
 def scan_imagefolder(root: Path, report: Report = _quiet) -> Scan:
     """A classification dataset. Each image carries one label, written as ``[[class_id]]``."""
-    splits = [(split, _class_dirs(base)) for split, base in _imagefolder_splits(root)]
+    found = _imagefolder_splits(root)
+    splits = [(split, _class_dirs(base)) for split, base in found]
+    notes = import_notes.Notes()
+    for base in dict.fromkeys([root, *(base for _, base in found)]):  # (their class is not known)
+        for image in _images_in(base):
+            notes.add("outside", _relative(image, root))
     classes = sorted({d.name for _, folders in splits for d in folders})
     index = {name: i for i, name in enumerate(classes)}
     entries = []
@@ -546,16 +751,19 @@ def scan_imagefolder(root: Path, report: Report = _quiet) -> Scan:
                 for image in _images_in(folder)
             ]
             report("find", len(entries), 0)
-    return Scan(format="imagefolder", classes=classes, entries=entries)
+    return Scan(format="imagefolder", classes=classes, entries=entries, notes=notes)
 
 
 def settle(found: Scan, rule: str = "auto") -> Scan:
     """Images without a label file are background (the YOLO custom), or not labelled yet: with the rule
-    "unlabelled", or "auto" when no image of the folder has a label file (a folder of images to label)."""
-    missing = [e for e in found.entries if e.state == "unlabelled"]
+    "unlabelled", or "auto" when no image of the folder has a label file (a folder of images to label). One whose label
+    file cannot be read is never background: there is a label, nobody knows which."""
+    missing = [e for e in found.entries if e.label_file == "none"]
     if missing and not (rule == "unlabelled" or (rule == "auto" and len(missing) == len(found.entries))):
         for entry in missing:
             entry.state = "background"
+    if missing:
+        found.notes.said |= {"none": len(missing), "none_as": missing[0].state}
     return found
 
 
@@ -638,16 +846,28 @@ def _yolo_signs(root: Path) -> bool:
     return False
 
 
+def _voc_signs(root: Path) -> bool:
+    """VOC's layout (Annotations/*.xml beside JPEGImages): its folder of images is no class."""
+    folder = next((d for d in (root / "Annotations", root / "annotations") if d.is_dir()), None)
+    return folder is not None and any(e.name.lower().endswith(".xml") for e in _entries(folder))
+
+
 def _scan(root: Path, fmt: str = "auto", as_is: bool = False, report: Report = _quiet) -> Scan:
     if not root.is_dir():
         raise FileNotFoundError(f"폴더를 찾을 수 없습니다: {root}")
-    looks_like_classes = not _yolo_signs(root) and not _coco_files(root) and _imagefolder_splits(root)
+    others = _yolo_signs(root) or _coco_files(root) or _voc_signs(root)
+    looks_like_classes = not others and _imagefolder_splits(root)
     if fmt == "imagefolder" or (fmt == "auto" and looks_like_classes):
         return scan_imagefolder(root, report)
     if fmt == "coco" or (fmt == "auto" and not list(root.glob("*.yaml")) and _coco_files(root)):
         result = scan_coco(root, report)
         if result.entries or fmt == "coco":
             return result
+        found = scan_yolo(root, as_is=as_is, report=report)
+        for page in result.notes.pages():  # a list that could not be read is why its images come without labels
+            for note in page:
+                found.notes.add(*note)
+        return found
     return scan_yolo(root, as_is=as_is, report=report)
 
 
@@ -695,8 +915,15 @@ def look_again(paths: list[str]) -> dict[str, Any]:
     }
 
 
-def describe(entry: Entry, root: Path) -> dict[str, Any] | None:
-    """Hash the file, read its size, and build a thumbnail. None if it is not a readable image."""
+class Broken(NamedTuple):
+    """A file that is no image to anyone: which, and why."""
+
+    file: str
+    why: str
+
+
+def describe(entry: Entry, root: Path) -> dict[str, Any] | Broken:
+    """Hash the file, read its size, and build a thumbnail. ``Broken`` if it is not a readable image."""
     from PIL import Image, UnidentifiedImageError
 
     try:
@@ -705,8 +932,12 @@ def describe(entry: Entry, root: Path) -> dict[str, Any] | None:
             raw = f.read()
         with Image.open(io.BytesIO(raw)) as image:
             width, height, thumb = seen(image)
-    except (OSError, UnidentifiedImageError, ValueError):
-        return None
+    except FileNotFoundError:
+        return Broken(_relative(entry.path, root), "파일이 없음 (끊긴 링크)")
+    except PermissionError:
+        return Broken(_relative(entry.path, root), "파일을 열 권한이 없음")
+    except (OSError, UnidentifiedImageError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return Broken(_relative(entry.path, root), "이미지로 읽을 수 없음" if raw else "빈 파일")
     try:  # as ``_relative`` has it: a link in the folder is the folder's
         rel = entry.path.relative_to(root).as_posix()
     except ValueError:
@@ -735,6 +966,7 @@ def _more(entry: Entry) -> dict[str, Any]:
     """What only some images have: the video they are from, places to hide, what a list says of them."""
     film = {"camera": entry.camera, "frame_ms": entry.frame_ms} if entry.frame_ms is not None else {}
     more = {**({"hidden": entry.hidden} if entry.hidden else {}), **({"info": entry.info} if entry.info else {})}
+    more |= {"label_file": entry.label_file} if entry.label_file else {}
     return {**film, **more}
 
 
@@ -756,10 +988,10 @@ def as_registered(entry: Entry, rel: str, known: dict[str, Any]) -> dict[str, An
     }
 
 
-def reader(root: Path, same: dict[str, dict[str, Any]]) -> Callable[[Entry], dict[str, Any] | None]:
+def reader(root: Path, same: dict[str, dict[str, Any]]) -> Callable[[Entry], dict[str, Any] | Broken]:
     """How an entry becomes what the Hub is sent: read, or taken as registered when ``same`` holds it."""
 
-    def read(entry: Entry) -> dict[str, Any] | None:
+    def read(entry: Entry) -> dict[str, Any] | Broken:
         if same:
             rel = _relative(entry.path, root)
             if rel in same:
@@ -771,9 +1003,9 @@ def reader(root: Path, same: dict[str, dict[str, Any]]) -> Callable[[Entry], dic
 
 def chunks(
     scan_result: Scan, root: Path, workers: int = WORKERS, unchanged: dict[str, dict[str, Any]] | None = None
-) -> Iterator[tuple[list[dict[str, Any]], int]]:
-    """Yield (items, skipped) batches of CHUNK described images, read ``workers`` at a time, in order. Files in
-    ``unchanged`` ({path in the folder: what the Hub has}) are not read."""
+) -> Iterator[tuple[list[dict[str, Any]], list[Broken]]]:
+    """Yield (items, files that are no images) batches of CHUNK described images, read ``workers`` at a time, in order.
+    Files in ``unchanged`` ({path in the folder: what the Hub has}) are not read."""
     with ThreadPoolExecutor(max(1, workers)) as pool:
         yield from _batches(_ordered(pool, reader(root, unchanged or {}), scan_result.entries, workers * 4))
 
@@ -789,19 +1021,19 @@ def _ordered(pool: ThreadPoolExecutor, fn: Any, items: list[Any], ahead: int) ->
         yield pending.popleft().result()
 
 
-def _batches(described: Iterator[dict[str, Any] | None]) -> Iterator[tuple[list[dict[str, Any]], int]]:
+def _batches(described: Iterator[dict[str, Any] | Broken]) -> Iterator[tuple[list[dict[str, Any]], list[Broken]]]:
     batch: list[dict[str, Any]] = []
-    skipped = 0
+    broken: list[Broken] = []
     for item in described:
-        if item is None:
-            skipped += 1
-            continue
-        batch.append(item)
-        if len(batch) >= CHUNK:
-            yield batch, skipped
-            batch, skipped = [], 0
-    if batch or skipped:
-        yield batch, skipped
+        if isinstance(item, Broken):
+            broken.append(item)
+        else:
+            batch.append(item)
+        if len(batch) >= CHUNK or len(broken) >= CHUNK:
+            yield batch, broken
+            batch, broken = [], []
+    if batch or broken:
+        yield batch, broken
 
 
 class Progress:
@@ -898,7 +1130,7 @@ def _known_paths(client: httpx.Client, base: str) -> set[str]:
         after = page["next"]
 
 
-def told(hidden: dict[str, Any] | None) -> list[str]:
+def hidden_words(hidden: dict[str, Any] | None) -> list[str]:
     """What became of the places to hide, for the job's log (what did not match was said before)."""
     said = hidden or {}
     out = []
@@ -953,9 +1185,12 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
             f" (찾고 라벨 읽는 데 {time.monotonic() - began:,.0f}초)",
             flush=True,
         )
-        waiting = sum(1 for e in found.entries if e.state == "unlabelled")
-        if waiting:
-            print(f"라벨 파일이 없는 이미지 {waiting:,}장은 '아직 라벨 안 함'으로 등록합니다.")
+        told = found.notes.summary()
+        if told.get("none"):
+            what = "아직 안 함" if told["none_as"] == "unlabelled" else "배경"
+            print(f"라벨 파일이 없는 이미지 {told['none']:,}장은 '{what}'(으)로 등록합니다.", flush=True)
+        for line in import_notes.lines(told):
+            print(f"알림: {line['text']}", flush=True)
         if total == 0:
             raise RuntimeError("이미지를 찾지 못했습니다. 경로와 형식을 확인하세요.")
         if found.format == "imagefolder":
@@ -1011,8 +1246,12 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
                 "outlines": outlines,
                 "hidden": hidden,
                 "info": info,
+                "told": told,
             },
         )
+        if began_import.get("notes"):  # (an older Hub keeps none: the log above says what there is)
+            for page in found.notes.pages():
+                post("/notes", {"rows": page})
         if began_import.get("hub_bytes"):  # Hub 0.61+: what the thumbnails and records will take there
             need, free = began_import["hub_bytes"] / 1024**3, (began_import.get("hub_free") or 0) / 1024**3
             print(f"Hub에 썸네일 · 기록으로 약 {need:,.1f} GB가 쌓입니다 (Hub 남은 공간 {free:,.0f} GB).", flush=True)
@@ -1026,7 +1265,7 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
             print(f"이어서 등록: 이미 등록된 {held:,}장은 건너뛰고 {len(rest):,}장을 읽습니다.", flush=True)
             found = replace(found, entries=rest)
         # Reading the next batch goes on while the Hub stores the last one.
-        outbox: queue.Queue[tuple[list[dict[str, Any]], int] | None] = queue.Queue(maxsize=2)
+        outbox: queue.Queue[tuple[list[dict[str, Any]], list[Broken]] | None] = queue.Queue(maxsize=2)
         failure: list[BaseException] = []
         sent = skipped = 0
         started = last = time.monotonic()
@@ -1036,9 +1275,12 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
             while (piece := outbox.get()) is not None:
                 if failure:
                     continue  # drain: the reader stops on its own
-                batch, bad = piece
+                batch, broken = piece
+                bad = len(broken)
+                for file, why in broken[: max(0, BROKEN_SAID - skipped)]:
+                    print(f"열 수 없는 이미지: {file} — {why}", flush=True)
                 try:
-                    post("/items", {"items": batch, "skipped": bad})
+                    post("/items", {"items": batch, "skipped": bad, **({"broken": broken} if broken else {})})
                 except BaseException as e:  # noqa: BLE001 - raised again in the main thread
                     failure.append(e)
                     continue
@@ -1070,8 +1312,9 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
         print(f"읽기 · 보내기 {seconds:,.0f}초 (초당 {sent / max(seconds, 1e-6):,.0f}장)", flush=True)
         result = post("/finish", {})
     if skipped:
-        print(f"읽을 수 없는 파일 {skipped}개는 건너뛰었습니다.")
-    for line in told(result.get("hidden")):
+        more = f" (이름은 위에 {BROKEN_SAID}개까지)" if skipped > BROKEN_SAID else ""
+        print(f"열 수 없는 이미지 {skipped:,}개는 넣지 않았습니다{more}.")
+    for line in hidden_words(result.get("hidden")):
         print(line)
     print(f"완료: 버전 {result.get('version')} · 항목 {result.get('items'):,}개")
     return {**result, "skipped": skipped, "format": found.format, "unchanged": len(unchanged)}
