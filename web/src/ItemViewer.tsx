@@ -30,6 +30,7 @@ import {
   polygonShape,
   withKeypoints,
 } from "./LabelEditor";
+import { PartEnd, askReason } from "./PartEnd";
 import { followLabels, foundState, iou, nowLabelled } from "./foundLabels";
 import { NO_CLASS, PLACE_COLOR, PLACE_NAME, Places, isPlace, labelsOf, placeChanges, placeClass, placesOf, toPlace, together } from "./Hidden";
 import { CHANGE_LABEL, diffLabels } from "./labelDiff";
@@ -232,6 +233,7 @@ export function ItemViewer({
   const [letBeNote, setLetBeNote] = useState("");
   const [judging, setJudging] = useState(false);
   const [progress, setProgress] = useState<{ size: number; states: Record<SetState, number> } | null>(null);
+  const [ended, setEnded] = useState<number | null>(null); // the part's last image, done: what comes next is asked
   const refreshProgress = async () => {
     if (!labeling) return;
     try {
@@ -739,14 +741,14 @@ export function ItemViewer({
       }
     }
     if (index < total - 1) setIndex(index + 1);
-    else setNote({ kind: "saved", text: "이 일감의 마지막 이미지입니다." });
+    else setEnded(index);
   };
   /** Review: approve this image (with the fix just made, if any), or send it back with a reason. */
   const reviewItem = async (approve: boolean) => {
     if (!labeling || !item) return;
     let reason = "";
     if (!approve) {
-      reason = window.prompt("돌려보내는 이유 (라벨링한 사람에게 보입니다)", "")?.trim() ?? "";
+      reason = askReason();
       if (!reason) return;
     }
     if (dirty && !(await save())) return;
@@ -762,7 +764,7 @@ export function ItemViewer({
       return;
     }
     if (index < total - 1) setIndex(index + 1);
-    else setNote({ kind: "saved", text: "이 일감의 마지막 이미지입니다." });
+    else setEnded(index);
   };
 
   // The work in progress itself is listed and this image was fixed since it was opened: it may have left the list.
@@ -880,6 +882,7 @@ export function ItemViewer({
     const key = keyOf(e); // by the place on the keyboard when Korean is on
     if (typingIn(e.target) || heldBy(e.target, key)) return;
     const mod = e.ctrlKey || e.metaKey;
+    if (key === "Enter" && ended === index) return; // it presses what comes after the part's last image
     if (key === " ") {
       e.preventDefault();
       setSpace(true);
@@ -1981,7 +1984,9 @@ export function ItemViewer({
                 <p className="note small">{labeling.instructions}</p>
               </details>
             )}
-            {labeling.mode === "label" ? (
+            {ended === index ? (
+              <PartEnd setId={labeling.setId} part={labeling.part} mode={labeling.mode} onGo={go} />
+            ) : labeling.mode === "label" ? (
               <button className="primary" onClick={() => void finishAndNext()} disabled={saving}>
                 완료하고 다음 <kbd>Enter</kbd>
               </button>

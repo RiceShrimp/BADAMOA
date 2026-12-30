@@ -94,6 +94,30 @@ def test_a_set_split_into_parts_labelled_and_reviewed(hub, tmp_path):  # noqa: F
     kim.close()
 
 
+def test_a_new_set_given_out_at_once(hub, tmp_path):  # noqa: F811
+    root = make_yolo(tmp_path / "raw")
+    project = hub.post("/api/projects", json={"name": "나누기"}).json()
+    v1 = _import(hub, project["id"], root, "v1")
+    kim = hub.post("/api/users", json={"username": "kim", "password": "kim-labels-pw"}).json()
+    asked = hub.get("/api/label-sets/people").json()
+    assert {p["name"] for p in asked["people"]} >= {"admin", "kim"}
+    me = asked["me"]
+
+    body = {"release_id": v1, "name": "셋이서", "part_size": 3, "review": True}
+    made = hub.post("/api/label-sets", json={**body, "assignees": [kim["id"], me], "reviewer": me})
+    assert made.status_code == 200, made.text
+    parts = made.json()["part_list"]
+    assert [p["assignee"]["name"] for p in parts] == ["kim", "admin", "kim"]  # in turn
+    assert {p["reviewer"]["name"] for p in parts} == {"admin"} and {p["column"] for p in parts} == {"labeling"}
+
+    alone = hub.post("/api/label-sets", json={**body, "review": False, "assignees": [me], "reviewer": kim["id"]}).json()
+    assert {p["assignee"]["name"] for p in alone["part_list"]} == {"admin"}
+    assert {p["reviewer"] for p in alone["part_list"]} == {None}  # nobody checks a set without 확인
+    assert hub.post("/api/label-sets", json={**body, "assignees": ["nobody"]}).status_code == 400
+    later = hub.post("/api/label-sets", json=body).json()
+    assert {p["column"] for p in later["part_list"]} == {"unassigned"}
+
+
 def test_a_set_without_review_is_done_once_labelled(hub, tmp_path):  # noqa: F811
     project = hub.post("/api/projects", json={"name": "검수 없이"}).json()
     v1 = _import(hub, project["id"], make_yolo(tmp_path / "ds"), "v1")

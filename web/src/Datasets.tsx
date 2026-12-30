@@ -23,7 +23,7 @@ import { ListDownload } from "./ListDownload";
 import { ChangeSummary, DraftActions, DraftLine, DraftNotice } from "./DraftBar";
 import { CHANGE_LABEL } from "./labelDiff";
 import { ItemViewer } from "./ItemViewer";
-import { NewSetDialog } from "./Labeling";
+import { NewSetDialog } from "./NewLabelSet";
 import { VersionAlerts, VersionInfo, VersionNumbers } from "./VersionInfo";
 import { Pager, usePaging } from "./Pager";
 import { ExportDialog, type ItemFilter, NewReleaseDialog, describeFilter } from "./ReleaseMaker";

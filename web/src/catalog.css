@@ -2139,3 +2139,50 @@ select.active-select {
 .tidy-runs svg {
   color: var(--ok);
 }
+
+/* ---- a new labeling set: which images, how many to a part, to whom ---- */
+.new-set fieldset {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 14px;
+  padding: 10px 14px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.new-set legend {
+  padding: 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.new-set .set-which {
+  margin: 0;
+  font-weight: 400;
+}
+.new-set .set-which.none {
+  color: var(--muted);
+}
+.new-set .filters {
+  margin: 4px 0 0 24px;
+}
+.new-set .filters input,
+.new-set .filters select {
+  min-width: 0;
+}
+.new-set .set-people p,
+.new-set .set-parts {
+  margin: 0;
+}
+.new-set .set-parts {
+  align-self: center;
+}
+/* after the last image of a part */
+.part-end {
+  display: grid;
+  gap: 8px;
+}
+.part-end .btn {
+  text-decoration: none;
+}
+.empty-action {
+  margin-top: 12px;
+}

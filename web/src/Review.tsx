@@ -8,7 +8,7 @@ import { EvalPlaceFields, useEvalPlace, usePlaces } from "./ModelOps";
 import { MixNotice } from "./Mixes";
 import { NameFilter, type NameOption } from "./NameFilter";
 import type { ItemFilter } from "./ReleaseMaker";
-import { NewSetDialog } from "./Labeling";
+import { NewSetDialog } from "./NewLabelSet";
 import { OrderReset, SortHandle, SortItem, Sortable, useOrder } from "./Order";
 import { Pager, usePaging } from "./Pager";
 import { AllProjects, useInProject, useProject } from "./ProjectPicker";
