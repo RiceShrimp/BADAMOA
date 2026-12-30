@@ -65,7 +65,8 @@ def _decided(db: Session, run: ModuleRun) -> int:
 def state(db: Session, run: ModuleRun) -> dict[str, Any]:
     """Where a finished run stands: put into the work in progress there is now (``in_draft``: when, by whom, how many
     images), being put there (``putting``), thrown away, or none of it; the version 검수 opens it on, the classes the
-    dataset lacks (added on the way in) and why it cannot go in."""
+    dataset lacks (added on the way in) and why it cannot go in; ``newer``: the dataset has other labels than those it
+    ran on (images labelled anew since are left alone)."""
     release = db.get(Release, run.release_id)
     draft = drafts.draft_of(db, run.dataset_id)
     entry = findings.draft_entry(run, draft.id if draft else None)
@@ -77,6 +78,7 @@ def state(db: Session, run: ModuleRun) -> dict[str, Any]:
         "dropped_at": iso(run.dropped_at) if run.dropped_at else None,
         "only_checked": only_checked(run),
         "decided": _decided(db, run),
+        "newer": here is not None and run.release_id not in (here.id, here.base_release_id if here is draft else None),
         "review": here.id if here is not None else None,  # where its findings are looked at
         "missing_classes": [],
         "classes": _class_count(db, here),  # 0: the run's labels become the dataset's first classes
@@ -89,7 +91,7 @@ def state(db: Session, run: ModuleRun) -> dict[str, Any]:
     if release is None and here is None:
         out["blocked"] = "이 실행의 데이터셋이 지워졌습니다."
     elif entry is None and (out["decided"] or not only_checked(run)):
-        why = modules._blocked(db, run)
+        why = modules._blocked(db, run, newest=True)
         out["missing_classes"] = (why.get("missing") or {}).get("classes") or []
         out["blocked"] = "" if out["missing_classes"] else why["draft"]
     return out
@@ -154,7 +156,7 @@ def put(database: Database, user_id: str, run_id: str, via: str = "ui", wait: bo
         checked = only_checked(run)
         if checked and not _decided(db, run):
             raise ServiceError(409, "점검만 한 오토라벨이라 넣을 라벨이 없습니다. 검수에서 찾은 것을 보세요.")
-        why = modules._blocked(db, run)
+        why = modules._blocked(db, run, newest=True)
         if why["draft"] and not why.get("missing"):
             raise ServiceError(409, why["draft"])
         done = select(func.count()).select_from(ModuleRunItem).where(ModuleRunItem.run_id == run.id, ModuleRunItem.done)
@@ -192,7 +194,7 @@ def _put(database: Database, user_id: str, run_id: str, via: str, told: dict[str
         user = db.get(User, user_id)
         checked = only_checked(db.get(ModuleRun, run_id))  # then only what a person decided in it
         try:
-            modules._draft_plan(db, db.get(ModuleRun, run_id))
+            modules._draft_plan(db, db.get(ModuleRun, run_id), newest=True)
         except modules.MissingClasses as e:
             added = drafts.add_classes(db, user, e.release_id, e.names, via=via)["added"]
 

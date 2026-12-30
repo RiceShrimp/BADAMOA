@@ -1325,7 +1325,7 @@ function DraftTop({ release, draft, onDone }: { release: ReleaseInfo; draft: { e
             {draft.left > 0 ? (
               <span title="오토라벨이 넣은 라벨이나 애매한 박스가 있고, 아직 아무도 보지 않은 이미지입니다. 다 보지 않아도 확정할 수 있습니다">
                 {" "}
-                · 아직 안 본 이미지 <strong className="num">{draft.left.toLocaleString()}</strong>장
+                · 확인할 것 <strong className="num">{draft.left.toLocaleString()}</strong>장
               </span>
             ) : null}
           </>

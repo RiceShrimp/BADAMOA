@@ -2181,7 +2181,7 @@ export function ItemViewer({
           <section className="model-labels">
             <div className="notice small">
               지금 라벨은 <strong>모델이 그린 것</strong>입니다 ({revision.source.slice(6)}
-              {/ v\d+$/.test(revision.source) ? ", 오토라벨에서 확신도가 높아 바로 넣음" : ", 모듈의 결과로 넣음"}). 아직 사람이
+              {/ v\d+$/.test(revision.source) ? ", 오토라벨에서 확신도가 높아 바로 넣음" : ", 오토라벨로 넣음"}). 아직 사람이
               확인하지 않았습니다. 고치면 사람이 고친 라벨이 됩니다.
             </div>
           </section>

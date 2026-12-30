@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 from test_modules import KEEP, NAME, boxes_of, call, ended, install, start, until
-from test_training import hub, release  # noqa: F401 (fixtures)
+from test_training import INIT, _logs, _rpc, _wait, hub, release  # noqa: F401 (fixtures)
 
 from badamoa.hub import findings, module_put
 from badamoa.hub.db import Database
@@ -325,6 +325,8 @@ def test_with_the_labeler_off_after_a_version_and_on_an_older_one(hub, release):
     version = done.json()["release_id"]
     refused = hub.post(f"/api/autolabel/runs/{run_id}/undo")
     assert refused.status_code == 409 and "버전으로 확정" in refused.json()["detail"]
+    now = stands(hub, run_id)
+    assert now["versions"] == [{"release": version, "version": "v2", "images": 8}] and now["review"] == version
     # both versions can be looked at by it, each by its own labels; not one of another dataset
     assert cards(hub, version, run_id) == {"fresh": 8, "unsure": 4}
     assert cards(hub, release["id"], run_id) == {"extra": 8, "unsure": 4}
@@ -384,3 +386,105 @@ def test_putting_goes_on_where_it_was_broken_off(hub, release, monkeypatch):  # 
     # all it put in comes back out, the part before the break too
     assert hub.post(f"/api/autolabel/runs/{run_id}/undo").json()["images"] == 8
     assert module_put._putting.get(run_id) is None
+
+
+def test_one_save_is_undone_as_if_it_had_not_been(hub, release):  # noqa: F811
+    install(hub)
+    run_id = run_of(hub, release)
+    draft = put(hub, run_id)["review"]
+    item = items(hub, draft, suspect=run_id, mistake="fresh")["items"][0]["id"]
+    before = hub.get(f"/api/releases/{draft}/items/{item}").json()["revision_id"]
+    *rest, (cls, x, y, w, h) = labels_there(hub, draft, item)
+    save(hub, draft, item, [*rest, [cls, x, y, w * 0.8, h]])
+    after = hub.get(f"/api/releases/{draft}/items/{item}").json()["revision_id"]
+    assert cards(hub, draft, run_id)["fresh"] == 7
+    back = f"/api/releases/{draft}/items/{item}/undo"
+    assert hub.post(back, json={"now": before, "to": before}).status_code == 409  # not what it has now
+    assert hub.post(back, json={"now": after, "to": 10**9}).status_code == 404
+    done = hub.post(back, json={"now": after, "to": before})
+    assert done.status_code == 200 and done.json()["edited"] == 8
+    assert cards(hub, draft, run_id)["fresh"] == 8  # nobody has looked at it, as before
+
+
+def test_a_dataset_that_moves_or_goes(hub, release):  # noqa: F811
+    """Its images are shared with another dataset: the project it moves to gets copies, with other numbers."""
+    install(hub)
+    path = str(hub.node_home.parent / "ds")
+    body = {"node_id": hub.node_id, "path": path, "dataset": "twin", "version": "v1"}
+    job = _wait(hub, hub.post(f"/api/projects/{release['project_id']}/imports", json=body).json()["id"])
+    assert job["status"] == "succeeded", _logs(hub, job["id"])
+    run_id = run_of(hub, release)
+    draft = put(hub, run_id)["review"]
+    one = items(hub, draft, suspect=run_id, mistake="fresh")["items"][0]
+    where = f"/api/releases/{draft}/items/{one['id']}/findings"
+    keys = [f["key"] for f in hub.get(where, params={"run": run_id}).json()["findings"]]
+    assert hub.post(f"{where}/settle", json={"run": run_id, "keys": keys}).is_success
+    before = cards(hub, draft, run_id)
+    assert before["fresh"] == 7
+
+    dataset = hub.get(f"/api/releases/{release['id']}").json()["dataset"]["id"]
+    target = hub.post("/api/projects", json={"name": "다른 곳"}).json()["id"]
+    moved = hub.post(f"/api/datasets/{dataset}/move", json={"project_id": target})
+    assert moved.status_code == 200 and moved.json()["copied"] == 8, moved.text
+    assert stands(hub, run_id)["in_draft"] and cards(hub, draft, run_id) == before  # also what was said of one image
+    assert one["id"] not in {i["id"] for i in items(hub, draft)["items"]}
+    assert hub.post(f"/api/autolabel/runs/{run_id}/undo").json()["images"] == 8
+
+    # ---- thrown away with its versions: the run's page says so, and nothing can be put in
+    assert hub.delete(f"/api/datasets/{dataset}").status_code == 200
+    now = stands(hub, run_id)
+    assert now["review"] is None and now["blocked"]
+    assert hub.post(f"/api/autolabel/runs/{run_id}/put").status_code in (404, 409)
+    assert hub.get(f"/api/autolabel/runs/{run_id}/detail").json()["state"] == "done"
+    assert hub.get(f"/api/autolabel/runs/{run_id}/images", params={"limit": 3}).json()["total"] == 8
+
+
+def test_an_agent_does_the_same(hub, release):  # noqa: F811
+    install(hub)
+    run_id = run_of(hub, release)
+    token = hub.post("/api/tokens", json={"name": "agent"}).json()["token"]
+    assert _rpc(hub, "initialize", INIT, token).status_code == 200
+
+    def tool(name, fails=False, **arguments):
+        res = _rpc(hub, "tools/call", {"name": name, "arguments": arguments}, token).json()["result"]
+        assert bool(res.get("isError")) == fails, res
+        return res["content"][0]["text"] if fails else res["structuredContent"]
+
+    assert tool("use_autolabel_run", run_id=run_id)["in_draft"] is None
+    done = tool("use_autolabel_run", run_id=run_id, action="put")
+    assert done["images"] == 8 and done["added_classes"] == []
+    draft = done["release"]
+    seen = tool("get_label_checks", release_id=draft, basis=run_id, least="unsure:0.5")
+    assert [r["id"] for r in seen["runs"]] == [run_id] and seen["draft"] == {"edited": 8, "left": 8}
+    assert (seen["run"]["checks"]["fresh"]["images"], seen["run"]["checks"]["unsure"]["images"]) == (8, 0)
+    page = tool("list_release_items", release_id=draft, suspect=run_id, mistake="fresh", only_run=True)
+    assert page["total"] == 8
+    where = {"release_id": draft, "item_id": page["items"][0]["id"], "run_id": run_id}
+    found = tool("get_release_item_findings", **where)["findings"]
+    left = tool("settle_release_item_findings", **where, keys=[found[0]["key"]])["findings"]
+    assert left == found[1:]
+    assert tool("use_autolabel_run", run_id=run_id, action="undo")["images"] == 8
+    assert tool("use_autolabel_run", run_id=run_id, action="drop")["dropped_at"]
+    assert "버린 결과" in tool("use_autolabel_run", fails=True, run_id=run_id, action="put")
+    assert "action은" in tool("use_autolabel_run", fails=True, run_id=run_id, action="burn")
+
+
+def test_a_run_on_an_older_version_goes_into_the_newest_labels(hub, release):  # noqa: F811
+    install(hub)
+    run_id = run_of(hub, release)
+    assert not stands(hub, run_id)["newer"]
+    changed = items(hub, release["id"])["items"][0]["id"]
+    save(hub, release["id"], changed, [[0, 0.2, 0.2, 0.1, 0.1]])
+    draft = hub.get(f"/api/releases/{release['id']}").json()["draft"]["id"]
+    assert hub.post(f"/api/releases/{draft}/confirm", json={"version": "v2"}).status_code == 200
+    now = stands(hub, run_id)
+    assert now["newer"] and now["blocked"] == "" and now["review"] == draft
+    # what it found is held against the newest labels; the image labelled anew keeps them
+    assert cards(hub, draft, run_id)["extra"] == 8
+    # a module's own page keeps to the version it ran on, as its contract says
+    assert "최신 버전" in call(hub, "runs.apply", ok=False, id=run_id, **{"as": "draft"})
+    done = put(hub, run_id)
+    assert (done["in_draft"]["images"], done["in_draft"]["skipped"]) == (7, 1)
+    assert cards(hub, done["review"], run_id) == {"fresh": 7, "extra": 1, "unsure": 4}
+    assert labels_there(hub, done["review"], changed) == [[0, 0.2, 0.2, 0.1, 0.1]]
+    assert hub.post(f"/api/autolabel/runs/{run_id}/undo").json()["images"] == 7

@@ -590,9 +590,9 @@ def _unnamed(db: Session, run: ModuleRun) -> int:
     return db.scalar(select(func.sum(ModuleRunItem.unnamed)).where(ModuleRunItem.run_id == run.id)) or 0
 
 
-def _blocked(db: Session, run: ModuleRun) -> dict[str, Any]:
+def _blocked(db: Session, run: ModuleRun, newest: bool = False) -> dict[str, Any]:
     """Why a finished run's result cannot go into the work in progress or a new version now ("": it can), and
-    ``missing``: the classes to add to the dataset for it, when that is why."""
+    ``missing``: the classes to add to the dataset for it, when that is why. ``newest``: ``_place``."""
     lost, images = db.execute(
         select(func.sum(ModuleRunItem.lost), func.count()).where(
             ModuleRunItem.run_id == run.id, ModuleRunItem.lost > 0, ModuleRunItem.decided_at.is_(None)
@@ -604,7 +604,7 @@ def _blocked(db: Session, run: ModuleRun) -> dict[str, Any]:
         why = _lost_why(lost, images, list(db.scalars(example.order_by(Item.id).limit(3))))
         return {"draft": why, "version": why}
     try:
-        _draft_plan(db, run)
+        _draft_plan(db, run, newest)
     except MissingClasses as e:
         return {"draft": e.message, "version": "", "missing": {"release": e.release_id, "classes": e.names}}
     except ServiceError as e:
@@ -1374,7 +1374,7 @@ def apply(
     try:
         _nothing_lost(database, run_id)
         if how == "draft":
-            done = _into_draft(database, user_id, run_id, told, decided)
+            done = _into_draft(database, user_id, run_id, told, decided, newest=not name)
         else:
             done = _into_version(database, user_id, run_id, args)
         with database.session() as db:
@@ -1422,10 +1422,14 @@ def _nothing_lost(database: Database, run_id: str) -> None:
         raise ServiceError(409, _lost_why(lost, images, names))
 
 
-def _place(db: Session, run: ModuleRun) -> Release:
+def _place(db: Session, run: ModuleRun, newest: bool = False) -> Release:
     """The version a result goes into through its work in progress: the one it ran on, or what became of it. A work
-    in progress this run was put into before takes it again, also when a newer version was made since."""
+    in progress this run was put into before takes it again, also when a newer version was made since.
+    ``newest``: into the newest labels of the dataset, whichever version it ran on (images labelled anew since are left
+    alone one by one)."""
     draft = drafts.draft_of(db, run.dataset_id)
+    if newest and (there := draft or drafts.latest_ready(db, run.dataset_id)) is not None:
+        return there
     if draft is not None and any(a.get("as") == "draft" and a.get("release") == draft.id for a in run.applied or []):
         return draft
     release = db.get(Release, run.release_id)
@@ -1451,11 +1455,13 @@ class MissingClasses(ServiceError):
         )
 
 
-def _draft_plan(db: Session, run: ModuleRun) -> tuple[str, list[int], dict[int, set[int]], set[int]]:
+def _draft_plan(
+    db: Session, run: ModuleRun, newest: bool = False
+) -> tuple[str, list[int], dict[int, set[int]], set[int]]:
     """How a run's result goes into the work in progress, or why it cannot (``ServiceError``): the version it goes
     through; the class of each of the run's labels; old classes the run was told to read as some of its labels, with
     these; the classes it did not look at."""
-    release = _place(db, run)
+    release = _place(db, run, newest)
     draft, _ = drafts.edit_place(db, release)  # classes may have been added to the work in progress
     space = db.get(LabelSpace, (draft or release).label_space_id)
     by_name = {str(c["name"]): int(c["id"]) for c in space.classes}
@@ -1474,13 +1480,14 @@ def _draft_plan(db: Session, run: ModuleRun) -> tuple[str, list[int], dict[int, 
 
 
 def _into_draft(
-    database: Database, user_id: str, run_id: str, told: Callable[[int], None] | None = None, decided: bool = False
-) -> dict[str, Any]:
+    database: Database, user_id: str, run_id: str, told: Callable[[int], None] | None = None, decided: bool = False,
+    newest: bool = False,
+) -> dict[str, Any]:  # fmt: skip
     """Into the work in progress. Only images whose labels are still the ones the module read (or that this run put
     there) change, and labels a person fixed only when a person decided in the run too. Classes the run did not
     look at keep their labels. ``told``: how many images are done, after each batch."""
     with database.session() as db:
-        release_id, mapped, renamed, kept = _draft_plan(db, db.get(ModuleRun, run_id))
+        release_id, mapped, renamed, kept = _draft_plan(db, db.get(ModuleRun, run_id), newest)
         people = _usernames(db)
     counts = {"images": 0, "labels": 0, "unchanged": 0, "skipped": 0, "partial": 0, "painted": 0, "unnamed": 0}
     after = 0

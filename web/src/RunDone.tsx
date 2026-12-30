@@ -14,6 +14,7 @@ export interface RunStands {
   dropped_at: string | null;
   only_checked: boolean; // 점검만: it changes no label
   decided: number; // images a person decided about in the run itself (as was done before 검수 took runs)
+  newer: boolean; // the dataset went on to another version since it ran
   review: string | null; // the version 검수 opens it on
   missing_classes: string[]; // the dataset has not: added on the way in
   classes: number; // how many the dataset has
@@ -156,6 +157,7 @@ function WhatNow({ run, stands, onChanged }: { run: EngineRunInfo; stands: RunSt
       <>
         {line("있는 라벨과 다른 곳을 검수에서 하나씩 보고 고칩니다.")}
         {stands.decided > 0 && !version && line(`전에 이 화면에서 정한 이미지 ${count(stands.decided)}장이 아직 데이터셋에 들어가지 않았습니다.`)}
+        {stands.decided > 0 && !version && stands.blocked && <p className="small bad-text">{stands.blocked}</p>}
       </>,
       <>
         {toReview("검수에서 보기", true)}
@@ -189,6 +191,7 @@ function WhatNow({ run, stands, onChanged }: { run: EngineRunInfo; stands: RunSt
         </p>
       )}
       {!version && line("넣으면 라벨은 작업 중에서만 바뀌고, 버전으로 확정하기 전에는 통째로 되돌릴 수 있습니다. 사람이 고친 이미지와 이번에 찾지 않은 클래스는 그대로입니다.")}
+      {stands.newer && line("오토라벨을 돌린 뒤에 새 버전이 나왔습니다. 그 사이에 라벨이 바뀐 이미지는 건드리지 않습니다.")}
       {stands.decided > 0 && line(`전에 이 화면에서 정한 이미지 ${count(stands.decided)}장은 정한 대로 들어갑니다.`)}
       {run.unnamed ? line(`이름을 정하지 못한 기존 라벨 ${count(run.unnamed)}개는 원래 이름 그대로 두고, 검수에서 고릅니다.`) : null}
       {run.painted ? line(`${count(run.painted)}장은 애매한 곳을 회색으로 칠해 학습합니다. 원본 이미지는 그대로입니다.`) : null}
