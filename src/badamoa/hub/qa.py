@@ -609,9 +609,11 @@ def of_classes(
 def flagged(
     db: Session, release_id: str, check: str, item_ids: list[int], at: dict[str, float] | None = None
 ) -> dict[int, dict[str, Any]]:
-    """For a page of images: which labels the check flagged and its note (a box check at the threshold in ``at``)."""
+    """For a page of images: which labels the check flagged and its note (a box check at the threshold in ``at``, told
+    as ``limit``: a screen that fixes labels judges them again as they change)."""
     if not item_ids:
         return {}
+    limit = {"limit": (at or DEFAULTS)[check]} if check in DEFAULTS else {}
     if check in DEFAULTS and at is not None and at[check] != DEFAULTS[check]:
         release = db.get(Release, release_id)
         space = db.get(LabelSpace, release.label_space_id) if release else None
@@ -629,12 +631,12 @@ def flagged(
             measured[check] = {int(i): (value, int(partner)) for i, value, partner in labels or []}
             found = _flags(boxes, 1, 1, set(), "detect", names, measured, at).get(check)
             if found:
-                out[item_id] = {"check": check, "boxes": found[0], "note": found[1][:255]}
+                out[item_id] = {"check": check, "boxes": found[0], "note": found[1][:255], **limit}
         return out
     rows = db.scalars(
         select(QaResult).where(QaResult.release_id == release_id, QaResult.check == check, QaResult.item_id.in_(item_ids))
     )
-    return {r.item_id: {"check": check, "boxes": r.boxes, "note": r.note} for r in rows}
+    return {r.item_id: {"check": check, "boxes": r.boxes, "note": r.note, **limit} for r in rows}
 
 
 def is_fresh(db: Session, release: Release) -> bool:

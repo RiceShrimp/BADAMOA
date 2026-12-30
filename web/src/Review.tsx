@@ -980,6 +980,11 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
                   {item.file_name}
                 </span>
                 <span className="thumb-meta">
+                  {item.fixed && release.status !== "draft" && (
+                    <span className="tag fixed-tag" title="작업 중에서 고친 이미지 (이 버전은 그대로)">
+                      고침
+                    </span>
+                  )}
                   {item.qa?.note && <span className="tag">{item.qa.note}</span>}
                   {multi &&
                     Object.keys(item.qa_by ?? {}).map((k) => (

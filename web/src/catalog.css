@@ -1944,3 +1944,13 @@ select.active-select {
 .qa-group-head .small {
   flex: none;
 }
+.qa-solved {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+  color: var(--ok);
+}
+.qa-solved svg {
+  flex: none;
+  margin-top: 2px;
+}

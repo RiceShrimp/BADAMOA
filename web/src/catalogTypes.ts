@@ -230,6 +230,7 @@ export interface GridItem {
 export interface Flagged {
   boxes: number[];
   note: string;
+  limit?: number; // a box check's threshold: what it finds can be judged again on the labels as they are now
   predicted?: number[][];
   scores?: number[];
   ious?: number[];

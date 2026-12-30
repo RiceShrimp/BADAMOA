@@ -43,7 +43,12 @@ def test_rules_flag_duplicates_class_overlaps_tiny_huge_and_rare(hub, tmp_path):
     }
     flagged = hub.get(f"/api/releases/{v1}/items", params={"check": "duplicate"}).json()
     assert flagged["total"] == 1 and flagged["items"][0]["file_name"] == "train_0000.jpg"
-    assert flagged["items"][0]["qa"] == {"check": "duplicate", "boxes": [0, 1], "note": "person 2개 겹침"}
+    assert flagged["items"][0]["qa"] == {
+        "check": "duplicate",
+        "boxes": [0, 1],
+        "note": "person 2개 겹침",
+        "limit": 0.95,  # a screen that fixes labels judges them again by it
+    }
     rare = hub.get(f"/api/releases/{v1}/items", params={"check": "rare_class"}).json()["items"]
     assert [(i["file_name"], i["qa"]["note"]) for i in rare] == [("val_0000.jpg", "dog")]
     # 검수 narrows what a check found like the dataset screen: by split, by name, by label state
@@ -685,6 +690,7 @@ def test_box_checks_count_at_the_thresholds_asked_for(hub, tmp_path):  # noqa: F
     assert listed("duplicate:0.99")["total"] == 0
     loose = listed("duplicate:0.9")
     assert loose["total"] == 1 and loose["items"][0]["qa"]["boxes"] == [0, 1] and "겹침" in loose["items"][0]["qa"]["note"]
+    assert loose["items"][0]["qa"]["limit"] == 0.9
 
 
 def test_the_list_on_screen_downloads_as_csv_or_txt(hub, tmp_path):  # noqa: F811
