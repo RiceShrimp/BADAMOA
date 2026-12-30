@@ -1615,9 +1615,36 @@ td.env-cell {
 }
 .as-rows .data-card .collage {
   flex: none;
-  width: min(300px, 38%);
+  width: min(210px, 38%);
   height: auto;
-  min-height: 72px;
+  min-height: 128px;
+}
+/* its pictures two by two; one alone fills the place, two stand side by side */
+@media (min-width: 641px) {
+  .as-rows .data-card .collage {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+  }
+  .as-rows .data-card .collage-cell .shot {
+    position: absolute; /* the card's height is its text's, whatever the pictures' shape */
+    inset: 0;
+  }
+  .as-rows .data-card .collage-cell.empty {
+    grid-column: auto;
+  }
+  .as-rows .data-card .collage-cell:nth-child(-n + 3) ~ .empty:not(:nth-child(4)),
+  .as-rows .data-card .collage-cell.empty + .empty {
+    display: none;
+  }
+  .as-rows .data-card .collage:has(> .empty:nth-child(-n + 2)) > :first-child {
+    grid-area: 1 / 1 / -1 / -1;
+  }
+  .as-rows .data-card .collage:has(> .empty:nth-child(-n + 2)) > .empty:nth-child(2) {
+    display: none;
+  }
+  .as-rows .data-card .collage:has(> :nth-child(2):not(.empty)):has(> .empty:nth-child(3)) > * {
+    grid-row: 1 / -1;
+  }
 }
 .as-rows .data-card-body {
   flex: 1;

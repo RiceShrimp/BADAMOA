@@ -856,7 +856,7 @@ label > textarea {
 .home-block > .card-head {
   margin-bottom: 10px;
 }
-.home-block .card-grid {
+.home-block .card-grid:not(.as-rows) {
   grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
 }
 .card-head > .muted.small:not(:last-child) {
