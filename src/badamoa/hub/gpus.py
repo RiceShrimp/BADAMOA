@@ -62,7 +62,7 @@ def _job_label(db: Session, job: Job, now: datetime) -> dict[str, Any]:
         run = db.scalar(select(ModuleRun).where(ModuleRun.job_id == job.id))
         if run is not None:
             title = str(((job.params or {}).get("module") or {}).get("title") or run.module)
-            return {"label": f"{title} · {run.name}", "href": f"#/autolabel/module/{run.module}"}
+            return {"label": f"{title} · {run.name}", "href": f"#/autolabel/run/{run.id}"}
     spec = BUILTIN_JOB_TYPES.get(job.type)
     return {"label": spec.title if spec else job.type, "href": "#/jobs"}
 

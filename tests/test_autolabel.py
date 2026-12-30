@@ -107,6 +107,44 @@ def test_autolabel_screen_runs_targets_and_starting_from_a_dataset(hub, release,
     assert [(s["id"], s["todo"], s["items"]) for s in sets] == [(first["set_id"], 5, 8)]
 
 
+def test_only_images_without_labels_count_wherever_they_got_their_labels(hub, release, tmp_path):  # noqa: F811
+    """A set is "todo" until somebody went through it, also when its images have labels already (a set made to check
+    them): 오토라벨 neither counts nor lists nor touches those."""
+    run, job = _train(hub, release)
+    assert job["status"] == "succeeded", _logs(hub, job["id"])
+    model, project = hub.get(f"/api/runs/{run['id']}").json()["model"], release["project_id"]
+    new_set = lambda rid, name: hub.post("/api/label-sets", json={"release_id": rid, "name": name}).json()  # noqa: E731
+    waiting = lambda: hub.get("/api/autolabel/targets", params={"project_id": project}).json()["sets"]  # noqa: E731
+    card = lambda: next(  # noqa: E731
+        c for c in hub.get("/api/autolabel/board").json()["projects"] if c["project"]["id"] == project
+    )
+
+    # ---- a set made to check labels: 8 images to do, none of them for 오토라벨
+    check = new_set(release["id"], "라벨 확인")
+    assert check["states"]["todo"] == 8 and check["unlabelled"] == 0
+    assert waiting() == [] and (card()["sets_waiting"], card()["todo"], card()["sets"]) == (0, 0, [])
+    offered = hub.get("/api/autolabel/models", params={"set_id": check["id"]}).json()
+    assert offered["todo"] == 0 and offered["servers"]["items"] == 0
+    assert hub.get(f"/api/label-sets/{check['id']}/autolabel/models").json()["todo"] == 0
+    refused = hub.post("/api/autolabel", json={"set_id": check["id"], "model_id": model["id"], "gpus": 0})
+    assert refused.status_code == 400 and "라벨 안 한 이미지가 없습니다" in refused.json()["detail"]
+
+    # ---- a set of images without labels, one of which gets labels on the dataset's own screen, not in the set
+    raw = _raw(hub, project, tmp_path)
+    found = new_set(raw, "새 이미지")
+    assert found["unlabelled"] == 8 and [(s["id"], s["todo"]) for s in waiting()] == [(found["id"], 8)]
+    items = hub.get(f"/api/releases/{raw}/items", params={"limit": 100}).json()["items"]
+    drawn = {"boxes": [[0, 0.5, 0.5, 0.2, 0.2]]}
+    hub.put(f"/api/releases/{raw}/items/{items[0]['id']}/labels", json=drawn).raise_for_status()
+    view = hub.get(f"/api/label-sets/{found['id']}").json()
+    assert view["states"]["todo"] == 8 and view["unlabelled"] == 7
+    assert [(s["todo"], s["items"]) for s in waiting()] == [(7, 8)] and card()["todo"] == 7
+    started = hub.post("/api/autolabel", json={"set_id": found["id"], "model_id": model["id"], "gpus": 0}).json()
+    assert _wait(hub, started["job_id"])["status"] == "succeeded", _logs(hub, started["job_id"])
+    (row,) = hub.get("/api/autolabel/runs", params={"set_id": found["id"]}).json()
+    assert row["kind"] == "model" and row["items"] == 7 and row["result"]["images"] == 7
+
+
 def test_autolabel_runs_on_a_server_picked_which_receives_the_images_first(two_nodes, tmp_path):  # noqa: F811
     """As a training or an evaluation: the images stay where they were registered (a storage server here, not one
     for 오토라벨), and the server picked receives the set's images still to label before it runs."""

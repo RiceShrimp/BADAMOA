@@ -28,7 +28,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from . import services
-from .catalog_models import Item, LabelSetItem, Release, ReleaseItem, StorageLocation
+from .catalog_models import Item, Release, ReleaseItem, StorageLocation
 from .db import utcnow
 from .models import Job, Node, NodeRelease, TransferGrant, User
 from .services import ServiceError
@@ -148,10 +148,13 @@ def sync_job(db: Session, user: User, release_id: str, node: Node, via: str = "a
 
 def _only(job: Job) -> Any:
     """The images a transfer is limited to (a labeling set's not labelled yet), or None for the whole version."""
-    set_id = str((job.params or {}).get("set_id") or "")
+    params = job.params or {}
+    set_id = str(params.get("set_id") or "")
     if not set_id:
         return None
-    return select(LabelSetItem.item_id).where(LabelSetItem.set_id == set_id, LabelSetItem.state == "todo")
+    from . import autolabel  # noqa: PLC0415  (it imports this)
+
+    return autolabel.to_label(set_id, str(params.get("release_id") or ""))
 
 
 # ---- the receiving node --------------------------------------------------------------------

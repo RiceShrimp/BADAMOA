@@ -50,6 +50,7 @@ PAGE = 2000  # images a page of a run's manifest holds
 MAX_ROWS = 2000  # result rows a server sends at once
 MAX_BOXES = drafts.MAX_BOXES
 MAX_LABELS = 500
+MAX_LISTED = 500  # runs a list shows
 MAX_VERSION = 64  # letters in a version's name
 MAX_IMAGES = 200  # images a screen asks for at once
 BATCH = 500  # images written in one transaction when a result is put into a dataset
@@ -534,7 +535,7 @@ def _call_runs(db: Session, settings: HubSettings, user: User, row: Module, args
         .outerjoin(Job, Job.id == ModuleRun.job_id)
         .where(ModuleRun.module == row.name)
         .order_by(ModuleRun.created_at.desc())
-        .limit(500)
+        .limit(MAX_LISTED)
     )
     project = _text(args, "project")
     if project:
@@ -657,6 +658,109 @@ def active(db: Session, settings: HubSettings, name: str) -> list[dict[str, Any]
         .where(ModuleRun.module == row.name, Job.status.in_(ACTIVE) | (Job.finished_at > since))
     )
     return [run_view(db, settings, run) for run in db.scalars(query)]
+
+
+# ---- on the 오토라벨 screen, beside the runs of registered models ------------------------------------
+
+
+def engines(db: Session) -> list[dict[str, Any]]:
+    """The labelers switched on, with the models and settings each said it has on some server: by the file installed
+    now when one said so (``current``), else by an earlier one. Nothing is asked of any server here."""
+    out = []
+    for row in db.scalars(select(Module).where(Module.enabled.is_(True)).order_by(Module.title, Module.name)):
+        if problem(row):
+            continue
+        asked = db.scalars(select(ModuleDescription).where(ModuleDescription.module == row.name))
+        said = [d for d in asked if d.description]
+        said.sort(key=lambda d: (d.blob != row.blob, bool(d.error), d.node_id))
+        known = said[0].description if said else {}
+        out.append(
+            {
+                "name": row.name,
+                "title": row.title,
+                "version": row.version,
+                "description": str((row.manifest or {}).get("description") or ""),
+                "models": known.get("models") or [],
+                "settings": known.get("settings") or [],
+                "current": bool(said) and said[0].blob == row.blob,
+                "servers": [d.node_id for d in said if d.blob == row.blob],  # those that said it themselves
+            }
+        )
+    return out
+
+
+def run_rows(
+    db: Session, settings: HubSettings, project_id: str = "", only: ModuleRun | None = None
+) -> list[dict[str, Any]]:
+    """Runs as the 오토라벨 screen lists them (``autolabel._rows``), of every labeler, switched on or not: what is
+    in the records stays to be seen."""
+    query = select(ModuleRun, Job).outerjoin(Job, Job.id == ModuleRun.job_id).order_by(ModuleRun.created_at.desc())
+    if only is not None:
+        query = query.where(ModuleRun.id == only.id)
+    elif project_id:
+        query = query.where(ModuleRun.project_id == project_id)
+    found = db.execute(query.limit(MAX_LISTED)).all()
+    if not found:
+        return []
+    named = lambda table, ids: {r.id: r for r in db.scalars(select(table).where(table.id.in_(ids)))}  # noqa: E731
+    projects = named(Project, {run.project_id for run, _ in found})
+    datasets = named(Dataset, {run.dataset_id for run, _ in found})
+    releases = named(Release, {run.release_id for run, _ in found})
+    installed = {row.name: row for row in db.scalars(select(Module))}
+    called: dict[tuple[str, str], str] = {}  # what a labeler calls its models
+    for known in db.scalars(select(ModuleDescription)):
+        for model in (known.description or {}).get("models") or []:
+            called[known.module, str(model["id"])] = str(model.get("name") or model["id"])
+    users, nodes, now = _usernames(db), services.node_name_map(db), utcnow()
+    out = []
+    for run, job in found:
+        state = job.status if job is not None else "failed"
+        release, row, request = releases.get(run.release_id), installed.get(run.module), run.request or {}
+        took = None
+        if job is not None and job.started_at and (job.finished_at or state == "running"):
+            took = round(((job.finished_at or now) - job.started_at).total_seconds(), 1)
+        project, dataset = projects.get(run.project_id), datasets.get(run.dataset_id)
+        out.append(
+            {
+                "id": run.id,
+                "kind": "engine",
+                "name": run.name,
+                "module": {
+                    "name": run.module,
+                    "title": row.title if row is not None else run.module,
+                    "enabled": row is not None and row.enabled and not problem(row),  # else its result cannot be opened
+                },
+                "models": [called.get((run.module, m), m) for m in request.get("models") or []],
+                "labels": [entry["name"] for entry in request.get("labels") or []],
+                "compare": (request.get("compare") or {}).get("mode"),
+                "job_id": run.job_id,
+                "status": state,
+                "error": (run.error or job.error or "")[:500] if job is not None and state == "failed" else None,
+                "wait_reason": services.explain_wait(db, settings, job) if job is not None and state == "queued" else None,
+                "duration_s": took,
+                "node_name": nodes.get(job.node_id or job.target_node_id or "") if job is not None else None,
+                "gpus": len(request.get("gpus") or []),
+                "gpu_indices": list(job.gpu_indices or []) if job is not None else [],
+                "created_at": iso(run.created_at),
+                "finished_at": iso(job.finished_at) if job is not None and job.finished_at else None,
+                "started_by": users.get(run.created_by or ""),
+                "via": job.created_via if job is not None else None,
+                "project": {"id": project.id, "name": project.name} if project else None,
+                # what a registered model's run has and this one has not
+                "model": None,
+                "set": None,
+                "set_gone": False,
+                "current": False,
+                "dataset": {"id": dataset.id, "name": dataset.name} if dataset else None,
+                "release": (
+                    {"id": release.id, "version": release.version, "draft": release.status == "draft"} if release else None
+                ),
+                "result": run.summary or None,
+                "paint_unsure": run.paint_unsure,
+                "applied": len(run.applied or []),
+            }
+        )
+    return out
 
 
 # ---- a run's images and what people decide -------------------------------------------------------
