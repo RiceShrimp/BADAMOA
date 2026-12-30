@@ -78,6 +78,7 @@ SENTENCES: dict[str, tuple[str, str]] = {
     "items.names": ("파일 이름에서 사이트 · 카메라를 채웠습니다", "name"),  # recorded before 0.50.1
     "label.edit": ("이미지의 라벨을 고쳤습니다", "release"),
     "label.revert": ("고친 라벨을 되돌렸습니다", "release"),
+    "label.undo": ("이미지에 저장한 라벨을 한 번 되돌렸습니다", "release"),
     "label.take_in": ("다른 버전에서 고친 라벨을 가져왔습니다", "release"),
     "label.tidy": ("겹친 박스를 한 번에 정리했습니다", "release"),
     "label.tidy_undo": ("겹친 박스를 정리한 것을 되돌렸습니다", "release"),
@@ -145,6 +146,9 @@ SENTENCES: dict[str, tuple[str, str]] = {
     "module.prepare": ("오토라벨에 쓸 서버를 준비했습니다", "node"),
     "module.run": ("오토라벨을 시작했습니다", "module_run"),
     "module.apply": ("오토라벨 결과를 데이터셋에 넣었습니다", "module_run"),
+    "module.undo": ("작업 중에 넣은 오토라벨을 되돌렸습니다", "module_run"),
+    "module.drop": ("오토라벨 결과를 버렸습니다", "module_run"),
+    "module.take_back": ("버린 오토라벨 결과를 되살렸습니다", "module_run"),
     "storage.cleanup": ("저장 공간을 정리했습니다", ""),
     "storage.compact": ("Hub의 데이터베이스를 줄였습니다", ""),
     "storage.policy": ("보관 기간을 바꿨습니다", ""),

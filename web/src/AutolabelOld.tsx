@@ -62,7 +62,7 @@ export function OldLabelsStep({
                   .slice(0, 6)
                   .map((c) => c.name)
                   .join(", ")}
-                {rest.length > 6 ? ` 외 ${rest.length - 6}종` : ""})은 작업 중에 넣으면 그대로 남고, 새 버전에는 들어가지 않습니다.
+                {rest.length > 6 ? ` 외 ${rest.length - 6}종` : ""})은 그대로 남습니다.
               </span>
             )}{" "}
             <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>

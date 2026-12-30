@@ -202,6 +202,9 @@ export function DraftActions({ release, onChanged }: { release: ReleaseInfo; onC
         <button className="danger" onClick={() => void discard()} disabled={busy}>
           모두 되돌리기
         </button>
+        <a className="btn" href={`#/review/${release.id}`} title="작업 중의 라벨에서 확인할 것을 찾아보고 고칩니다">
+          검수하기
+        </a>
         <button className="primary" onClick={() => setConfirming(true)} disabled={busy || (draft.edited === 0 && !draft.added_classes?.length)}>
           버전으로 확정
         </button>

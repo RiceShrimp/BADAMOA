@@ -1,0 +1,222 @@
+/* 검수: what an 오토라벨 run found on the image in view */
+.run-found {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+.run-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+}
+.run-head > :first-child {
+  min-width: 0;
+}
+.run-head > :last-child {
+  flex: none;
+}
+.run-head svg {
+  vertical-align: -2px;
+}
+.run-keys,
+.run-acts,
+.run-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.run-group + .run-group {
+  margin-top: 10px;
+}
+.run-rows {
+  display: grid;
+  gap: 2px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.run-row {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 6px;
+  border-radius: 6px;
+}
+.run-row.hot {
+  background: var(--hover, rgb(127 127 127 / 0.14));
+}
+.run-row > .qa-number {
+  flex: none;
+  margin-top: 2px;
+}
+.run-row > div {
+  display: grid;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+}
+.run-what {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  overflow-wrap: anywhere;
+}
+.run-what .class-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+}
+.run-doubt {
+  margin-left: auto;
+}
+.run-acts .quiet {
+  background: none;
+  border-color: transparent;
+  color: var(--muted);
+  padding-inline: 6px;
+}
+.run-acts .quiet:hover {
+  color: inherit;
+  border-color: var(--border-strong);
+}
+.run-row select {
+  max-width: 100%;
+}
+.viewer-frames.pointing {
+  cursor: pointer;
+}
+
+/* 검수: the work in progress in a line, and an 오토라벨 run as the basis */
+.draft-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 16px;
+  margin-bottom: 12px;
+}
+.run-basis {
+  gap: 8px 16px;
+}
+.chip.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text, var(--accent));
+}
+.chip svg {
+  vertical-align: -1px;
+}
+.run-doubts {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.run-judging {
+  display: grid;
+  gap: 4px;
+}
+.run-judging progress,
+.run-now progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.run-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+/* a finished 오토라벨 run: what to do with it, and some of its pictures */
+.run-now {
+  display: grid;
+  gap: 12px;
+  padding: 16px 18px;
+  margin-bottom: 16px;
+}
+.run-now.ok {
+  border-color: var(--ok);
+}
+.run-now p {
+  margin: 5px 0 0;
+}
+.run-now-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.run-now-acts:empty {
+  display: none;
+}
+.run-now .notice,
+.run-now .error {
+  margin: 0;
+}
+.run-adds {
+  overflow-wrap: anywhere;
+}
+.run-adds svg {
+  vertical-align: -2px;
+}
+.run-samples-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.run-sample h3 {
+  margin: 10px 0 8px;
+  font-size: 14px;
+}
+.run-large .viewer-stage {
+  flex: 1;
+}
+.run-large .viewer-frame img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.run-large-close {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+}
+@media (max-width: 700px) {
+  .run-cards {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* 모델 박스로: on the picture beside the label picked, and in its row */
+.viewer-frame > .box-offer {
+  position: absolute;
+  z-index: 3;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.4);
+}
+.label-row {
+  flex-wrap: wrap;
+}
+.box-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 0;
+  min-width: 100%;
+  padding: 2px 6px 6px 22px;
+}
+.box-row button {
+  flex: none;
+}
+.box-all {
+  justify-self: start;
+  margin-bottom: 6px;
+}
+.label-qa.label-box {
+  background: #35d6ff;
+}

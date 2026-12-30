@@ -50,7 +50,8 @@ def spare(
 
 def _found(db: Session, settings: HubSettings, release: Release, filters: dict[str, Any]) -> list[int]:
     """The images 검수 lists for the check under these conditions (without those judged right)."""
-    only = {**filters, "check": "duplicate", "picks": [], "suspect": "", "mistake": "", "let_be": False}
+    run = filters.get("suspect") or "" if filters.get("only_run") else ""  # 이번 오토라벨만: the list is of its images
+    only = {**filters, "check": "duplicate", "picks": [], "suspect": run, "mistake": "", "let_be": False}
     query = catalog.list_items(db, settings, release.id, **only, page=False)["query"]
     return list(db.scalars(query.with_only_columns(ReleaseItem.item_id, maintain_column_froms=True)))
 

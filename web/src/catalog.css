@@ -1253,6 +1253,7 @@ select.active-select {
 }
 .qa-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   background: rgb(255 212 0 / 0.12);
   margin: 0 -16px;

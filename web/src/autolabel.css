@@ -442,9 +442,6 @@
 .al-new label > .muted.small,
 .al-label-form label > .muted.small,
 .module-install label > .muted.small,
-.engine-version > .muted.small {
-  font-weight: 400;
-}
 .al-tips,
 .al-fetch {
   display: grid;

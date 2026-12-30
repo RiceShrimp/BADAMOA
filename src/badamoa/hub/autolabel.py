@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from badamoa.core import tasks as task_names
 
-from . import asks, catalog, drafts, labeling, modelops, modules, registry, services, training, transfers
+from . import asks, catalog, drafts, labeling, modelops, module_put, modules, registry, services, training, transfers
 from .catalog_models import (
     Dataset,
     ItemPrediction,
@@ -434,7 +434,7 @@ def run_view(db: Session, settings: HubSettings, op_id: str) -> dict[str, Any]:
     op = db.get(ModelJob, op_id)
     if op is None and (run := db.get(ModuleRun, op_id)) is not None:
         (row,) = modules.run_rows(db, settings, only=run)
-        return row
+        return {**row, "stands": module_put.state(db, run)}
     if op is None or op.kind != "autolabel":
         raise ServiceError(404, "오토라벨 기록을 찾을 수 없습니다.")
     (row,) = _rows(db, settings, [op])

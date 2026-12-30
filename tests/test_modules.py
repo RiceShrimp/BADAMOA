@@ -354,7 +354,8 @@ def test_the_autolabel_screen_names_the_models_and_lists_the_runs_beside_the_oth
     assert row["dataset"]["name"] == "street" and row["result"]["images"] == 8 and row["started_by"] == "admin"
     assert (row["node_name"], row["gpus"], row["compare"], row["applied"]) == ("train-node", 0, "add", 0)
     assert hub.get("/api/autolabel/runs", params={"project_id": "nope", "engines": True}).json() == []
-    assert hub.get(f"/api/autolabel/runs/{run_id}").json() == row
+    alone = hub.get(f"/api/autolabel/runs/{run_id}").json()
+    assert alone.pop("stands")["in_draft"] is None and alone == row
     board = hub.get("/api/autolabel/board").json()
     (card,) = [c for c in board["projects"] if c["project"]["id"] == project]
     assert (card["runs"], card["succeeded"], card["images"]) == (1, 1, 8) and card["recent"] == [row]

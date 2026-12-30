@@ -400,6 +400,7 @@ export interface PredictionRun {
   labels?: number[][]; // what it predicted for one image (an image's list)
   scores?: number[];
   same?: [number, number][]; // (prediction, label): its object is labelled, however little the boxes overlap
+  pairs?: [number, number, number][]; // (prediction, label, 1: it takes in a neighbour too) of one object each
   found?: number;
   missed?: number;
   extra?: number;

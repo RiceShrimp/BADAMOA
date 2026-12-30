@@ -10,7 +10,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base, utcnow
@@ -76,6 +76,8 @@ class ModuleRun(Base):
     applied: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     created_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # 버리기: its result is not to be used (it stays in the records and can be taken back)
+    dropped_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class ModuleRunItem(Base):
@@ -113,3 +115,52 @@ class ModuleRunItem(Base):
     row: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # labels.jsonl's line, without its id
     findings: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     decision: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+
+
+class RunFinding(Base):
+    """What an 오토라벨 run has to say about one image as it is labelled in one revision (``findings``): kept per
+    revision, so it holds in every version that has these labels and is worked out anew only for labels that changed.
+
+    ``run_id`` is a ``ModuleRun`` (an installed labeler's) or a ``ModelJob`` (a registered model's). For each of
+    검수's checks the surest thing found that the labels do not settle yet, how doubtful it is from 0 to 1 (-1:
+    nothing): counting images at any threshold reads no finding. ``found`` holds the findings themselves."""
+
+    __tablename__ = "run_findings"
+    __table_args__ = (Index("ix_run_findings_item", "item_id"),)
+
+    run_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id", ondelete="CASCADE"), primary_key=True)
+    revision_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    mine: Mapped[bool] = mapped_column(Boolean, default=False)  # the run put labels into this image, here or before
+    extra: Mapped[float] = mapped_column(Float, default=-1)
+    missed: Mapped[float] = mapped_column(Float, default=-1)
+    reclass: Mapped[float] = mapped_column(Float, default=-1)
+    shifted: Mapped[float] = mapped_column(Float, default=-1)
+    boxes: Mapped[float] = mapped_column(Float, default=-1)
+    fresh: Mapped[float] = mapped_column(Float, default=-1)
+    unsure: Mapped[float] = mapped_column(Float, default=-1)
+    found: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+
+
+class RunLook(Base):
+    """The labels of a version a run's findings were last worked out for: the same fingerprint, nothing to do."""
+
+    __tablename__ = "run_looks"
+
+    run_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    release_id: Mapped[str] = mapped_column(ForeignKey("releases.id", ondelete="CASCADE"), primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(64), default="")
+
+
+class RunVerdict(Base):
+    """A person said of one finding that there is nothing to do: ``key`` names it within the run's answer for the image,
+    whatever the labels are later."""
+
+    __tablename__ = "run_verdicts"
+    __table_args__ = (Index("ix_run_verdicts_item", "item_id"),)
+
+    run_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id", ondelete="CASCADE"), primary_key=True)
+    key: Mapped[str] = mapped_column(String(16), primary_key=True)
+    created_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

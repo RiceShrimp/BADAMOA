@@ -21,6 +21,7 @@ from . import (
     dataset_move,
     division,
     drafts,
+    findings,
     frames,
     image_infos,
     item_lists,
@@ -481,6 +482,8 @@ def item_filters(
     ids: str = "",  # only these images, in this order (comma separated): 이미지 탐색's results
     versus: str = "",  # another version's id: only the images that differ from it (changed: how; also in, out, split)
     hidden: str = "",  # yes: only images with places to hide · no: only those without
+    least: str = "",  # with an 오토라벨 run as suspect: how doubtful, by check, e.g. extra:0.5,unsure:0.8 (all else)
+    only_run: bool = False,  # ... only the images it put labels into or has something to say of
 ) -> dict[str, Any]:
     """The conditions a version's list of images is asked with: the version screen's filters and 검수's checks."""
     return {
@@ -506,6 +509,8 @@ def item_filters(
         "picks": [p for p in picks.split(",") if p.strip()],
         "ids": [int(i) for i in ids.split(",") if i.strip().isdigit()],
         "hidden": hidden,
+        "least": findings.floors(least),
+        "only_run": only_run,
     }
 
 
@@ -1027,15 +1032,21 @@ def label_checks(
     box_iou: float | None = None,
     box_inside: bool = True,
     rules: str = "",
+    basis: str = "",
+    least: str = "",
+    only_run: bool = False,
     _: User = Depends(current_user),
     db: Session = Depends(db_session),
 ) -> dict:
     """검수: how many images each label check flags (``items?check=<id>``; the box checks at the thresholds in
     ``rules``, e.g. ``duplicate:0.9,tiny:5``), and the model's view per evaluation, counted FiftyOne's way at these
     thresholds (FiftyOne's own when left out); each with the counts at the levels around its threshold. Each evaluation
-    also says how often its model is right by threshold and which one suits it (``precision``: ``checks.recommend``)."""
+    also says how often its model is right by threshold and which one suits it (``precision``: ``checks.recommend``).
+    ``basis``: an 오토라벨 run of ``runs`` instead: what it found is in ``run`` (at ``least``, e.g. ``extra:0.5``), its
+    images ``items?suspect=<run>&mistake=<check>``; ``only_run``: the rule checks on its images only."""
     counting = checks.rule(conf, min_area, reclass_conf, missed_iou, box_iou, box_inside)
-    result = qa.summary(db, catalog.get_release(db, release_id), counting, qa.limits(rules))
+    release = catalog.get_release(db, release_id)
+    result = qa.summary(db, release, counting, qa.limits(rules), basis, findings.floors(least), only_run)
     db.commit()
     return result
 
@@ -1081,6 +1092,48 @@ def item_predictions(
 ) -> dict[str, Any]:
     """What the evaluation's model predicted for this image, in the release's label form."""
     return checks.item_predictions(db, catalog.get_release(db, release_id), item_id, op)
+
+
+@router.get("/releases/{release_id}/items/{item_id}/findings")
+def item_findings(
+    release_id: str, item_id: int, run: str, _: User = Depends(current_user), db: Session = Depends(db_session)
+) -> dict[str, Any]:
+    """Everything an 오토라벨 run found on this image that its labels here leave open, each to be settled by itself."""
+    result = findings.of_item(db, catalog.get_release(db, release_id), run, item_id)
+    db.commit()
+    return result
+
+
+class Settled(BaseModel):
+    run: str
+    keys: list[str]  # which findings (their ``key``)
+    undo: bool = False
+
+
+@router.post("/releases/{release_id}/items/{item_id}/findings/settle")
+def settle_findings(
+    release_id: str, item_id: int, body: Settled, user: User = Depends(current_user), db: Session = Depends(db_session)
+) -> dict[str, Any]:
+    """Nothing to do about these findings of the image (or count them again): what is left open then."""
+    release = catalog.get_release(db, release_id)
+    result = findings.settle(db, user, release, body.run, item_id, body.keys, body.undo)
+    db.commit()
+    return result
+
+
+class StepBack(BaseModel):
+    now: int  # the revision the save made
+    to: int  # the one the image had before
+
+
+@router.post("/releases/{release_id}/items/{item_id}/undo")
+def undo_save(
+    release_id: str, item_id: int, body: StepBack, user: User = Depends(current_user), db: Session = Depends(db_session)
+) -> dict[str, Any]:
+    """Undo one save of an image in the work in progress: the labels it had before are back, as if never saved."""
+    result = findings.step_back(db, user, release_id, item_id, body.now, body.to)
+    db.commit()
+    return result
 
 
 # ---- fixing labels: the dataset's work in progress -----------------------------------

@@ -32,6 +32,9 @@ import { LogTail } from "./Training";
 import { METRIC_LABEL, metric } from "./trainTypes";
 import { ListDownload } from "./ListDownload";
 import { TidyDialog, TidyRuns } from "./Tidy";
+import { ConfirmDraft } from "./DraftBar";
+import { RUN_CHECKS, RUN_ORDER, type RunBasis } from "./RunFound";
+import type { RunCheck } from "./runFound";
 import { Badge, Icon, Modal, STATUS_LABEL, Stat, duration, timeAgo, usePolling } from "./ui";
 
 /** One label check (rules on the labels) as the Hub counts it. */
@@ -91,7 +94,35 @@ interface Summary {
     })[];
   rule?: ModelRule;
   pending: { id: string; job_id: string; status: string; split: string; model: CheckModel | null; created_at: string }[];
+  runs: RunChoice[]; // the 오토라벨 runs that can be the basis instead of an evaluation, newest first
+  run: RunSummary | null; // what the one picked found
+  draft: { edited: number; left: number } | null; // the work in progress: changed images, those nobody looked at yet
 }
+
+/** An 오토라벨 run on this dataset, as a basis. */
+interface RunChoice {
+  id: string;
+  kind: "engine" | "model"; // an installed labeler's, or a registered model's (자동 승인)
+  name: string;
+  models: string[];
+  created_at: string;
+  images: number;
+  in_draft: boolean; // its labels are in the work in progress
+  by: string;
+}
+interface RunSummary {
+  id: string;
+  images: number;
+  checks: Record<RunCheck, { images: number; let_be: number; least: number; levels: [number, number][] }>;
+  judging: { done: number; total: number } | null; // still being held against these labels
+}
+const whenAt = (iso: string) => new Date(iso).toLocaleString("ko-KR", { month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" });
+/** From how doubtful on a run's findings count. */
+const DOUBTS: [number, string, string][] = [
+  [0, "모두", "찾은 것을 모두 셉니다"],
+  [0.5, "보통 이상", "의심이 50% 이상인 것만 셉니다"],
+  [0.8, "높음만", "의심이 80% 이상인 것만 셉니다"],
+];
 
 /** One model check of this dataset as 검수 keeps it: like a training's record, there after it ends too. */
 interface CheckRecord {
@@ -147,7 +178,7 @@ interface EvalChoices {
 }
 
 /** What the grid shows: a rule, or one side of an evaluated model's view. */
-type Pick = { kind: "rule"; id: string } | { kind: "model"; mistake: Mistake };
+type Pick = { kind: "rule"; id: string } | { kind: "model"; mistake: Mistake | RunCheck };
 /** A picked check as the Hub's ``picks`` take it: rule:duplicate, model:extra. */
 const pickKey = (p: Pick) => (p.kind === "rule" ? `rule:${p.id}` : `model:${p.mistake}`);
 
@@ -245,7 +276,7 @@ const versionName = (c: ReviewCard) => (c.release.draft ? "작업 중" : c.relea
 /** 검수: projects (in folders, like the other first screens), then a project's datasets, then a version's checks. */
 export function Review({ sub, arg }: { sub?: string; arg?: string }) {
   if (sub === "project" && arg) return <ReviewProjectPage key={arg} projectId={arg} />;
-  return sub ? <ReviewPage key={sub} releaseId={sub} /> : <ReviewBoard />;
+  return sub ? <ReviewPage key={`${sub}/${arg ?? ""}`} releaseId={sub} basis={arg} /> : <ReviewBoard />;
 }
 
 function useReviewBoard() {
@@ -504,7 +535,7 @@ function MiddleCut({ text }: { text: string }) {
 }
 
 /** One version's checks: the images each found, to fix or hand out. The dataset's other versions are a pick away. */
-function ReviewPage({ releaseId }: { releaseId: string }) {
+function ReviewPage({ releaseId, basis }: { releaseId: string; basis?: string }) {
   const { projects } = useProject();
   const { data: release, error } = usePolling(() => api<ReleaseInfo>(`/releases/${releaseId}`), 0, [releaseId]);
   const projectId = release?.project_id ?? "";
@@ -543,15 +574,15 @@ function ReviewPage({ releaseId }: { releaseId: string }) {
         <div>
           <h1>검수</h1>
           <p className="muted">
-            라벨이 빠졌거나(미라벨) 틀렸을(오라벨) 이미지를 찾습니다. 규칙 검사는 모델 없이 바로 되고, 학습한 모델로 평가했으면 모델이 본 것도
-            더합니다. 찾은 이미지는 눌러서 바로 고치거나 라벨링 묶음으로 사람에게 맡깁니다.
+            라벨이 빠졌거나(미라벨) 틀렸을(오라벨) 이미지를 찾습니다. 규칙 검사는 모델 없이 바로 되고, 모델 평가나 오토라벨이 있으면 그 모델이
+            본 것도 더합니다. 찾은 이미지는 눌러서 바로 고치거나 라벨링 묶음으로 사람에게 맡깁니다.
           </p>
         </div>
       </div>
       <div className="filters review-picker">
         <label className="project-picker">
           <span className="eyebrow">{release ? `${release.dataset.name} 버전` : "버전"}</span>
-          <select value={releaseId} onChange={(e) => (window.location.hash = `#/review/${e.target.value}`)} aria-label="버전">
+          <select value={releaseId} onChange={(e) => (window.location.hash = `#/review/${e.target.value}${basis ? `/${basis}` : ""}`)} aria-label="버전">
             {!choices.some((c) => c.id === releaseId) && <option value={releaseId}>{title || "…"}</option>}
             {choices.map((c) => (
               <option key={c.id} value={c.id}>
@@ -561,13 +592,14 @@ function ReviewPage({ releaseId }: { releaseId: string }) {
           </select>
         </label>
       </div>
-      <ReviewRelease releaseId={releaseId} />
+      <ReviewRelease releaseId={releaseId} basis={basis} />
     </>
   );
 }
 
-function ReviewRelease({ releaseId }: { releaseId: string }) {
-  const { data: release } = usePolling(() => api<ReleaseInfo>(`/releases/${releaseId}`), 0, [releaseId]);
+/** ``basis``: the 오토라벨 run the address names (from its page): opened on what it found, its images only. */
+function ReviewRelease({ releaseId, basis }: { releaseId: string; basis?: string }) {
+  const { data: release, refresh: refreshRelease } = usePolling(() => api<ReleaseInfo>(`/releases/${releaseId}`), 0, [releaseId]);
   const [watching, setWatching] = useState(false); // an evaluation is going: look again until it ends
   // how sure the model must be: FiftyOne's until moved from a model card's gear (the counts, images, frames follow)
   const [confs, setConfs] = useState<Partial<Record<ConfKind, number>>>({});
@@ -585,9 +617,21 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
   const rulesParam = Object.entries(ruleLimits)
     .map(([check, value]) => `${check}:${value}`)
     .join(",");
+  // the basis: an evaluation of a model, or an 오토라벨 run
+  const [op, setOp] = useState(basis ?? "");
+  const [byRun, setByRun] = useState(Boolean(basis));
+  const [onlyRun, setOnlyRun] = useState(Boolean(basis)); // 이번 오토라벨만 보기
+  const [doubt, setDoubt] = useState(0); // from how doubtful on its findings count
+  const runQuery = (params: URLSearchParams, findings: boolean) => {
+    if (findings && doubt > 0) params.set("least", RUN_ORDER.map((c) => `${c}:${doubt}`).join(","));
+    if (onlyRun) params.set("only_run", "true");
+  };
   const limitQuery = (() => {
     const params = new URLSearchParams();
-    confQuery(params);
+    if (byRun) {
+      if (op) params.set("basis", op);
+      runQuery(params, true);
+    } else confQuery(params);
     if (rulesParam) params.set("rules", rulesParam);
     const text = params.toString();
     return text ? `?${text}` : "";
@@ -598,17 +642,16 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
     watching ? 4000 : 0,
     [releaseId, limitQuery],
   );
-  const [op, setOp] = useState("");
   const [choosing, setChoosing] = useState(false);
   // The evaluation started here; ``ended`` once its job is over and the summary has been read again since.
   const [started, setStarted] = useState<{ id: string; job_id: string; ended?: boolean } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  useEffect(() => setWatching(!!started || (summary?.pending.length ?? 0) > 0), [started, summary]);
+  useEffect(() => setWatching(!!started || (summary?.pending.length ?? 0) > 0 || Boolean(summary?.run?.judging)), [started, summary]);
   // The evaluation started here ended: show its view, or why it gave none.
   useEffect(() => {
     if (!started || !summary) return;
     if (summary.evaluations.some((e) => e.id === started.id)) {
-      setOp(started.id);
+      goBy(started.id, false);
       setStarted(null);
       return;
     }
@@ -639,6 +682,14 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
       setPicks((was) => (was.some((q) => pickKey(q) === pickKey(p)) ? was.filter((q) => pickKey(q) !== pickKey(p)) : [...was, p]));
     } else setPicks([p]);
   };
+  /** Take another basis; the cards only the last one had are let go. */
+  const goBy = (id: string, run: boolean) => {
+    setOp(id);
+    setByRun(run);
+    if (!run) setOnlyRun(false);
+    setConfs(({ missed, shifted }) => ({ ...(missed != null && { missed }), ...(shifted != null && { shifted }) })); // a score means another thing to another model
+    setPicks((was) => was.filter((p) => p.kind === "rule" || (run ? p.mistake in RUN_CHECKS : p.mistake in MODEL)));
+  };
   const { page, setPage, pageSize, setPageSize } = usePaging();
   const listTop = useRef<HTMLDivElement>(null); // the pager above the images: the one under them brings it back
   const [viewing, setViewing] = useState<number | null>(null);
@@ -646,11 +697,20 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
   const [tidying, setTidying] = useState(false); // 한 번에 정리: the dialog
   const [tidied, setTidied] = useState(0); // runs done here: what is listed of them is read again
   useEffect(() => {
-    if (summary?.evaluations.length && !summary.evaluations.some((e) => e.id === op)) setOp(summary.evaluations[0].id);
+    if (!summary || byRun || summary.evaluations.some((e) => e.id === op)) return;
+    // no model has checked it: what an 오토라벨 run found, the one in the work in progress first
+    const run = summary.runs.find((r) => r.in_draft) ?? summary.runs[0];
+    if (summary.evaluations.length) setOp(summary.evaluations[0].id);
+    else if (run && !summary.pending.length) goBy(run.id, true);
   }, [summary, op]);
   // Open on the check with the most images, so there is something to look at right away.
   useEffect(() => {
     if (pick || !summary) return;
+    if (byRun) {
+      if (!summary.run || summary.run.judging) return; // its cards come first
+      const first = RUN_ORDER.find((c) => summary.run!.checks[c].images > 0);
+      if (first) return setPicks([{ kind: "model", mistake: first }]);
+    }
     const best = [...summary.checks].sort((a, b) => b.images - a.images)[0];
     if (best && best.images > 0) setPicks([{ kind: "rule", id: best.id }]);
   }, [summary, pick]);
@@ -667,19 +727,24 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
     if (multi) {
       // several checks: the images any of them found (each image once), each marked by what found it
       params.set("picks", picks.map(pickKey).join(","));
-      if (picks.some((p) => p.kind === "model") && op) {
+      if (byRun ? op && (onlyRun || picks.some((p) => p.kind === "model")) : picks.some((p) => p.kind === "model") && op) {
         params.set("suspect", op);
-        confQuery(params);
+        if (byRun) runQuery(params, true);
+        else confQuery(params);
       }
       if (rulesParam) params.set("rules", rulesParam);
     } else if (pick.kind === "rule") {
       params.set("check", pick.id);
       if (ruleLimits[pick.id] != null) params.set("rules", rulesParam);
-    }
-    else if (op) {
+      if (byRun && onlyRun && op) {
+        params.set("suspect", op);
+        runQuery(params, false);
+      }
+    } else if (op) {
       params.set("suspect", op);
       params.set("mistake", pick.mistake);
-      confQuery(params);
+      if (byRun) runQuery(params, true);
+      else confQuery(params);
     }
     if (showLetBe && !multi) params.set("let_be", "true");
     for (const [key, value] of Object.entries(filter)) {
@@ -687,7 +752,7 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
       else if (value) params.set(key, key === "split" && value === "none" ? "" : value);
     }
     return params.toString();
-  }, [picks, op, showLetBe, filter, confs, withInside, ruleLimits]);
+  }, [picks, op, byRun, onlyRun, doubt, showLetBe, filter, confs, withInside, ruleLimits]);
   useEffect(() => setPage(0), [query]);
   const { data: items, refresh: refreshItems } = usePolling(
     () => (query ? api<ItemPage>(`/releases/${releaseId}/items?${query}&offset=${page * pageSize}&limit=${pageSize}`) : Promise.resolve(null)),
@@ -695,20 +760,33 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
     [releaseId, query, page, pageSize],
   );
 
-  if (error && !summary) return <div className="error">{error}</div>;
+  if (error && !summary)
+    return (
+      <div className="error">
+        {error}
+        {byRun && (
+          <button className="link small" onClick={() => goBy("", false)}>
+            오토라벨 없이 보기
+          </button>
+        )}
+      </div>
+    );
   if (!summary || !release) return <CheckProgress releaseId={releaseId} />;
   const classes = release.label_space.classes;
   const colorOf = colorFor(classes);
   const task = release.task ?? "detect";
-  const evaluation = summary.evaluations.find((e) => e.id === op);
+  const evaluation = byRun ? undefined : summary.evaluations.find((e) => e.id === op);
+  const run = byRun ? summary.runs.find((r) => r.id === op) : undefined;
+  const ran = byRun && summary.run?.id === op ? summary.run : null;
+  const wordsOf = (m: Mistake | RunCheck) => (byRun ? RUN_CHECKS[m] : MODEL[m as Mistake]);
   const rule = pick?.kind === "rule" && !multi ? summary.checks.find((c) => c.id === pick.id) : undefined;
-  const titleOf = (p: Pick) => (p.kind === "rule" ? (summary.checks.find((c) => c.id === p.id)?.title ?? p.id) : MODEL[p.mistake].title);
+  const titleOf = (p: Pick) => (p.kind === "rule" ? (summary.checks.find((c) => c.id === p.id)?.title ?? p.id) : wordsOf(p.mistake).title);
   const titles: Record<string, string> = Object.fromEntries(picks.map((p) => [pickKey(p), titleOf(p)]));
   const title = picks.map(titleOf).join(" + ");
   // several checks: the images more than one found are listed once (100 + 100 with 20 in both: 180)
-  const countOf = (p: Pick) => (p.kind === "rule" ? (summary.checks.find((c) => c.id === p.id)?.images ?? 0) : (evaluation?.[p.mistake] ?? 0));
+  const countOf = (p: Pick) => (p.kind === "rule" ? (summary.checks.find((c) => c.id === p.id)?.images ?? 0) : ran ? ran.checks[p.mistake].images : (evaluation?.[p.mistake as Mistake] ?? 0));
   // what someone judged right for the check in view: listed apart
-  const letBeCount = multi ? 0 : rule ? rule.let_be : pick?.kind === "model" && evaluation ? evaluation[`${pick.mistake}_let_be`] : 0;
+  const letBeCount = multi ? 0 : rule ? rule.let_be : pick?.kind !== "model" ? 0 : ran ? ran.checks[pick.mistake].let_be : evaluation ? evaluation[`${pick.mistake as Mistake}_let_be`] : 0;
   const total = items?.total ?? 0;
   const overlap = multi && !narrowed && items ? Math.max(0, picks.reduce((n, p) => n + countOf(p), 0) - total) : 0;
   const pages = Math.max(1, Math.ceil(total / pageSize));
@@ -789,13 +867,53 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
       </button>
     );
   };
+  /** A card of the 오토라벨 run that is the basis. */
+  const runCard = (c: RunCheck) => {
+    const count = ran && !ran.judging ? ran.checks[c].images : null;
+    return (
+      <button
+        key={c}
+        className={`check-card model-check ${isPicked({ kind: "model", mistake: c }) ? "active" : ""} ${count ? "" : "zero"}`}
+        onClick={(e) => choose({ kind: "model", mistake: c }, e)}
+        title={RUN_CHECKS[c].hint}
+      >
+        <span className="check-count">{count != null ? count.toLocaleString() : "…"}</span>
+        <span className="check-body">
+          <span className="check-title">{RUN_CHECKS[c].title}</span>
+          <span className="muted small">{RUN_CHECKS[c].hint}</span>
+          <span className="check-meta">
+            <span className="tag model-tag">오토라벨</span>
+          </span>
+        </span>
+      </button>
+    );
+  };
+  const groupCards = (g: Rule["group"]) =>
+    byRun
+      ? (["extra", "reclass", "missed", "shifted", "boxes"] as RunCheck[]).filter((c) => (c === "boxes" ? "boxes" : MODEL[c as Mistake].group) === g).map(runCard)
+      : (Object.keys(MODEL) as Mistake[]).filter((m) => MODEL[m].group === g).map(modelCard);
   // Every group's cards share rows: the columns are as tall as each other and their cards line up.
   const slots = Math.max(
-    ...GROUPS.map((g) => summary.checks.filter((c) => c.group === g.id).length + Object.values(MODEL).filter((m) => m.group === g.id).length),
+    ...GROUPS.map((g) => summary.checks.filter((c) => c.group === g.id).length + groupCards(g.id).length),
   );
+
+  const again = () => {
+    void refresh();
+    void refreshItems();
+  };
 
   return (
     <>
+      {release.status === "draft" && summary.draft && (
+        <DraftTop
+          release={release}
+          draft={summary.draft}
+          onDone={() => {
+            void refreshRelease();
+            again();
+          }}
+        />
+      )}
       <p className="muted small">
         {release.dataset.name} {release.status === "draft" ? "작업 중" : release.version} · 이미지 {(release.stats.items ?? 0).toLocaleString()}장 ·
         검사 {timeAgo(summary.computed_at)}
@@ -811,20 +929,27 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
       <section className="card model-basis">
         <div className="model-basis-head">
           <span className="eyebrow">모델 기준</span>
-          {summary.evaluations.length > 1 && (
-            <select
-              value={op}
-              onChange={(e) => {
-                setOp(e.target.value);
-                setConfs(({ missed, shifted }) => ({ ...(missed != null && { missed }), ...(shifted != null && { shifted }) })); // a score means another thing to another model
-              }}
-              aria-label="기준으로 쓸 모델 평가"
-            >
-              {summary.evaluations.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.model ? `${e.model.name} v${e.model.version}` : "모델"} · {e.release?.version} {e.split} · {e.created_at.slice(0, 10)}
-                </option>
-              ))}
+          {summary.evaluations.length + summary.runs.length > 1 && (
+            <select value={op} onChange={(e) => goBy(e.target.value, summary.runs.some((r) => r.id === e.target.value))} aria-label="기준으로 쓸 모델 평가나 오토라벨">
+              {summary.evaluations.length > 0 && (
+                <optgroup label="모델 평가">
+                  {summary.evaluations.map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.model ? `${e.model.name} v${e.model.version}` : "모델"} · {e.release?.version} {e.split} · {e.created_at.slice(0, 10)}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {summary.runs.length > 0 && (
+                <optgroup label="오토라벨">
+                  {summary.runs.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name || r.models.join(", ")} · {whenAt(r.created_at)}
+                      {r.in_draft ? " · 작업 중에 넣음" : ""}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
           )}
           <span className="spacer" />
@@ -832,7 +957,48 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
             <Icon name="box" size={13} /> {summary.evaluations.length ? "다른 모델로 검사" : "모델로 검사하기"}
           </button>
         </div>
-        {evaluation ? (
+        {byRun ? (
+          <>
+            {run && (
+              <div className="model-basis-line">
+                <strong className="ellipsis">{run.models.join(", ") || run.name}</strong>
+                <span className="muted small">
+                  {run.name && run.models.length > 0 && `${run.name} · `}이미지 {run.images.toLocaleString()}장에 돌림 · {timeAgo(run.created_at)}
+                  {run.by && ` · ${run.by}`}
+                  {run.kind === "engine" && (
+                    <>
+                      {" "}
+                      · <a href={`#/autolabel/run/${run.id}`}>오토라벨 기록</a>
+                    </>
+                  )}
+                </span>
+              </div>
+            )}
+            <div className="model-basis-line run-basis">
+              <button className={`chip ${onlyRun ? "active" : ""}`} aria-pressed={onlyRun} onClick={() => setOnlyRun(!onlyRun)} title="이 오토라벨이 라벨을 달았거나 찾은 것이 있는 이미지만 셉니다. 규칙 검사도 그 이미지에서만 셉니다">
+                {onlyRun && <Icon name="check" size={12} />} 이번 오토라벨만 보기
+              </button>
+              <span className="small run-doubts">
+                <span className="muted">의심</span>
+                <span className="segmented" role="radiogroup" aria-label="얼마나 의심스러운 것부터 셀지">
+                  {DOUBTS.map(([value, text, about]) => (
+                    <button key={value} type="button" className={doubt === value ? "active" : ""} aria-pressed={doubt === value} onClick={() => setDoubt(value)} title={about}>
+                      {text}
+                    </button>
+                  ))}
+                </span>
+              </span>
+            </div>
+            {ran?.judging && (
+              <div className="run-judging small">
+                <span className="muted num">
+                  지금 라벨과 맞춰 보는 중 {ran.judging.done.toLocaleString()} / {ran.judging.total.toLocaleString()}장. 끝나면 셉니다
+                </span>
+                <progress value={ran.judging.done} max={ran.judging.total || 1} />
+              </div>
+            )}
+          </>
+        ) : evaluation ? (
           <div className="model-basis-line">
             <ModelName model={evaluation.model} />
             <span className="muted small">
@@ -877,6 +1043,7 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
         {failed && <div className="error small">{failed}</div>}
         <CheckHistory releaseId={releaseId} nudge={summary} />
       </section>
+      {byRun && <div className="run-cards">{(["fresh", "unsure"] as RunCheck[]).map(runCard)}</div>}
       <div className="check-groups" style={{ gridTemplateRows: `auto repeat(${slots}, auto)` }}>
         {GROUPS.map((g) => (
           <section key={g.id} className="check-group" style={{ gridRow: `1 / span ${slots + 1}` }}>
@@ -902,7 +1069,7 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
                   card(c.id, c.title, c.hint, c.images, isPicked({ kind: "rule", id: c.id }), (e) => choose({ kind: "rule", id: c.id }, e))
                 ),
               )}
-            {(Object.keys(MODEL) as Mistake[]).filter((m) => MODEL[m].group === g.id).map(modelCard)}
+            {groupCards(g.id)}
           </section>
         ))}
       </div>
@@ -922,6 +1089,7 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
               {title}
               {showLetBe && " · 문제 없음으로 둔 것"} <span className="muted">{total.toLocaleString()}장{narrowed ? " (거른 것)" : ""}</span>
               {overlap > 0 && <span className="muted small"> · 여러 검사에 함께 걸린 {overlap.toLocaleString()}장은 한 번만</span>}
+              {onlyRun && <span className="muted small"> · 이번 오토라벨만</span>}
               {picks.some((p) => p.kind === "model") && evaluation?.model && (
                 <span className="muted small model-of">
                   {" "}
@@ -1011,7 +1179,7 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
                 <span className="thumb-name" title={item.file_name}>
                   {item.file_name}
                 </span>
-                <Found item={item} pick={pick} titles={multi ? titles : null} />
+                <Found item={item} pick={pick} words={pick.kind === "model" ? wordsOf(pick.mistake) : null} titles={multi ? titles : null} />
               </button>
             ))}
           </div>
@@ -1030,7 +1198,9 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
           colorOf={colorOf}
           classes={classes}
           task={task}
-          checkOp={picks.some((p) => p.kind === "model") ? op : undefined}
+          checkOp={picks.some((p) => p.kind === "model") && run?.kind !== "engine" ? op : undefined}
+          atHand={run?.kind !== "engine" ? op || undefined : undefined}
+          run={run && (onlyRun || picks.some((p) => p.kind === "model")) ? runBasis(run, picks, doubt) : undefined}
           qaTitle={title}
           qaCheck={multi ? undefined : pick?.kind === "rule" ? pick.id : pick?.mistake}
           qaTitles={titles}
@@ -1118,11 +1288,11 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
           filter={{
             ...Object.fromEntries(Object.entries(filter).map(([k, v]) => [k, k === "split" && v === "none" ? "" : v])),
             ...(multi
-              ? { picks: picks.map(pickKey), ...(picks.some((p) => p.kind === "model") ? { suspect: op } : {}) }
+              ? { picks: picks.map(pickKey), ...(onlyRun || picks.some((p) => p.kind === "model") ? { suspect: op } : {}) }
               : pick.kind === "rule"
-                ? { check: pick.id }
+                ? { check: pick.id, ...(onlyRun ? { suspect: op } : {}) }
                 : { suspect: op, mistake: pick.mistake }),
-            ...Object.fromEntries(new URLSearchParams(limitQuery)), // at the thresholds set here, as the list
+            ...Object.fromEntries([...new URLSearchParams(limitQuery)].filter(([k]) => k !== "basis")), // at the thresholds set here, as the list
           }}
           filtered={total}
           describe={title}
@@ -1130,6 +1300,55 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
         />
       )}
     </>
+  );
+}
+
+const runBasis = (run: RunChoice, picks: Pick[], doubt: number): RunBasis => ({
+  id: run.id,
+  name: run.name || run.models.join(", "),
+  picks: picks.flatMap((p) => (p.kind === "model" ? [p.mistake as RunCheck] : [])),
+  least: Object.fromEntries(RUN_ORDER.map((c) => [c, doubt])),
+});
+
+/** At the top of the work in progress: what it changed, what nobody has looked at yet, and making it a version. */
+function DraftTop({ release, draft, onDone }: { release: ReleaseInfo; draft: { edited: number; left: number }; onDone: () => void }) {
+  const [confirming, setConfirming] = useState(false);
+  const added = release.draft?.added_classes ?? [];
+  const changed = draft.edited > 0 || added.length > 0;
+  return (
+    <div className="card draft-top">
+      <span>
+        <strong>작업 중</strong>{" "}
+        {changed ? (
+          <>
+            · 바뀐 이미지 <strong className="num">{draft.edited.toLocaleString()}</strong>장{added.length > 0 && ` · 더한 클래스 ${added.join(", ")}`}
+            {draft.left > 0 ? (
+              <span title="오토라벨이 넣은 라벨이나 애매한 박스가 있고, 아직 아무도 보지 않은 이미지입니다. 다 보지 않아도 확정할 수 있습니다">
+                {" "}
+                · 확인할 것 <strong className="num">{draft.left.toLocaleString()}</strong>장
+              </span>
+            ) : null}
+          </>
+        ) : (
+          <span className="muted">· 바뀐 이미지가 없습니다</span>
+        )}
+      </span>
+      {changed && (
+        <button className="primary" onClick={() => setConfirming(true)}>
+          버전으로 확정
+        </button>
+      )}
+      {confirming && release.draft && (
+        <ConfirmDraft
+          release={release}
+          onClose={() => setConfirming(false)}
+          onDone={() => {
+            setConfirming(false);
+            onDone();
+          }}
+        />
+      )}
+    </div>
   );
 }
 
@@ -1145,7 +1364,7 @@ function marksOf(item: ItemPage["items"][number]) {
 
 /** One line under a thumbnail: how many the check found there, and the most telling thing about them. The whole of it is
  * a hover away; which ones they are shows on the picture. */
-function Found({ item, pick, titles }: { item: ItemPage["items"][number]; pick: Pick; titles: Record<string, string> | null }) {
+function Found({ item, pick, words, titles }: { item: ItemPage["items"][number]; pick: Pick; words: { short: string } | null; titles: Record<string, string> | null }) {
   if (titles) {
     const keys = Object.keys(item.qa_by ?? {});
     return (
@@ -1162,13 +1381,13 @@ function Found({ item, pick, titles }: { item: ItemPage["items"][number]; pick: 
         <span className="cut">{f.note}</span>
       </span>
     );
-  const n = (pick.mistake === "extra" ? f.predicted?.length : f.boxes.length) ?? 0;
+  const n = f.boxes.length + (f.ious ? 0 : (f.predicted?.length ?? 0));
   const least = f.ious?.length ? `${Math.round(Math.min(...f.ious) * 100)}%만 겹침` : "";
   const detail = pick.mistake === "shifted" ? least : pick.mistake === "missed" ? "" : f.note;
   return (
     <span className="thumb-meta thumb-found" title={f.note}>
       <span>
-        {MODEL[pick.mistake].short} <strong>{n}</strong>
+        {words?.short} <strong>{n}</strong>
       </span>
       {detail && <span className="muted cut">{detail}</span>}
     </span>

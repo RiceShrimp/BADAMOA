@@ -31,6 +31,7 @@ from . import (  # these import this module too: each uses the other only when c
     checks,
     division,
     drafts,
+    findings,
     frames,
     hub_storage,
     image_infos,
@@ -1892,10 +1893,14 @@ def list_items(
     page: bool = True,
     hidden: str = "",
     versus: str = "",
+    least: dict[str, float] | None = None,
+    only_run: bool = False,
 ) -> dict[str, Any]:
     """A page of a release's items. ``versus``: another version's id: only the images that differ from it, ``changed``
     that way (``version_diff.picked``; ``in``: images the other one has not), each with how many of its labels.
-    ``hidden``: ``yes`` (only images with places to hide) or ``no``.
+    ``suspect`` may be an 오토라벨 run instead of an evaluation (``findings``): then ``mistake`` is one of
+    ``findings.CHECKS`` and ``least`` how doubtful, by check; ``only_run``: with it, only images the run put labels
+    into or has something to say of. ``hidden``: ``yes`` (only images with places to hide) or ``no``.
     ``ids``: only these, in this order (이미지 탐색's results, opened one by one).
     ``page=False``: the whole list instead, as ``{"query": …}`` (a select of ``ReleaseItem, Item`` in the list's
     order), for a list file (``item_lists``).
@@ -1933,11 +1938,22 @@ def list_items(
         query = query.where(ReleaseItem.item_id.in_(version_diff.picked(db, release, other, changed)))
     limit = max(1, min(limit, MAX_PAGE))
     order = [ReleaseItem.item_id]
+    run = findings.basis(db, release, suspect) if suspect and findings.is_run(db, suspect) else None
+    floor = least or {}
+    if run is not None:
+        findings.ready(db, release, run)
+        if only_run:
+            query = query.where(findings.touched(run.id))
     if ids:
         wanted = list(dict.fromkeys(int(i) for i in ids))[:MAX_IDS]
         query = query.where(ReleaseItem.item_id.in_(wanted))
         order = [case({item_id: n for n, item_id in enumerate(wanted)}, value=ReleaseItem.item_id), ReleaseItem.item_id]
-    if suspect:
+    if run is not None and mistake:
+        if mistake not in findings.CHECKS:
+            raise ServiceError(400, f"mistake는 {', '.join(findings.CHECKS)} 중 하나여야 합니다.")
+        query = query.where(findings.over(run.id, mistake, floor.get(mistake, 0.0)))
+        order = [findings.order_of(run.id, mistake).desc(), ReleaseItem.item_id]
+    elif suspect and run is None:
         op = checks.check_of(db, release, suspect)
         query = query.join(
             ItemPrediction, and_(ItemPrediction.op_id == op.id, ItemPrediction.item_id == ReleaseItem.item_id)
@@ -1950,7 +1966,7 @@ def list_items(
     of_class: dict[int, list[int]] = {}
     chosen = parse_picks(picks or [])
     if chosen:
-        found_by, hits = picks_condition(db, release, chosen, suspect, counting, at, picked, let_be)
+        found_by, hits = picks_condition(db, release, chosen, suspect, counting, at, picked, let_be, run, floor)
         query = query.where(found_by)
         order = [hits.desc(), ReleaseItem.item_id]
     elif check:
@@ -1967,13 +1983,16 @@ def list_items(
         if picked:
             of_class = qa.of_classes(db, release.id, check, picked, at)
             query = query.where(ReleaseItem.item_id.in_(list(of_class)))
+    elif picked and run is not None and mistake:
+        found_of = findings.of_classes(db, release, run.id, mistake, picked, floor.get(mistake, 0.0))
+        query = query.where(ReleaseItem.item_id.in_(found_of))
     elif picked and suspect and mistake in checks.MISTAKES:
         found_of = checks.mistakes_of_classes(db, release, suspect, mistake, picked, counting)
         query = query.where(ReleaseItem.item_id.in_(list(found_of)))
     elif picked:
         holding = select(RevisionClass.revision_id).where(RevisionClass.class_id.in_(picked))
         query = query.where(ReleaseItem.revision_id.in_(holding))
-    judged = "" if chosen else check or (mistake if suspect and mistake in checks.MISTAKES else "")  # whose 문제 없음
+    judged = "" if chosen else check or (mistake if suspect and mistake in findings.CHECKS else "")  # whose 문제 없음
     if judged:
         kept = checks.let_be(judged, ReleaseItem.item_id, ReleaseItem.revision_id)
         query = query.where(kept if let_be else ~kept)
@@ -1991,7 +2010,7 @@ def list_items(
     # an evaluation's findings on each image, at the thresholds asked for, against this version's labels
     mistakes = (
         checks.page_counts(db, release, suspect, [item.id for _, item in rows], counting or checks.rule())
-        if suspect and rows
+        if suspect and run is None and rows
         else {}
     )
     fixed = drafts.edited_ids(db, draft, [item.id for _, item in rows]) if draft is not None and rows else set()
@@ -2007,6 +2026,8 @@ def list_items(
             if picked:  # only the labels of the chosen classes are marked
                 mine = qa.of_classes(db, release.id, key, picked, at)
                 marks = {i: {**m, "boxes": mine.get(i, [])} for i, m in marks.items() if i in mine}
+        elif run is not None:
+            marks = findings.flagged(db, release, run.id, key, ids, floor.get(key, 0.0), picked)
         else:
             marks = checks.flagged(db, release, suspect, key, ids, counting)
         found_each[f"{kind}:{key}"] = marks
@@ -2014,6 +2035,9 @@ def list_items(
         found = {}
     elif check:
         found = qa.flagged(db, release.id, check, [item.id for _, item in rows], at)
+    elif run is not None and mistake:
+        shown_items = [item.id for _, item in rows]
+        found = findings.flagged(db, release, run.id, mistake, shown_items, floor.get(mistake, 0.0), picked)
     elif suspect and mistake in checks.MISTAKES:  # the labels a model check is on, framed as a rule check's
         found = checks.flagged(db, release, suspect, mistake, [item.id for _, item in rows], counting)
     else:
@@ -2085,11 +2109,11 @@ def list_items(
 
 def parse_picks(picks: list[str]) -> list[tuple[str, str]]:
     """검수's checks picked together: ``rule:<check>`` (a label check) or ``model:<mistake>`` (extra, reclass, missed,
-    shifted)."""
+    shifted; of an 오토라벨 run also boxes, fresh, unsure)."""
     out: list[tuple[str, str]] = []
     for text in picks:
         kind, _, key = text.strip().partition(":")
-        if (kind == "rule" and key in qa.CHECKS) or (kind == "model" and key in checks.MISTAKES):
+        if (kind == "rule" and key in qa.CHECKS) or (kind == "model" and key in findings.CHECKS):
             if (kind, key) not in out:
                 out.append((kind, key))
         elif text.strip():
@@ -2106,12 +2130,19 @@ def picks_condition(
     at: dict[str, float] | None,
     classes: set[int],
     let_be: bool = False,
+    run: findings.Run | None = None,
+    least: dict[str, float] | None = None,
 ) -> tuple[Any, Any]:
     """SQL over ``ReleaseItem``: an image any of these checks found (what someone judged right for that check left
     out, or with ``let_be`` only that), and how many of them found it (to list those first). A model's check is the
-    evaluation ``suspect``'s at ``counting``; a box check at ``at``; ``classes``: only findings of these classes."""
+    evaluation ``suspect``'s at ``counting``, or the 오토라벨 ``run``'s at ``least``; a box check at ``at``; ``classes``:
+    only findings of these classes."""
     counting = counting or checks.rule()
-    op = checks.check_of(db, release, suspect) if any(kind == "model" for kind, _ in chosen) else None
+    by_model = any(kind == "model" for kind, _ in chosen)
+    op = checks.check_of(db, release, suspect) if by_model and run is None else None
+    own = [key for kind, key in chosen if kind == "model" and key not in checks.MISTAKES]
+    if own and run is None:
+        raise ServiceError(400, f"{', '.join(own)}은(는) 오토라벨을 기준으로 볼 때만 있습니다.")
     if any(kind == "rule" for kind, _ in chosen):
         qa.run(db, release)
     each = []
@@ -2125,6 +2156,12 @@ def picks_condition(
                 )
             if classes:
                 found = and_(found, ReleaseItem.item_id.in_(list(qa.of_classes(db, release.id, key, classes, at))))
+        elif run is not None:
+            floor = (least or {}).get(key, 0.0)
+            found = findings.over(run.id, key, floor)
+            if classes:
+                mine = findings.of_classes(db, release, run.id, key, classes, floor)
+                found = and_(found, ReleaseItem.item_id.in_(mine))
         else:
             assert op is not None
             found = ReleaseItem.item_id.in_(
