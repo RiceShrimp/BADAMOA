@@ -460,6 +460,8 @@ export interface ItemDetail {
   project_id?: string;
   embedded?: boolean; // it has a vector: 이미지 탐색 can look for similar images
   edit: ItemEdit;
+  /** Looked at against another version (``versus``): its labels of the image, in this version's classes. */
+  versus?: (Pick<Revision, "boxes" | "hidden"> & { release_id: string; version: string; revision_id: number; gone_classes: LabelClass[] }) | null;
   revisions: Revision[];
   releases: { id: string; dataset: string; version: string; split: string; rev: number | null; current: boolean; draft: boolean }[];
 }
@@ -479,7 +481,9 @@ export interface ItemEdit {
 
 export type ChangeKind = "added" | "removed" | "moved" | "reclassed";
 export type ChangeCounts = Record<ChangeKind, number>;
-export type ChangeFilter = ChangeKind | "hidden" | ""; // the grid's: a kind of change, places to hide, or any
+/** The grid's: a kind of change, places to hide, images only here (in), only in the other version (out), in another
+ * split, or any change of labels. */
+export type ChangeFilter = ChangeKind | "hidden" | "in" | "out" | "split" | "";
 
 /** What a work in progress changed against its base version, like a commit's summary. */
 export interface DraftChanges {
@@ -489,6 +493,9 @@ export interface DraftChanges {
   boxes: ChangeCounts; // labels
   images_by_kind: ChangeCounts; // images with at least one such change
   hidden: { added: number; removed: number; images: number }; // places to hide that came and went
+  /** Images only in the later version (in), only in the earlier one (out), and in another split. */
+  items?: { in: number; out: number; split: number };
+  classes?: { added: string[]; removed: string[] };
   class_changes: { from: string; to: string; count: number }[];
   states: { from: string; to: string; count: number }[];
   editors: { name: string; images: number }[];
@@ -548,6 +555,7 @@ export interface TrashInfo {
 }
 
 export interface CompareResult {
+  changes: DraftChanges; // as the work in progress's own
   release: { id: string; version: string; items: number; boxes: number; hidden: number };
   other: { id: string; version: string; items: number; boxes: number; hidden: number };
   hidden: { added: number; removed: number; images: number }; // places to hide, on the images in both

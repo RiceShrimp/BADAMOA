@@ -24,6 +24,7 @@ export interface FolderSurvey {
   partial: boolean; // it took too long to count all: at least this many
   info?: { images?: number; fields?: string[]; bad?: number; error?: string }; // its image_info.csv: cameras, sites …
   hidden?: { images?: number; places?: number; bad?: number; error?: string }; // its hidden.json: places to hide
+  gone?: boolean; // there is no such folder on the server
 }
 
 /** What a node measured of a folder's videos. */
@@ -103,7 +104,10 @@ export function useSurvey(nodeId: string, path: string, on: boolean): FolderSurv
     const timer = setTimeout(() => {
       api<FolderSurvey>(`/nodes/${nodeId}/videos?path=${encodeURIComponent(path.trim())}`)
         .then((f) => live && setFound(f))
-        .catch(() => undefined); // an older node, or a path still being typed: the import itself will say
+        .catch((e) => {
+          // said at once, not by an import that fails; anything else (an older node, one that is away) the import says
+          if (live && /폴더가 아니거나 없습니다/.test(String(e?.message))) setFound({ path, videos: 0, bytes: 0, images: 0, partial: false, gone: true });
+        });
     }, 500);
     return () => {
       live = false;

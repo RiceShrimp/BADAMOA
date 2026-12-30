@@ -31,6 +31,7 @@ from . import (
     came_in,
     catalog,
     checks,
+    division,
     drafts,
     gpus,
     infer,
@@ -48,6 +49,7 @@ from . import (
     sweeps,
     tidy,
     training,
+    versions,
 )
 from .deps import Hub
 from .install import join_commands
@@ -403,7 +405,8 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
     @mcp.tool(title="릴리스 비교", annotations=READ_ONLY)
     @guarded
     def compare_releases(release_id: str, other_release_id: str, ctx: Context) -> dict[str, Any]:
-        """other_release_id에서 release_id로 가면서 바뀐 것: 추가·제거된 항목, 라벨이 바뀐 항목, 클래스별 박스 수 증감."""
+        """other_release_id에서 release_id로 가면서 바뀐 것: 추가·제거된 항목, 라벨이 바뀐 항목, 클래스별 박스 수 증감,
+        changes(더하고 지우고 옮기고 클래스를 바꾼 라벨 수). 어느 이미지인지는 list_release_items의 versus로 봅니다."""
         user_of(ctx)
         with hub.db.session() as db:
             return catalog.compare(db, release_id, other_release_id)
@@ -422,14 +425,16 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         group_by: str | None = None,
         classes: dict[str, str] | None = None,
         dry_run: bool = False,
+        divide: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """기존 릴리스의 항목으로 새 릴리스를 만듭니다. 이미지는 옮기지 않습니다. 화면에서는 릴리스를 "버전"이라고 부릅니다.
 
         sources: 담을 릴리스 id들(여러 개면 합침, 같은 항목은 앞의 것의 split · 라벨). 클래스 목록이 같아야 합니다.
         dataset: 비우면 첫 릴리스의 데이터셋에 새 버전으로. filter: {"split", "state", "class_id", "site", "camera",
         "q"} 중 일부 — 맞는 항목만(exclude=true면 맞는 항목을 뺀 나머지). split: {"train": 80, "val": 10, "test": 10}처럼
-        주면 다시 나눔(해시로 정해 같은 항목은 늘 같은 쪽). group_by: "camera" 또는 "site"면 같은 카메라 · 사이트는 같은
-        split으로, ""이면 이미지마다. 비우면 영상에서 뽑은 이미지는 영상째로("camera"), 나머지는 이미지마다.
+        주면 그 비율로 다시 나눔. group_by: "camera" · "site" · "folder"면 같은 카메라 · 사이트 · 폴더는 같은 split으로,
+        ""이면 이미지마다. 비우면 영상에서 뽑은 이미지는 영상째로("camera"), 나머지는 이미지마다. 묶음을 직접 고르거나
+        이미 나뉜 이미지는 두고 나머지만 나누려면 divide를 씁니다(look_at_division 참고).
         classes: {"원래 클래스 번호": "새 이름"} — 이름 바꾸기, 같은 새 이름이면 합치기, ""이면 빼기(분류는 그 클래스의
         이미지를 뺌). 라벨은 새 개정으로 기록되고 원래 릴리스는 그대로입니다. dry_run=true면 만들지 않고 split별 항목 수와
         클래스 수만 반환합니다.
@@ -447,6 +452,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
                 exclude=exclude,
                 split=split,
                 group_by=group_by,
+                divide=divide,
                 classes=classes,
                 dry_run=dry_run,
                 via="mcp",
@@ -606,6 +612,8 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         offset: int = 0,
         limit: int = 50,
         hidden: str = "",
+        versus: str = "",
+        changed: str = "",
         conf: float | None = None,
         reclass_conf: float | None = None,
         missed_iou: float | None = None,
@@ -619,7 +627,9 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         어긋난 것(놓친 라벨 + 라벨에 없는 예측)이 많은 순서로, 이미지마다 check {found, missed, extra}. 이미지 하나의 전체
         라벨과 고칠 수 있는지는 get_release_item으로 봅니다. check(또는 suspect + mistake)로 볼 때 "문제 없음"으로 둔
         이미지는 빠지고, let_be=true면 그것만 나옵니다. hidden: yes면 가릴 곳(학습에서 회색으로 칠할 자리)이 있는 이미지만,
-        no면 없는 이미지만. 이미지의 hidden이 그 자리입니다. mistake로 볼 때의 기준: conf(extra) · reclass_conf(reclass) ·
+        no면 없는 이미지만. 이미지의 hidden이 그 자리입니다. versus: 다른 버전의 id — 그 버전과 다른 이미지만(changed:
+        added · removed · moved · reclassed · hidden 라벨이 그렇게 바뀐 것, in 그 버전에 없는 이미지, split 나눔이 다른 것).
+        edited와 함께 쓰는 changed도 같습니다. mistake로 볼 때의 기준: conf(extra) · reclass_conf(reclass) ·
         missed_iou(missed) · box_iou(shifted), 안 주면 기본값. shifted의 qa에는 라벨 번호(boxes)마다 같은 물체의 예측
         박스(predicted)와 겹친 정도(ious), 한쪽이 다른 쪽 안에 있는지(inside: 1 예측이 라벨 안, 2 라벨이 예측 안)가
         있습니다. inside는 가려진 물체를 그리는 기준이 다른 것일 수 있고, box_inside=false면 빼고 봅니다.
@@ -629,7 +639,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
             return catalog.list_items(
                 db, hub.settings, release_id, split=split, state=state, class_id=class_id, q=q, edited=edited,
                 suspect=suspect, label_set=label_set, part=part, check=check, mistake=mistake, let_be=let_be,
-                offset=offset, limit=limit, hidden=hidden,
+                offset=offset, limit=limit, hidden=hidden, versus=versus, changed=changed,
                 counting=checks.rule(conf, None, reclass_conf, missed_iou, box_iou, box_inside),
             )
 
@@ -831,16 +841,66 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
 
     @mcp.tool(title="작업 중을 버전으로 확정", annotations=WRITE)
     @guarded
-    def confirm_draft(draft_id: str, version: str, ctx: Context, note: str = "") -> dict[str, Any]:
+    def confirm_draft(
+        draft_id: str, version: str, ctx: Context, note: str = "", divide: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         """데이터셋의 "작업 중"(고친 라벨)을 새 버전으로 확정합니다. 확정한 버전은 바뀌지 않고 학습에 쓸 수 있습니다.
 
         draft_id: 작업 중의 id(fix_labels가 반환한 release_id, 또는 get_release의 draft.id). note를 비우면 "이미지 N장의
         라벨을 고침"이 들어갑니다. 라벨링 묶음에서 확인이 끝나지 않은 이미지도 들어갑니다: 몇 장인지는 반환의 unapproved에
-        있고, 확정하기 전에는 get_release_review(draft_id)로 봅니다.
+        있고, 확정하기 전에는 get_release_review(draft_id)로 봅니다. divide를 주면 train · val · test도 함께 나눕니다
+        (look_at_division과 같은 값, 비우면 지금 그대로).
         """
         user = user_of(ctx)
         with hub.db.session() as db:
-            return drafts.confirm(db, user, draft_id, version, note, via="mcp")
+            return drafts.confirm(db, user, draft_id, version, note, via="mcp", divide=divide)
+
+    @mcp.tool(title="train · val · test로 나눠 보기", annotations=READ_ONLY)
+    @guarded
+    def look_at_division(release_id: str, ctx: Context, divide: dict[str, Any] | None = None) -> dict[str, Any]:
+        """버전이나 작업 중을 이렇게 나누면 어떻게 되는지 봅니다. 바꾸지는 않습니다. 실제로 나누려면 같은 divide를
+        confirm_draft나 create_release에 주세요.
+
+        divide: {"ratios": {"train": 80, "val": 10, "test": 10}, "by": "camera"(영상에서 뽑은 이미지면 영상) | "site" |
+        "folder" | ""(이미지마다), "groups": {"묶음 이름": "train" | "val" | "test" | ""}, "keep": true면 이미 나뉜 이미지는
+        두고 나머지만}. 비율과 직접 고른 묶음을 함께 쓸 수 있습니다. 비우면 지금 나뉜 모습과 고를 수 있는 묶음(kinds,
+        groups: 이미지 수와 라벨한 수)을 봅니다. 한 묶음은 둘로 나뉘지 않아 비율이 조금 다를 수 있습니다: shares가 실제
+        비율, notes가 알릴 것, held_out은 val이나 test였다가 train으로 가는 이미지 수입니다.
+        """
+        user_of(ctx)
+        with hub.db.session() as db:
+            return division.of_release(db, catalog.get_release(db, release_id), divide).view
+
+    @mcp.tool(title="데이터셋의 버전 이야기", annotations=READ_ONLY)
+    @guarded
+    def list_versions(dataset_id: str, ctx: Context) -> dict[str, Any]:
+        """데이터셋의 버전을 최신부터: 어떻게 생겼는지(how), 바로 앞 버전(before)과 비교해 바뀐 라벨과 이미지(changes, 아직
+        세지 않았으면 null — get_version_changes로 셈), 만든 사람과 때, 메모, 쓴 학습과 모델(used), 학습용으로 이미지만
+        모은 버전인지(for_training). 작업 중은 draft에 있습니다."""
+        user_of(ctx)
+        with hub.db.session() as db:
+            return versions.story(db, dataset_id)
+
+    @mcp.tool(title="버전에서 바뀐 것", annotations=READ_ONLY)
+    @guarded
+    def get_version_changes(release_id: str, ctx: Context) -> dict[str, Any]:
+        """버전이 앞 버전과 비교해 바꾼 것(작업 중이면 바탕 버전과): 더하고 지우고 옮기고 클래스를 바꾼 라벨 수, 들어오고
+        빠진 이미지, split이 바뀐 이미지. 다른 버전과 비교하려면 compare_releases를 쓰세요."""
+        user_of(ctx)
+        with hub.db.session() as db:
+            return versions.changes_of(db, catalog.get_release(db, release_id))
+
+    @mcp.tool(title="예전 버전에서 다시 시작", annotations=WRITE)
+    @guarded
+    def restart_from_version(
+        release_id: str, ctx: Context, version: str = "", note: str = "", dry_run: bool = False
+    ) -> dict[str, Any]:
+        """예전 버전과 이미지 · 라벨 · 클래스 · split이 똑같은 새 버전을 만들어 최신으로 삼습니다. 그 뒤로는 거기서 이어
+        갑니다. 다른 버전과 작업 중은 그대로 남습니다. version을 비우면 다음 번호. dry_run=true면 만들지 않고 최신 버전과
+        무엇이 다른지(changes), 작업 중(draft)을 새 버전으로 옮길 수 있는지(fits)를 봅니다."""
+        user = user_of(ctx)
+        with hub.db.session() as db:
+            return versions.going_on(db, user, release_id, version, note, dry_run, via="mcp")
 
     # ---- tools: training and models --------------------------------------------
 

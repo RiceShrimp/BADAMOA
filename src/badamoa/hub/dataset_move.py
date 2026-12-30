@@ -50,6 +50,8 @@ from .catalog_models import (
     Release,
     ReleaseItem,
     RevisionClass,
+    VersionDiff,
+    VersionDiffItem,
 )
 from .db import write_lock
 from .models import Job, User
@@ -494,6 +496,9 @@ def move(db: Session, user: User, dataset_id: str, project_id: str, name: str = 
     copied = sorted(set(shared) | set(known))
     item_map, rev_map = _copy_images(db, dataset, target.id, copied, known) if copied else ({}, {})
     if item_map:
+        for table in (VersionDiffItem, VersionDiff):  # they name the images that were copied: worked out again
+            db.execute(delete(table).where(table.after_id.in_(_releases(dataset))))
+            db.execute(delete(table).where(table.before_id.in_(_releases(dataset))))
         moved_rel = ReleaseItem.__table__
         _remap(db, moved_rel, moved_rel.c.release_id.in_(_releases(dataset)), item_map, rev_map)
         _remap(db, MixFix.__table__, MixFix.__table__.c.release_id.in_(_releases(dataset)), item_map, rev_map)

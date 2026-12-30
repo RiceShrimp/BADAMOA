@@ -58,7 +58,7 @@ def test_agent_runs_system_info_job(hub, node):
 def test_agent_reports_failure_with_logs(hub, node):
     job = hub.post("/api/jobs", json={"type": "debug.sleep", "params": {"seconds": 1, "fail": True}}).json()
     done = _wait(hub, job["id"])
-    assert done["status"] == "failed" and "종료 코드" in done["error"]
+    assert done["status"] == "failed" and "의도적 실패" in done["error"]  # why, not a number
     logs = "\n".join(line["text"] for line in hub.get(f"/api/jobs/{job['id']}/logs").json())
     assert "tick 1/1" in logs and "의도적 실패" in logs
 

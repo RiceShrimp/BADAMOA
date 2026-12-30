@@ -45,6 +45,10 @@ export interface ImportInfo {
   started_at: string | null;
   finished_at: string | null;
   error: string;
+  /** Started by whoever looks; a failed one of someone else's is not told. */
+  mine?: boolean;
+  /** It failed, and the same version came in since. */
+  again?: boolean;
   /** Asked to stop, its server not done yet: "stop" (what it read goes) or "pause" (it stays to go on from). */
   stopping?: "" | "stop" | "pause";
 }
@@ -210,7 +214,7 @@ export function ImportProgress({ info, compact = false }: { info: ImportInfo; co
     info.status === "queued"
       ? "차례를 기다리는 중"
       : info.status === "failed"
-        ? `실패${info.error ? ` — ${info.error}` : ""}`
+        ? `실패${info.error && compact ? ` — ${info.error}` : ""}`
         : info.status === "canceled"
           ? "중지함 · 남긴 것 없음"
           : info.status === "paused" && films
@@ -348,7 +352,10 @@ export function ImportTray() {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   // paused ones stay until gone on with or thrown away
-  const shown = all.filter((i) => i.status === "queued" || i.status === "running" || i.status === "paused" || !seen.includes(i.job_id));
+  const [looked, setLooked] = useState<string[]>([]); // failed ones being looked at: gone from the bar once closed
+  const shown = all.filter((i) =>
+    i.status === "failed" ? i.mine !== false && !i.again && (!seen.includes(i.job_id) || (open && looked.includes(i.job_id))) : i.status === "queued" || i.status === "running" || i.status === "paused" || !seen.includes(i.job_id),
+  );
   const running = shown.filter((i) => i.status === "queued" || i.status === "running");
   const failed = shown.filter((i) => i.status === "failed");
   const paused = shown.filter((i) => i.status === "paused");
@@ -382,7 +389,16 @@ export function ImportTray() {
         : `등록 중지 ${shown.length}`;
   return (
     <div className="import-tray" ref={box}>
-      <button className={`pill ${running.length ? "busy" : failed.length ? "bad" : "ok"}`} onClick={() => setOpen(!open)}>
+      <button
+        className={`pill ${running.length ? "busy" : failed.length ? "bad" : "ok"}`}
+        onClick={() => {
+          if (!open && failed.length) {
+            setLooked(failed.map((i) => i.job_id));
+            forget(failed.map((i) => i.job_id));
+          }
+          setOpen(!open);
+        }}
+      >
         {running.length > 0 ? <span className="spinner" /> : <Icon name="database" size={13} />}
         {label}
       </button>

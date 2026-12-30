@@ -643,9 +643,37 @@ def complete_job(db: Session, node: Node, job_id: str, req: CompleteRequest) -> 
         job.lost = ""
     job.status = req.status
     job.result = req.result
-    job.error = req.error
+    job.error = _why(db, job.id, req.error) if req.status == "failed" else req.error
     job.finished_at = utcnow()
     return job
+
+
+# "프로세스가 종료 코드 1로 끝났습니다.": true, and of no help to anyone
+_CODE = re.compile(r"종료 코드 (-?\d+)로 끝났습니다")
+_RAISED = re.compile(r"^(?:[A-Za-z_][\w.]*\.)?([A-Z]\w*(?:Error|Exception|Interrupt|Exhausted|NotFound\w*)): (.+)")
+_KILLED = "서버의 메모리가 모자라 운영체제가 작업을 멈춘 것 같습니다"
+WHY_LINES = 200  # of the end of a log looked through
+
+
+def _why(db: Session, job_id: str, error: str | None) -> str | None:
+    """Why a job failed in one line, when its node only gave the number its process ended with: what the process said
+    last of what went wrong. Its log has the rest."""
+    code = _CODE.search(error or "")
+    if code is None:
+        return error
+    lines = db.scalars(select(JobLog.text).where(JobLog.job_id == job_id).order_by(JobLog.seq.desc()).limit(WHY_LINES))
+    raised = ""
+    for line in lines:
+        line = line.strip()
+        if line.startswith("실패: ") and not _CODE.search(line):  # expected, and said as people say it
+            return line.removeprefix("실패: ")[:500]
+        if not raised and (found := _RAISED.match(line)):
+            raised = f"{found[1]}: {found[2]}"
+    # code of someone's own (a training, a module): its number stays, for whoever wrote it
+    tail = f" (종료 코드 {code[1]})"
+    if raised:
+        return raised[:460] + tail
+    return _KILLED + tail if code[1] in ("-9", "137") else error
 
 
 def get_job(db: Session, job_id: str) -> Job:

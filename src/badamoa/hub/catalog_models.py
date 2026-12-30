@@ -202,6 +202,12 @@ class Release(Base):
     # How a version put together by a rule was: which versions, how many of each, the seed and what came of it
     # (``mixes``); {} for any other
     recipe: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    # How it came to be, for the list of versions (``versions.how``): {"how": ["labels", "split", …], and what of it is
+    # not to be read elsewhere}; {} for one made before this was kept, until the list is asked for
+    made: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    # What its images were divided into train · val · test by (``division``): {"by", "ratios", "hand"}, or {"left": true}
+    # when someone was asked and left them undivided; {}: nobody divided it here
+    division: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     # 검수 when a work in progress became this version: problems before and after, what was fixed or let be
     review: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     batch_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
@@ -230,6 +236,35 @@ class ReleaseItem(Base):
     # The imported folder had no label file for it: nobody said it is background, or to be labelled (``came_in``).
     # Of the version the import made only; versions made from it do not carry it
     no_label: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class VersionDiff(Base):
+    """What changed from one version to another (``version_diff``), worked out once: versions do not change. ``key``:
+    the fingerprints of the two it was worked out for."""
+
+    __tablename__ = "version_diffs"
+
+    before_id: Mapped[str] = mapped_column(ForeignKey("releases.id", ondelete="CASCADE"), primary_key=True)
+    after_id: Mapped[str] = mapped_column(ForeignKey("releases.id", ondelete="CASCADE"), primary_key=True, index=True)
+    key: Mapped[str] = mapped_column(String(140))
+    data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    made_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class VersionDiffItem(Base):
+    """An image in both versions whose labels changed: how many of its labels, by kind (only images with any)."""
+
+    __tablename__ = "version_diff_items"
+    __table_args__ = (Index("ix_version_diff_items_after", "after_id"), Index("ix_version_diff_items_item", "item_id"))
+
+    before_id: Mapped[str] = mapped_column(ForeignKey("releases.id", ondelete="CASCADE"), primary_key=True)
+    after_id: Mapped[str] = mapped_column(ForeignKey("releases.id", ondelete="CASCADE"), primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id", ondelete="CASCADE"), primary_key=True)
+    added: Mapped[int] = mapped_column(Integer, default=0)
+    removed: Mapped[int] = mapped_column(Integer, default=0)
+    moved: Mapped[int] = mapped_column(Integer, default=0)
+    reclassed: Mapped[int] = mapped_column(Integer, default=0)
+    hidden: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class ImportNote(Base):

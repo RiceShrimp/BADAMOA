@@ -13,6 +13,7 @@ import {
   stepHref,
   whenStarted,
 } from "./FollowUps";
+import type { Divide } from "./SplitPicker";
 import { LayoutSwitch, layoutClass, useCardLayout } from "./CardLayout";
 import { isDataServer } from "./Datasets";
 import { FolderBrowser, LAYOUT_NAME } from "./FolderBrowser";
@@ -896,8 +897,10 @@ function describe(s: Draft, steps: Draft[], index: number, data: ComposeData): s
     }
     case "mix":
       return `원래 데이터셋의 최신 버전에서 같은 규칙으로 ${version}`;
-    case "confirm":
-      return `작업 중을 새 버전으로 ${version}`;
+    case "confirm": {
+      const ratios = (c.divide as Divide | undefined)?.ratios;
+      return `작업 중을 새 버전으로 ${version}${ratios ? ` · ${["train", "val", "test"].map((s) => ratios[s] ?? 0).join("/")}으로 나눔` : ""}`;
+    }
     case "train": {
       const params = (c.params ?? {}) as Record<string, unknown>;
       const variant = params.model ? String(params.model).replace(/\.pt$/, "") : "";
@@ -1335,6 +1338,7 @@ function StepEditor({
             넘어갑니다.
           </p>
           {versionField}
+          <DivideFields value={c.divide as Divide | undefined} onChange={(divide) => set({ divide })} />
           <label>
             메모
             <textarea
@@ -1950,5 +1954,48 @@ function StepCard({ step: s, measured }: { step: PipelineStepView; measured: str
         {links.length > 0 && <div className="pl-tl-links small">{links}</div>}
       </div>
     </li>
+  );
+}
+
+/** 버전 확정: train · val · test as well, by a ratio; images that have a split stay in it from one run to the next. */
+function DivideFields({ value, onChange }: { value?: Divide; onChange: (divide: Divide | undefined) => void }) {
+  const ratios = value?.ratios;
+  return (
+    <>
+      <label>
+        train · val · test
+        <select value={ratios ? "ratio" : ""} onChange={(e) => onChange(e.target.value ? { ratios: { train: 80, val: 10, test: 10 }, keep: true } : undefined)}>
+          <option value="">그대로 두기</option>
+          <option value="ratio">비율로 나누기</option>
+        </select>
+      </label>
+      {ratios && (
+        <>
+          <div className="form-row">
+            {(["train", "val", "test"] as const).map((name) => (
+              <label key={name}>
+                {name} %
+                <input type="number" min={0} max={100} value={ratios[name] ?? 0} onChange={(e) => onChange({ ...value, ratios: { ...ratios, [name]: Math.max(0, Number(e.target.value)) } })} />
+              </label>
+            ))}
+            <label>
+              묶어서 나누기
+              <select value={value?.by ?? "auto"} onChange={(e) => onChange({ ...value, by: e.target.value === "auto" ? undefined : e.target.value })}>
+                <option value="auto">자동 (영상에서 뽑았으면 영상째)</option>
+                <option value="camera">카메라 · 영상째</option>
+                <option value="site">사이트째</option>
+                <option value="folder">폴더째</option>
+                <option value="">이미지마다</option>
+              </select>
+            </label>
+          </div>
+          <label className="check inline-check">
+            <input type="checkbox" checked={value?.keep ?? false} onChange={(e) => onChange({ ...value, keep: e.target.checked })} />
+            이미 나뉜 이미지는 두고 미분할 이미지만 나누기
+          </label>
+          <p className="muted small">고친 이미지가 없어도 나눌 이미지가 있으면 새 버전을 만듭니다.</p>
+        </>
+      )}
+    </>
   );
 }
