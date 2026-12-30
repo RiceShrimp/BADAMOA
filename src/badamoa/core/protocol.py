@@ -116,6 +116,15 @@ class ImportBegin(BaseModel):
     hidden: dict[str, Any] | None = None
     # the same of the folder's list of cameras, sites … (``core.image_info``; None: no list)
     info: dict[str, Any] | None = None
+    # labels nobody could read, class numbers out of the list, folders named twice … (``core.import_notes``: counts and
+    # words; the files come after, by ``ImportNotes``). None: a node that does not know of them (before 0.130)
+    told: dict[str, Any] | None = None
+
+
+class ImportNotes(BaseModel):
+    """Files an import tells of, a page at a time: [kind (``import_notes.KINDS``), path in the folder, what is wrong]."""
+
+    rows: list[list[str]] = Field(max_length=5000)
 
 
 class ImportItem(BaseModel):
@@ -137,6 +146,9 @@ class ImportItem(BaseModel):
     # what the folder's list says of the image (``core.image_info``): camera, site, taken_at, label_source, frame_ms
     info: dict[str, Any] | None = None
     mtime_ns: int = 0  # the file's modification time (0: not known), to know it unchanged on a later import
+    # "none": the folder has no label file for it (what it is was decided by the import's rule); "unread": it has one
+    # and nothing in it could be read. "": anything else, or a node that does not say
+    label_file: Literal["", "none", "unread"] = ""
 
 
 class ImportSame(BaseModel):
@@ -149,6 +161,7 @@ class ImportSame(BaseModel):
 class ImportChunk(BaseModel):
     items: list[ImportItem]
     skipped: int = 0  # files in this stretch that were not readable images
+    broken: list[list[str]] = Field(default_factory=list)  # which those are: [path in the folder, why]
     videos: list[int] | None = None  # of a folder of videos: how many are done, of how many
 
 

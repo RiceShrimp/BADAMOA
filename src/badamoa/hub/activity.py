@@ -66,6 +66,7 @@ SENTENCES: dict[str, tuple[str, str]] = {
     "release.create": ("버전을 만들었습니다", "release"),
     "release.mix": ("데이터를 섞어 버전을 만들었습니다", "release"),
     "release.rename": ("버전 이름을 바꿨습니다", "release_renamed"),
+    "release.no_label": ("라벨 파일이 없던 이미지를 배경 · 라벨할 이미지로 정했습니다", "release"),
     "release.info": ("이미지 정보 표를 넣었습니다", "release"),
     "release.delete": ("버전을 휴지통으로 옮겼습니다", "release"),
     "release.restore": ("버전을 되살렸습니다", "release"),

@@ -314,7 +314,8 @@ def test_import_then_send_and_the_labeling_loop_on_its_own_versions(hub, release
          {"kind": "sync", "config": {"node_id": hub.node_id}}],
     )  # fmt: skip
     assert imported["status"] == "succeeded", imported
-    assert imported["steps"][0]["message"] == "v2 · 이미지 10장" and imported["steps"][0]["made_release"]["version"] == "v2"
+    assert imported["steps"][0]["message"] == "v2 · 이미지 10장 · 라벨 있음 8 · 배경 2(라벨 파일 없음 1)"
+    assert imported["steps"][0]["made_release"]["version"] == "v2" and imported["steps"][0]["came_in"]["lines"] == []
     assert imported["steps"][1]["message"] == "이미 그 서버에 있음"
 
     # ---- 오토라벨 → 라벨링 → 버전 확정 on a dataset nobody labelled, by the model holding SOTA

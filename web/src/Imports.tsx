@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { type CameInSaid, CameInShort } from "./CameIn";
 import type { HiddenListed, InfoListed } from "./catalogTypes";
 import { HiddenProblems, hiddenWords } from "./HiddenList";
 import { InfoProblems } from "./ImageInfo";
@@ -35,6 +36,8 @@ export interface ImportInfo {
   hidden?: HiddenListed | null;
   /** Ended: what the folder's list of cameras, sites … gave, and what of it did not fit. */
   info?: InfoListed | null;
+  /** Ended: label states and splits, and what could not be read. */
+  came_in?: CameInSaid | null;
   step_started_at: string | null;
   /** Of the images read and sent so far. */
   bytes: number;
@@ -217,7 +220,7 @@ export function ImportProgress({ info, compact = false }: { info: ImportInfo; co
           : info.status === "done" && info.video
             ? `완료 · 영상 ${info.video.done.toLocaleString()}개에서 이미지 ${info.total.toLocaleString()}장${info.video.left_out ? ` · 뺀 영상 ${info.video.left_out.toLocaleString()}개` : ""}`
           : info.status === "done"
-            ? `완료 · ${info.total.toLocaleString()}장${info.skipped ? ` (읽지 못한 파일 ${info.skipped}개 건너뜀)` : ""}${hiddenWords(info.hidden) ? ` · ${hiddenWords(info.hidden)}` : ""}`
+            ? `완료 · ${info.total.toLocaleString()}장${info.skipped && !info.came_in ? ` (읽지 못한 파일 ${info.skipped}개 건너뜀)` : ""}${hiddenWords(info.hidden) ? ` · ${hiddenWords(info.hidden)}` : ""}`
             : info.stopping === "pause"
               ? `일시정지하는 중… · ${info.done.toLocaleString()}장까지 등록한 것은 남깁니다`
               : info.stopping === "stop"
@@ -236,6 +239,7 @@ export function ImportProgress({ info, compact = false }: { info: ImportInfo; co
         {(info.status === "queued" || info.status === "running") && !info.stopping && <StopImport info={info} />}
         {info.status === "paused" && <PausedActions info={info} />}
       </div>
+      {info.status === "done" && compact && <CameInShort said={info.came_in} />}
       {info.status === "done" && <HiddenProblems said={info.hidden} />}
       {info.status === "done" && <InfoProblems said={info.info} />}
       {info.status === "done" && (info.video?.skipped?.length ?? 0) > 0 && (
