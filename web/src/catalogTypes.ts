@@ -221,6 +221,7 @@ export interface GridItem {
   qa?: { check: string } & Flagged;
   // several checks picked (검수): the same by each that found something here, by "rule:<check>" / "model:<mistake>"
   qa_by?: Record<string, Flagged>;
+  marks?: number[][]; // the labels those found, for the thumbnail: [class, cx, cy, w, h]
   let_be?: { note: string; by: string | null; at: string }; // judged right for the check in play ("문제 없음")
 }
 

@@ -968,6 +968,16 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
           )}
           <div className="review-grid-bar">
             <ReviewFilters release={release} filter={filter} onChange={setOne} onClear={() => setFilter({})} />
+            {items?.items.some((i) => marksOf(i)) && (
+              <span className="found-key muted small">
+                <i /> 걸린 것
+                {items.items.some((i) => marksOf(i)?.model.length) && (
+                  <>
+                    <i className="model" /> 모델이 본 박스
+                  </>
+                )}
+              </span>
+            )}
             {task !== "classify" && (
               <label className="check inline-check" title="썸네일에 라벨 박스를 그릴지">
                 <input type="checkbox" checked={showBoxes} onChange={(e) => setShowBoxes(e.target.checked)} />
@@ -989,40 +999,22 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
                       colorOf={colorOf}
                       task={task}
                       boxes={showBoxes}
+                      marks={marksOf(item)}
                     />
                   ) : (
                     <Icon name="images" size={22} />
+                  )}
+                  {item.fixed && release.status !== "draft" && (
+                    <span className="fixed-mark" title="작업 중에서 고친 이미지 (이 버전은 그대로)">
+                      <Icon name="edit" size={11} />
+                    </span>
                   )}
                   <span className="split-dot" style={{ background: SPLIT_COLOR[item.split] }} title={SPLIT_LABEL[item.split] ?? item.split} />
                 </span>
                 <span className="thumb-name" title={item.file_name}>
                   {item.file_name}
                 </span>
-                <span className="thumb-meta">
-                  {item.fixed && release.status !== "draft" && (
-                    <span className="tag fixed-tag" title="작업 중에서 고친 이미지 (이 버전은 그대로)">
-                      고침
-                    </span>
-                  )}
-                  {item.qa?.note && <span className="tag">{item.qa.note}</span>}
-                  {multi &&
-                    Object.keys(item.qa_by ?? {}).map((k) => (
-                      <span key={k} className="tag" title={item.qa_by?.[k]?.note}>
-                        {titles[k] ?? k}
-                      </span>
-                    ))}
-                  {item.check && !multi && pick.kind === "model" && (
-                    <span className="tag">
-                      {pick.mistake === "extra"
-                        ? `라벨에 없음 ${item.check.extra}`
-                        : pick.mistake === "reclass"
-                          ? `클래스 다름 ${item.check.reclass ?? 0}`
-                          : pick.mistake === "shifted"
-                            ? `박스 어긋남 ${item.check.shifted ?? 0}`
-                          : `못 찾음 ${item.check.missed}`}
-                    </span>
-                  )}
-                </span>
+                <Found item={item} pick={pick} titles={multi ? titles : null} />
               </button>
             ))}
           </div>
@@ -1141,6 +1133,48 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
         />
       )}
     </>
+  );
+}
+
+/** What the checks found on an image, for its thumbnail: labels, and the boxes a model drew. */
+function marksOf(item: ItemPage["items"][number]) {
+  const each = item.qa ? [item.qa] : Object.values(item.qa_by ?? {});
+  // with ``ious`` each of the model's boxes stands beside a label; without, it is what was found (no label there)
+  const model = each.filter((f) => f.ious).flatMap((f) => f.predicted ?? []);
+  const alone = each.filter((f) => !f.ious).flatMap((f) => f.predicted ?? []);
+  const found = [...(item.marks ?? []), ...alone];
+  return found.length ? { found, model } : undefined;
+}
+
+/** One line under a thumbnail: how many the check found there, and the most telling thing about them. The whole of it is
+ * a hover away; which ones they are shows on the picture. */
+function Found({ item, pick, titles }: { item: ItemPage["items"][number]; pick: Pick; titles: Record<string, string> | null }) {
+  if (titles) {
+    const keys = Object.keys(item.qa_by ?? {});
+    return (
+      <span className="thumb-meta thumb-found" title={keys.map((k) => `${titles[k] ?? k}: ${item.qa_by?.[k]?.note ?? ""}`).join("\n")}>
+        <span className="cut">{keys.map((k) => titles[k] ?? k).join(" · ")}</span>
+      </span>
+    );
+  }
+  const f = item.qa;
+  if (!f) return <span className="thumb-meta" />;
+  if (pick.kind === "rule")
+    return (
+      <span className="thumb-meta thumb-found" title={f.note}>
+        <span className="cut">{f.note}</span>
+      </span>
+    );
+  const n = (pick.mistake === "extra" ? f.predicted?.length : f.boxes.length) ?? 0;
+  const least = f.ious?.length ? `${Math.round(Math.min(...f.ious) * 100)}%만 겹침` : "";
+  const detail = pick.mistake === "shifted" ? least : pick.mistake === "missed" ? "" : f.note;
+  return (
+    <span className="thumb-meta thumb-found" title={f.note}>
+      <span>
+        {MODEL[pick.mistake].short} <strong>{n}</strong>
+      </span>
+      {detail && <span className="muted cut">{detail}</span>}
+    </span>
   );
 }
 

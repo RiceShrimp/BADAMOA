@@ -1924,6 +1924,14 @@ def list_items(
         revisions[rev.id] = rev.boxes or []
         if rev.hidden:
             covers[rev.id] = rev.hidden
+    # the labels the checks found on each image, to stand out on its thumbnail (which shows the first few labels only)
+    marks: dict[int, list[list[float]]] = {}
+    for member, item in rows:
+        each = [found[item.id]] if item.id in found else [m[item.id] for m in found_each.values() if item.id in m]
+        labels = revisions.get(member.revision_id, [])
+        hit = dict.fromkeys(i for one in each for i in one["boxes"] if 0 <= i < len(labels) and len(labels[i]) >= 5)
+        if hit:
+            marks[item.id] = [labels[i][:5] for i in list(hit)[:GRID_BOXES]]
     predicted: dict[int, dict[str, Any]] = {}
     if pred:  # one model run's predictions, laid over the thumbnails
         shown = checks.page_predictions(db, release, pred, [item.id for _, item in rows], GRID_BOXES)
@@ -1960,6 +1968,8 @@ def list_items(
                     if found_each
                     else {}
                 ),
+                # the flagged labels themselves, for the thumbnail
+                **({"marks": marks[item.id]} if item.id in marks else {}),
                 # judged right for the check in play ("문제 없음"): by whom, why
                 **({"let_be": kept_as[item.id]} if item.id in kept_as else {}),
                 # what the run asked for (``pred``) predicted for it: labels (light) and scores

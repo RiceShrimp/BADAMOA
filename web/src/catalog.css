@@ -217,6 +217,7 @@ button.mini {
   text-align: left;
   font-weight: 400;
   white-space: normal;
+  justify-content: flex-start; /* beside a card with more lines: the pictures stay level */
 }
 .thumb:hover:not(:disabled) {
   border-color: var(--accent);
@@ -245,10 +246,46 @@ button.mini {
 }
 .thumb-meta {
   display: flex;
+  flex-wrap: wrap; /* what does not fit goes to the next line: never over the card's edge */
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
+  min-width: 0;
   font-size: 12px;
   padding: 0 2px 2px;
+}
+.thumb-meta > .tag {
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* what the frames on 검수's thumbnails are */
+.found-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.found-key i {
+  width: 14px;
+  height: 10px;
+  border: 2px solid #ffd400;
+  border-radius: 2px;
+  outline: 1px solid rgb(0 0 0 / 0.45);
+}
+.found-key i.model {
+  margin-left: 6px;
+  border: 2px dashed #35d6ff;
+}
+/* 검수: one line, the end of a long one cut */
+.thumb-found {
+  flex-wrap: nowrap;
+  min-height: 18px;
+  white-space: nowrap;
+}
+.thumb-found .cut {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .thumb-meta .boxes {
   color: var(--ok);
@@ -1168,10 +1205,19 @@ select.active-select {
 .check-results {
   margin-top: 16px;
 }
+/* the title and what is done with the list, its buttons one height; the filters under them stand apart */
 .check-results-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.check-results-head > button:not(.link),
+.check-results-head > .list-download > button {
+  height: var(--control-h);
+  padding-top: 0;
+  padding-bottom: 0;
 }
 .check-results-head h2 {
   margin: 0;

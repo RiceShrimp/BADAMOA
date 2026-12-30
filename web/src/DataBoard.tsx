@@ -119,6 +119,7 @@ export function Shot({
   skeletonOf,
   predicted,
   minScore = 0,
+  marks,
 }: {
   shot: Shot;
   colorOf: (id: number) => string;
@@ -128,12 +129,16 @@ export function Shot({
   /** A model run's predictions over the thumbnail: white dashes on a dark edge (labels are solid). */
   predicted?: { labels: number[][]; scores: number[] };
   minScore?: number;
+  /** What 검수 found here, as the item view frames it: yellow, and the model's box of a label that is off dashed blue.
+   * The other labels step back. */
+  marks?: { found: number[][]; model?: number[][] };
 }) {
   const w = shot.width || 1;
   const h = shot.height || 1;
   const line = Math.max(w, h) / 140;
+  // with findings on it the whole picture shows: cropped to the cell, one at the edge would be out of sight
   return (
-    <svg className="shot" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <svg className="shot" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio={marks ? "xMidYMid meet" : "xMidYMid slice"} aria-hidden="true">
       <image href={shot.url} width={w} height={h} preserveAspectRatio="xMidYMid slice" />
       {shot.hidden && <Places places={shot.hidden} width={w} height={h} line={line} />}
       {boxes &&
@@ -143,7 +148,7 @@ export function Shot({
           const points = task === "pose" ? keypointsOf(b) : [];
           const outline = task === "segment" && b.length >= 11 ? b.slice(5) : [];
           return (
-            <g key={i}>
+            <g key={i} opacity={marks ? 0.45 : undefined}>
               {outline.length > 0 && (
                 <polygon
                   points={outline.map((v, n) => (n % 2 === 0 ? v * w : v * h)).join(" ")}
@@ -160,7 +165,7 @@ export function Shot({
                 height={b[4] * h}
                 fill="none"
                 stroke={color}
-                strokeWidth={outline.length || points.length ? line / 2 : line}
+                strokeWidth={outline.length || points.length || marks ? line / 2 : line}
                 strokeDasharray={outline.length || points.length ? `${line * 3} ${line * 2}` : undefined}
               />
               {(skeletonOf?.(b[0]) ?? []).map(([a, c], n) =>
@@ -192,7 +197,27 @@ export function Shot({
           </g>
         );
       })}
+      {marks && [
+        ...marks.found.map((b, i) => <Mark key={`m${i}`} box={b} width={w} height={h} line={line} />),
+        ...(marks.model ?? []).map((b, i) => <Mark key={`p${i}`} box={b} width={w} height={h} line={line} model />),
+      ]}
     </svg>
+  );
+}
+
+/** One finding on a thumbnail: just outside its box but within the picture, and never too small to be seen. */
+function Mark({ box: b, width: w, height: h, line, model = false }: { box: number[]; width: number; height: number; line: number; model?: boolean }) {
+  if (b.length < 5) return null;
+  const wide = Math.max(b[3] * w + line * 1.5, line * 7);
+  const tall = Math.max(b[4] * h + line * 1.5, line * 7);
+  const x = Math.min(Math.max(line, b[1] * w - wide / 2), w - line * 8);
+  const y = Math.min(Math.max(line, b[2] * h - tall / 2), h - line * 8);
+  const at = { x, y, width: Math.min(b[1] * w + wide / 2, w - line) - x, height: Math.min(b[2] * h + tall / 2, h - line) - y, fill: "none" };
+  return (
+    <g>
+      <rect {...at} stroke="rgb(0 0 0 / 0.6)" strokeWidth={line * 2} />
+      <rect {...at} stroke={model ? "#35d6ff" : "#ffd400"} strokeWidth={line * 1.2} strokeDasharray={model ? `${line * 3.5} ${line * 2}` : undefined} />
+    </g>
   );
 }
 

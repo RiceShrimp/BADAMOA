@@ -49,6 +49,7 @@ def test_rules_flag_duplicates_class_overlaps_tiny_huge_and_rare(hub, tmp_path):
         "note": "person 2개 겹침",
         "limit": 0.95,  # a screen that fixes labels judges them again by it
     }
+    assert [b[:3] for b in flagged["items"][0]["marks"]] == [[0, 0.5, 0.5], [0, 0.505, 0.5]]  # for its thumbnail
     rare = hub.get(f"/api/releases/{v1}/items", params={"check": "rare_class"}).json()["items"]
     assert [(i["file_name"], i["qa"]["note"]) for i in rare] == [("val_0000.jpg", "dog")]
     # 검수 narrows what a check found like the dataset screen: by split, by name, by label state

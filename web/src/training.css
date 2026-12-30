@@ -1538,8 +1538,12 @@ label.check {
   align-items: center;
   gap: 8px 14px;
 }
+.review-grid-bar {
+  margin-bottom: 12px;
+}
 .review-grid-bar .review-filters {
   flex: 1 1 auto;
+  margin: 0; /* the bar's own: what stands beside the filters is level with them */
 }
 
 /* the run screen's title: 이름 바꾸기 beside it, and the form in its place while renaming (RunName) */
