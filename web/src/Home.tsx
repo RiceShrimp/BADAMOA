@@ -53,7 +53,7 @@ interface StorageInfo {
   disk: number;
 }
 
-const n = (value?: number) => (value ?? 0).toLocaleString();
+const n = (value?: number) => value?.toLocaleString() ?? "–"; // a dash until it is counted: a 0 would be said wrongly
 
 const CLOSED = "badamoa.first-steps-closed"; // this browser's
 

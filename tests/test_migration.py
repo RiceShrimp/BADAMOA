@@ -165,3 +165,13 @@ def test_a_new_hubs_first_requests_agree_on_its_id(tmp_path):
     assert len(set(ids)) == 1
     with database.session() as db:
         assert migration.hub_id(db) == ids[0]
+
+
+def test_the_files_are_counted_on_a_pc_just_switched_on(tmp_path, monkeypatch):
+    """The clock counts from when the PC was switched on: in its first ten minutes "never counted" is not "just now"."""
+    (tmp_path / "kept").mkdir()
+    (tmp_path / "kept" / "file").write_bytes(b"12345")
+    monkeypatch.setattr(migration.time, "monotonic", lambda: 90.0)
+    assert migration._counted(tmp_path / "kept") == (5, 1)
+    (tmp_path / "kept" / "second").write_bytes(b"1")
+    assert migration._counted(tmp_path / "kept") == (5, 1)  # asked again soon: not walked again

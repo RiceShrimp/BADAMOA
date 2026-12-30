@@ -149,6 +149,9 @@ export function TidyDialog({
         <p>
           {fit ? `${level === "3" ? "확실한" : "확실하거나 유력한"} 것 가운데 바꿀 라벨이 없습니다.` : "지울 겹친 박스가 없습니다."}
           {plan.solved > 0 && ` 이 버전에서 찾은 ${plan.solved.toLocaleString()}장은 모두 작업 중에서 ${fit ? "바꿨거나 사람이 고쳤습니다" : "정리됐습니다"}.`}
+          {fit && level === "3" && plan.solved === 0 && (
+            <span className="muted"> 세 종류의 모델이 같은 박스를 그려야 확실한 것이 됩니다. &quot;유력한 것도&quot;를 누르면 나머지도 그림으로 보고 고를 수 있습니다.</span>
+          )}
         </p>
       )}
       {fit && plan && (

@@ -64,7 +64,7 @@ ACCEPT = ", ".join(
         "application/vnd.docker.distribution.manifest.v2+json",
     ]
 )
-_last = {"at": 0.0}
+_last = {"at": float("-inf")}  # monotonic: it counts from when the PC was switched on, so 0 is no "never"
 
 
 # ---- state ------------------------------------------------------------------------------------------

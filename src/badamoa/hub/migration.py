@@ -189,7 +189,7 @@ _counts: dict[str, tuple[float, tuple[int, int]]] = {}
 def _counted(folder: Path) -> tuple[int, int]:
     """The storage folder's size before the Hub's own count is in: walked at most every ten minutes (a Hub may
     keep a million thumbnails, and the moving screen asks every few seconds)."""
-    at, found = _counts.get(str(folder), (0.0, (0, 0)))
+    at, found = _counts.get(str(folder), (float("-inf"), (0, 0)))  # monotonic starts when the PC does: 0 is no "never"
     if time.monotonic() - at > 600:
         found = _size(folder)
         _counts[str(folder)] = (time.monotonic(), found)
