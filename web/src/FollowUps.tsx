@@ -1,31 +1,14 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { api } from "./api";
 import type { TreeDataset } from "./catalogTypes";
+import { AS_BEFORE, DEFAULT_ALIAS, type FollowSpec, NO_FOLLOW, type StepKind, followSteps } from "./runForm";
 import { METRIC_LABEL, keyMetrics } from "./trainTypes";
 import { Badge, Icon, Modal, timeAgo, usePolling } from "./ui";
 import "./pipelines.css";
 
-// ---- what the Hub sends about pipelines ----------------------------------------------------
+export { DEFAULT_ALIAS, type FollowSpec, type StepKind, type StepSpec, followOf, followSteps } from "./runForm";
 
-export type StepKind =
-  | "import"
-  | "mix"
-  | "check"
-  | "review"
-  | "sync"
-  | "embed"
-  | "autolabel"
-  | "label"
-  | "confirm"
-  | "train"
-  | "sweep"
-  | "eval"
-  | "promote"
-  | "export";
-export interface StepSpec {
-  kind: StepKind;
-  config: Record<string, unknown>;
-}
+// ---- what the Hub sends about pipelines ----------------------------------------------------
 
 /** The new-run dialog opened for a pipeline's training or search step: it gives back the settings, starts nothing. */
 export interface StepSettings {
@@ -48,7 +31,6 @@ export interface PipelineTemplate {
   steps: { kind: StepKind; label: string; summary: string; gate: boolean; config: Record<string, unknown> }[];
 }
 
-export const DEFAULT_ALIAS = "SOTA";
 
 /** 와/과 after a word: by its last sound (Hangul by its final consonant; a Latin word ending in l, m, n or ng too). */
 export function wa(word: string): string {
@@ -204,20 +186,7 @@ export function StepChain({
 
 // ---- "학습 끝나면": the steps after a training --------------------------------------------
 
-export interface FollowSpec {
-  template?: string; // a template's steps after its training (or AS_BEFORE), instead of the choices below
-  templateSteps?: (StepSpec & { label?: string; summary?: string; gate?: boolean })[];
-  eval: boolean;
-  release: string; // "" = the version it trained on
-  split: string; // auto | val | test | train
-  review: boolean;
-  promote: boolean;
-  alias: string;
-  export: boolean;
-}
-
 const FOLLOW_KEY = "badamoa.follow-ups"; // the last choice, offered again next time (this browser only)
-const NO_FOLLOW: FollowSpec = { eval: false, release: "", split: "auto", review: true, promote: false, alias: DEFAULT_ALIAS, export: false };
 
 export function rememberedFollow(): FollowSpec {
   try {
@@ -235,35 +204,6 @@ export function rememberFollow(spec: FollowSpec) {
   } catch {
     /* not kept */
   }
-}
-
-const AS_BEFORE = "before"; // the steps that followed the run done again, where the choices below cannot say them
-
-/** The choice that makes the steps a run had after it: the same ticks, else those steps as they were. */
-export function followOf(after: NonNullable<FollowSpec["templateSteps"]>): FollowSpec {
-  const of = (kind: string) => after.find((s) => s.kind === kind)?.config ?? {};
-  const spec: FollowSpec = {
-    ...NO_FOLLOW,
-    eval: after.some((s) => s.kind === "eval"),
-    release: String(of("eval").release_id ?? ""),
-    split: String(of("eval").split ?? "auto"),
-    review: Boolean(of("eval").review ?? true),
-    promote: after.some((s) => s.kind === "promote"),
-    alias: String(of("promote").alias ?? DEFAULT_ALIAS),
-    export: after.some((s) => s.kind === "export"),
-  };
-  const said = (steps: StepSpec[]) => JSON.stringify(steps.map((s) => [s.kind, Object.entries(s.config).filter(([, v]) => v !== "" && v != null).sort()]));
-  return said(followSteps(spec)) === said(after) ? spec : { ...spec, template: AS_BEFORE, templateSteps: after };
-}
-
-/** The steps a choice makes, in the Hub's order (evaluate → promote → export). */
-export function followSteps(spec: FollowSpec): StepSpec[] {
-  if (spec.template && spec.templateSteps) return spec.templateSteps.map(({ kind, config }) => ({ kind, config }));
-  const steps: StepSpec[] = [];
-  if (spec.eval) steps.push({ kind: "eval", config: { release_id: spec.release, split: spec.split, review: spec.review } });
-  if (spec.eval && spec.promote) steps.push({ kind: "promote", config: { alias: spec.alias.trim() || DEFAULT_ALIAS } });
-  if (spec.export) steps.push({ kind: "export", config: { format: "onnx" } });
-  return steps;
 }
 
 export const SPLIT_CHOICES: [string, string][] = [

@@ -1012,7 +1012,7 @@ def test_lineage_of_a_model_and_a_run(hub, release):
     columns = {key: nodes[key]["column"] for key in (release_node, run1, model1, run2, model2)}
     assert columns == {release_node: 0, run1: 1, model1: 2, run2: 3, model2: 4}
     evaluation_node = next(n for n in graph["nodes"] if n["kind"] == "eval")
-    assert evaluation_node["label"] == "street v1 val" and evaluation_node["sub"] == "map50_95 0.400"
+    assert evaluation_node["label"] == "street v1 val" and evaluation_node["sub"] == "mAP50-95 0.400"
     assert nodes[model1]["href"] == f"#/models/{model['id']}" and nodes[run2]["href"] == f"#/training/{second['id']}"
 
     # seen from the second run: where it started and what it became

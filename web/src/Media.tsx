@@ -406,7 +406,9 @@ function TableView({
   if (!table) return <p className="muted small">표를 불러오는 중…</p>;
   const gallery = overlayColumn >= 0 && !asTable;
   const numeric = heads.map((c, i) => [c, i] as const).filter(([, i]) => table.rows.some((r) => typeof r[i] === "number"));
-  const isNumeric = (i: number) => numeric.some(([, at]) => at === i);
+  // a classification's: the class it is and the one it got, by name (recorded by number)
+  const isClass = (i: number) => table.columns.includes("correct") && ["truth", "predicted"].includes(table.columns[i]);
+  const isNumeric = (i: number) => !isClass(i) && numeric.some(([, at]) => at === i);
   return (
     <div className="logged-table">
       <div className="table-tools">
@@ -508,9 +510,9 @@ function TableView({
               {rows.slice(0, SHOWN_ROWS).map((row, r) => (
                 <tr key={r}>
                   {table.columns.map((c, i) => {
-                    const value = row[i];
+                    const value = isClass(i) ? (names[row[i] as number] ?? row[i]) : row[i];
                     return (
-                      <td key={c} className={typeof value === "number" ? "num right" : ""}>
+                      <td key={c} className={typeof value === "number" && isNumeric(i) ? "num right" : ""}>
                         {isOverlay(value) ? (
                           images[value.image] ? (
                             <div className="cell-overlay">

@@ -832,8 +832,11 @@ def per_image(db: Session, op_id: str, split: str) -> dict[str, Any]:
         .where(ItemPrediction.op_id == op.id, ReleaseItem.split.in_(splits))
     )
     if op.release_id and task_names.same(catalog.release_task(db, op.release_id), "classify"):
+        space = db.get(LabelSpace, db.get(Release, op.release_id).label_space_id)
+        called = {int(c["id"]): c["name"] for c in space.classes} if space else {}
+        name_of = lambda label: called.get(int(label[0]), str(int(label[0])))  # noqa: E731
         shown = [
-            [name, int(truth[0][0]), int(labels[0][0]), round(scores[0], 4), int(truth[0][0] == labels[0][0])]
+            [name, name_of(truth[0]), name_of(labels[0]), round(scores[0], 4), int(truth[0][0] == labels[0][0])]
             for name, labels, scores, truth in rows
             if truth and labels and scores
         ]

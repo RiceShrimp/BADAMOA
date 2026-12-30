@@ -3,6 +3,7 @@ import { type Preset, PresetBar, usePresets } from "./Presets";
 import { type DataPick, TrainData, combine, isCombined, picksOf, usePickedData, wholeVersion } from "./TrainData";
 import { DataAfterChoice, GpuChips, ImagesNote, PlaceGrid, PlaceRow, type PlaceServer, WhyNot, onlyServer, spaceShort } from "./ServerPlace";
 import { MediaPanel } from "./Media";
+import { frontOf } from "./runForm";
 import { SweepFields, SweepList, type SweepMethod, type SweepSpec, SweepView, type Trial, parseTrial } from "./Sweeps";
 import { AliasChip, Annotations, ListFilter, useDebounced } from "./Annotate";
 import { FileList, fileSize } from "./Files";
@@ -1450,16 +1451,6 @@ function RunAgain({ run, onClose, onStarted }: { run: Run; onClose: () => void; 
       {error ? <div className="error">{error}</div> : <p className="muted">설정을 불러오는 중…</p>}
     </Modal>
   );
-}
-
-// settings most people look at: they stand outside of 세부 설정 in every kind that has them, whatever it calls them
-const EPOCHS = ["epochs", "epoch", "num_epochs", "max_epochs"];
-const SIZES = ["imgsz", "image_size", "img_size", "input_size", "resolution"];
-/** The epochs and the image size, with the settings that decide which size there is (정사각형 · 비율 그대로 → 너비 · 높이). */
-function frontOf(fields: TemplateParam[]): Set<string> {
-  const deciding = new Set(fields.filter((p) => SIZES.includes(p.name)).flatMap((p) => Object.keys(p.only_when ?? {})));
-  const front = fields.filter((p) => EPOCHS.includes(p.name) || SIZES.includes(p.name) || deciding.has(p.name) || Object.keys(p.only_when ?? {}).some((name) => deciding.has(name)));
-  return new Set(front.map((p) => p.name));
 }
 
 /** 새 학습; ``again``: filled with a run's settings; with ``settingsFor``, the settings of a pipeline's training or

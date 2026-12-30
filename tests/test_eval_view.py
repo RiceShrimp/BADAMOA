@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import httpx
 from test_training import _logs, _train, _wait, hub, release  # noqa: F401  (the fixtures)
+
+from badamoa.hub.db import Database
+from badamoa.hub.train_models import ModelJob
 
 
 def _eval(hub, model_id, release_id, **body):  # noqa: F811
@@ -38,7 +42,7 @@ def test_an_evaluation_shows_reruns_and_compares(hub, release):  # noqa: F811
     assert board["splits"] == ["val", "train"] and board["release"]["version"] == "v1"
     val = [r for r in board["rows"] if r["split"] == "val"]
     assert [(r["model"]["id"], r["latest"]) for r in val] == [(b["id"], True), (a["id"], True), (a["id"], False)]
-    assert val[0]["op_id"] == both["id"] and val[0]["class_metrics"] == []  # per class: of its first split (train)
+    assert val[0]["op_id"] == both["id"] and val[0]["class_metrics"]  # per class: of each of its splits
     train = hub.get(f"/api/releases/{release['id']}/evaluations", params={"split": "train"}).json()["rows"]
     assert [(r["model"]["id"], len(r["class_metrics"]) > 0) for r in train] == [(b["id"], True)]
 
@@ -47,3 +51,32 @@ def test_an_evaluation_shows_reruns_and_compares(hub, release):  # noqa: F811
     if hub.get(f"/api/jobs/{queued['job_id']}").json()["status"] in ("queued", "running"):
         assert hub.post(f"/api/model-ops/{queued['id']}/rerun", json={}).status_code == 409
     _wait(hub, queued["job_id"])
+
+
+def test_an_evaluation_an_older_node_ran_shows_every_splits_images(hub, release, settings):  # noqa: F811
+    """It kept the last split's table only, and the first one's classes: the others are made from the predictions."""
+    run, _ = _train(hub, release, {"epochs": 1})
+    model = hub.get(f"/api/runs/{run['id']}").json()["model"]
+    op = _eval(hub, model["id"], release["id"], splits=["val", "train"])
+    base = str(hub.base_url).rstrip("/")
+
+    def tables():
+        shown = hub.get(f"/api/model-ops/{op['id']}").json()
+        return {t["split"]: httpx.get(base + t["url"]).json() for t in shown["tables"]}
+
+    now = tables()
+    with Database(settings.database_url).session() as db:
+        row = db.get(ModelJob, op["id"])
+        row.files = [{k: v for k, v in f.items() if k != "split"} for f in row.files if f.get("split") != "val"]
+        row.result = {k: v for k, v in row.result.items() if k != "split_classes"}
+        db.commit()
+    then = tables()
+    assert then["train"] == now["train"]  # as recorded
+    assert then["val"]["columns"] == now["val"]["columns"]
+    assert sorted(r[0] for r in then["val"]["rows"]) == sorted(r[0] for r in now["val"]["rows"])
+    for _, truth, predicted, found, missed, extra in then["val"]["rows"]:
+        assert truth == found + missed and predicted == found + extra == 1
+    board = hub.get(f"/api/releases/{release['id']}/evaluations").json()["rows"]
+    assert {r["split"]: bool(r["class_metrics"]) for r in board} == {"val": True, "train": False}
+    link = next(t for t in hub.get(f"/api/model-ops/{op['id']}").json()["tables"] if t["split"] == "val")["url"]
+    assert httpx.get(base + link.replace("-images-val", "-images-test")).status_code == 403
