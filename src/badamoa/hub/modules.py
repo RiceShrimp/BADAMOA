@@ -682,12 +682,20 @@ def engines(db: Session) -> list[dict[str, Any]]:
         said = [d for d in asked if d.description]
         said.sort(key=lambda d: (d.blob != row.blob, bool(d.error), d.node_id))
         known = said[0].description if said else {}
+        # where each model's file is: as the server said, and since then where a run with it went well
+        ready = {d.node_id: {str(m["id"]) for m in d.description.get("models") or [] if m.get("ready")} for d in said}
+        ran = select(Job.node_id, ModuleRun.request).join(Job, Job.id == ModuleRun.job_id)
+        for node_id, request in db.execute(ran.where(ModuleRun.module == row.name, Job.status == "succeeded")):
+            ready.setdefault(node_id, set()).update((request or {}).get("models") or [])
         env = _manifest(row).environment
-        asking = []
+        asking, failed = [], []
         for one in asked:  # a server being asked now: the first time it installs the environment, which takes minutes
             job = db.get(Job, one.job_id) if one.job_id else None
             if job is not None and job.status in ACTIVE:
                 asking.append({"server": one.node_id, "job": job.id})
+            elif one.blob == row.blob and (one.error or job is None or job.status != "succeeded"):
+                why = one.error or (job.error if job is not None else "") or "멈췄습니다."
+                failed.append({"server": one.node_id, "error": why, "job": one.job_id})
         out.append(
             {
                 "name": row.name,
@@ -698,7 +706,9 @@ def engines(db: Session) -> list[dict[str, Any]]:
                 "settings": known.get("settings") or [],
                 "current": bool(said) and said[0].blob == row.blob,
                 "servers": [d.node_id for d in said if d.blob == row.blob],  # those that said it themselves
+                "ready": {node_id: sorted(ids) for node_id, ids in ready.items() if node_id},
                 "asking": asking,
+                "failed": failed,
                 # what a server installs before its first run
                 "environment": {"packages": len(env.requirements), "torch": env.torch},
             }

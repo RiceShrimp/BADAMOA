@@ -384,6 +384,11 @@ function ReleaseView({
               이 버전으로 학습
             </a>
           )}
+          {release.fixable && (
+            <a className="btn" href={`#/autolabel/new/release/${release.id}`} title="모델이 이 데이터셋의 이미지에 라벨을 먼저 그립니다">
+              오토라벨
+            </a>
+          )}
           {release.status !== "building" && (
             <a className="btn" href={`#/infer/release/${release.id}`} onClick={() => rememberProject(release.project_id)} title="이 버전의 이미지에 모델을 돌려 봅니다">
               추론

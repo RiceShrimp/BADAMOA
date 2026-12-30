@@ -306,6 +306,7 @@ export interface LabelSetPart {
 export interface LabelSetView extends LabelSetSummary {
   instructions: string;
   open_release_id: string | null; // where its images are labelled: the work in progress or the newest version
+  unlabelled: number; // images without labels: what 오토라벨 can run over (a set to check labels has none)
   people: { id: string; name: string }[];
   part_list: LabelSetPart[];
   me: string;

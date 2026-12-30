@@ -338,6 +338,7 @@ def test_the_autolabel_screen_names_the_models_and_lists_the_runs_beside_the_oth
     (known,) = engines()
     assert [(m["name"], m["kind"]) for m in known["models"]] == [("Boxes", "fixed"), ("Words", "text")]
     assert known["current"] and known["servers"] == [hub.node_id] and known["settings"][0]["key"] == "act"
+    assert known["ready"] == {hub.node_id: ["boxes", "words"]}
     # a newer file: what the earlier one said is shown until a server is asked again
     install(hub, bundle({'"1.0.0"': '"1.1.0"'}))
     (known,) = engines()

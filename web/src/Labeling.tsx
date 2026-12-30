@@ -6,7 +6,6 @@ import { OrderReset, SortHandle, SortItem, Sortable, useOrder } from "./Order";
 import { MixNotice } from "./Mixes";
 import type { ItemFilter } from "./ReleaseMaker";
 import { colorFor } from "./ReleaseTabs";
-import { StartAutolabel } from "./Autolabel";
 import { api } from "./api";
 import {
   type AutolabelStatus,
@@ -248,7 +247,6 @@ function LabelingBoard() {
 function SetBoard({ id, arg }: { id: string; arg?: string }) {
   const [busy, setBusy] = useState(false); // 오토라벨 going: look more often
   const { data: set, error, refresh } = usePolling(() => api<LabelSetView>(`/label-sets/${id}`), busy ? 4000 : 15000, [id]);
-  const [autolabeling, setAutolabeling] = useState(false);
   useEffect(() => setBusy(["queued", "running"].includes(set?.autolabel?.status ?? "")), [set?.autolabel?.status]);
   const openId = set?.open_release_id ?? "";
   const { data: release } = usePolling(() => (openId ? api<ReleaseInfo>(`/releases/${openId}`) : Promise.resolve(null)), 0, [openId]);
@@ -329,10 +327,10 @@ function SetBoard({ id, arg }: { id: string; arg?: string }) {
           <label className="check inline-check">
             <input type="checkbox" checked={mineOnly} onChange={(e) => setMineOnly(e.target.checked)} /> 내 일감만
           </label>
-          {openId && (
-            <button onClick={() => setAutolabeling(true)} disabled={busy} title="등록한 모델로 라벨 안 한 이미지에 라벨을 먼저 그립니다">
+          {openId && !busy && set.unlabelled > 0 && (
+            <a className="btn" href={`#/autolabel/new/set/${id}`} title={`라벨 안 한 이미지 ${set.unlabelled.toLocaleString()}장에 모델이 라벨을 먼저 그립니다`}>
               <Icon name="bot" size={14} /> 오토라벨
-            </button>
+            </a>
           )}
           <button className="danger" onClick={() => void remove()}>
             지우기
@@ -354,19 +352,6 @@ function SetBoard({ id, arg }: { id: string; arg?: string }) {
       {set.autolabel && <AutolabelLine status={set.autolabel} review={set.review} />}
       {failed && <div className="error">{failed}</div>}
       {!openId && <div className="notice">이 데이터셋에 등록이 끝난 버전이 없어 라벨링할 곳이 없습니다.</div>}
-      {autolabeling && (
-        <StartAutolabel
-          projectId={set.project_id}
-          setId={id}
-          review={set.review}
-          onClose={() => setAutolabeling(false)}
-          onStarted={() => {
-            setAutolabeling(false);
-            setBusy(true);
-            void refresh();
-          }}
-        />
-      )}
 
       <div className={`set-board ${set.review ? "" : "no-review"}`}>
         {COLUMNS.filter((c) => set.review || c.id !== "review").map((c) => {

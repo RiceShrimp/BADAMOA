@@ -1,0 +1,305 @@
+/* ---- installed labelers in 오토라벨: getting one, a run's steps, its result, one image of it ---- */
+
+.engine-missing {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.engine-missing p {
+  margin: 0;
+}
+.engine-prepare {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.engine-prepare select {
+  flex: 1;
+  min-width: 180px;
+  margin: 0;
+}
+
+/* a run under way: its steps, then the one it is at */
+.engine-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.engine-progress {
+  display: grid;
+  gap: 12px;
+  padding: 16px 18px;
+  margin-bottom: 14px;
+}
+.engine-progress progress,
+.module-sending progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.engine-progress.failed {
+  border-color: var(--bad);
+}
+.engine-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+  margin: 0;
+  padding: 0;
+  color: var(--muted);
+  font-size: 13px;
+  list-style: none;
+}
+.engine-steps li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.engine-steps i {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  font: 600 11px/1 var(--mono);
+}
+.engine-steps .on {
+  color: var(--text);
+  font-weight: 600;
+}
+.engine-steps .on i {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.engine-steps .past i {
+  border-color: transparent;
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.engine-steps .bad {
+  color: var(--bad);
+  font-weight: 600;
+}
+.engine-steps .bad i {
+  border-color: transparent;
+  background: var(--bad-soft);
+}
+.engine-doing {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+.engine-why {
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.engine-live {
+  padding: 10px;
+}
+.engine-live-picture {
+  position: relative;
+  margin: 0 auto;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.engine-live-picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.engine-boxes {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.engine-boxes text {
+  font-family: "Pretendard", system-ui, "Malgun Gothic", sans-serif;
+  font-weight: 600;
+}
+
+/* into the dataset: the two ways side by side */
+.engine-ways {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 24px;
+  padding: 16px 18px;
+}
+.engine-way {
+  display: grid;
+  align-content: start;
+  grid-template-rows: auto auto;
+  gap: 8px;
+  min-width: 0;
+}
+.engine-way + .engine-way {
+  padding-left: 24px;
+  border-left: 1px solid var(--border);
+}
+.engine-way > div:last-child {
+  margin-top: 2px;
+}
+.engine-version {
+  margin: 0;
+}
+.engine-version .num {
+  justify-self: end;
+}
+.engine-ways-foot {
+  grid-column: 1 / -1;
+  margin: 14px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+@media (max-width: 760px) {
+  .engine-ways {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+  .engine-way + .engine-way {
+    padding: 16px 0 0;
+    border-top: 1px solid var(--border);
+    border-left: 0;
+  }
+}
+
+/* what differs from the labels there, a card for each kind */
+.engine-kinds {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 8px;
+}
+.engine-kinds .check-card {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.engine-kind-count {
+  align-self: center;
+  color: var(--bad);
+  font-weight: 700;
+}
+
+/* the images */
+.engine-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-bottom: 12px;
+}
+.engine-filters select {
+  width: auto;
+  max-width: 260px;
+  margin: 0;
+}
+.engine-grid .thumb-image {
+  position: relative;
+}
+.engine-wait {
+  min-height: 170px;
+  background: var(--surface-2);
+}
+.tag.engine-ask {
+  background: #d63ad6;
+  color: #fff;
+}
+.engine-grid + .pager {
+  margin-top: 14px;
+}
+
+/* one image */
+.engine-viewer .viewer-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+}
+.engine-viewer .viewer-panel > * {
+  flex: none;
+  margin-bottom: 0;
+}
+.engine-viewer .viewer-frame img {
+  position: absolute;
+  inset: 0;
+}
+.engine-hint {
+  line-height: 1.5;
+}
+.engine-acts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.engine-acts button {
+  justify-content: center;
+  padding-inline: 6px;
+}
+.engine-acts kbd {
+  margin: 0;
+}
+.engine-sum {
+  display: grid;
+  gap: 2px;
+}
+.engine-ask-text {
+  color: #c02fc0;
+  font-weight: 600;
+}
+:root[data-theme="dark"] .engine-ask-text {
+  color: #ee82ee;
+}
+.engine-viewer .viewer-panel > .engine-marks {
+  flex: 1;
+  min-height: 0;
+  margin: 0 -16px -24px;
+  padding: 0 8px 16px;
+  overflow-y: auto;
+}
+.engine-mark {
+  display: flex;
+  gap: 9px;
+  padding: 8px;
+  border-radius: 8px;
+}
+.engine-mark.hot {
+  background: var(--surface-2);
+}
+.engine-mark > i {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  margin-top: 5px;
+  border-radius: 3px;
+}
+.engine-mark > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.engine-mark select {
+  width: 100%;
+  margin: 6px 0 0;
+}
+.engine-names,
+.engine-mark-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 5px;
+}
+.engine-mark-acts .link {
+  padding: 2px 0;
+}
+.engine-names {
+  gap: 4px;
+}
+.engine-names .active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.engine-grid .thumb-meta .muted {
+  margin-left: 0;
+}
