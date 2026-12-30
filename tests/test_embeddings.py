@@ -163,7 +163,7 @@ def test_vectors_without_a_training_and_as_a_pipeline_step(hub, release, tmp_pat
     job = _wait(hub, made.json()["job_id"])
     assert job["status"] == "succeeded" and job["result"]["embedded"] == 8, _logs(hub, job["id"])
     again = hub.post(f"/api/releases/{release['id']}/embeddings", json={})
-    assert again.status_code == 409 and "모두 벡터가 있습니다" in again.json()["detail"]
+    assert again.status_code == 409 and "모두 임베딩이 있습니다" in again.json()["detail"]
     rows = hub.get(f"/api/projects/{release['project_id']}/explore/versions").json()
     assert [(r["release"]["id"], r["done"], r["todo"]) for r in rows] == [(release["id"], 8, 0)]
     # 임베딩 작업 기록: the project's and the version's, its page, and 이미지 탐색's board
@@ -195,7 +195,7 @@ def test_vectors_without_a_training_and_as_a_pipeline_step(hub, release, tmp_pat
         time.sleep(0.3)
         view = hub.get(f"/api/pipeline-runs/{view['id']}").json()
     assert view["status"] == "succeeded", [(s["kind"], s["status"], s["message"]) for s in view["steps"]]
-    assert view["steps"][1]["label"] == "임베딩" and view["steps"][1]["message"] == "벡터 6개 만듦"
+    assert view["steps"][1]["label"] == "임베딩" and view["steps"][1]["message"] == "임베딩 6개 만듦"
     # a server without the role is refused for the step, as everywhere
     try:
         hub.patch(f"/api/nodes/{hub.node_id}", json={"roles": ["compute", "storage"]})

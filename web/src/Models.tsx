@@ -22,7 +22,7 @@ import {
   metric,
   valName,
 } from "./trainTypes";
-import { Icon, Modal, Stat, timeAgo, usePolling } from "./ui";
+import { Icon, Modal, Stat, timeAgo, usePolling, openRow } from "./ui";
 
 export function Models({ modelId, arg, isAdmin }: { modelId?: string; arg?: string; isAdmin: boolean }) {
   const { projects } = useProject();
@@ -116,7 +116,7 @@ function ModelList({
           icon="check"
           label="SOTA"
           value={sota ? `v${sota.version}` : "–"}
-          sub={sota ? sota.name : "아직 지정하지 않음"}
+          sub={`지금 가장 좋은 모델 · ${sota ? sota.name : "아직 지정하지 않음"}`}
         />
       </div>
 
@@ -127,7 +127,7 @@ function ModelList({
             비교 화면에서 보기 (다른 프로젝트 모델도 더함)
           </a>
           <button className="link small" onClick={() => setPicked([])}>
-            고른 것 지우기
+            고르기 취소
           </button>
         </div>
       )}
@@ -176,7 +176,7 @@ function ModelList({
               </tr>
             )}
             {models?.map((m) => (
-              <tr key={m.id} className="clickable" onClick={() => (window.location.hash = `#/models/${m.id}`)}>
+              <tr key={m.id} {...openRow(() => (window.location.hash = `#/models/${m.id}`))}>
                 <td onClick={(e) => e.stopPropagation()} className="pick">
                   <label title="비교할 두 버전 고르기">
                     <input
@@ -455,7 +455,7 @@ function ModelView({ modelId, isAdmin }: { modelId: string; isAdmin: boolean }) 
     }
   };
   const remove = async () => {
-    if (!window.confirm(`${model.name} v${model.version} 모델을 휴지통으로 옮길까요? 휴지통에서 되살릴 수 있습니다. alias는 떼어집니다.`))
+    if (!window.confirm(`${model.name} v${model.version} 모델을 휴지통으로 옮길까요? 휴지통에서 되살릴 수 있습니다. 별칭은 떼어집니다.`))
       return;
     await api(`/models/${model.id}`, { method: "DELETE" });
     announceTrash();
@@ -497,7 +497,7 @@ function ModelView({ modelId, isAdmin }: { modelId: string; isAdmin: boolean }) 
           </a>
           {isAdmin && (
             <button className="danger" onClick={remove}>
-              삭제
+              휴지통으로
             </button>
           )}
         </div>

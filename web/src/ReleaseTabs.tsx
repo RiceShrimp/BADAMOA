@@ -1,9 +1,9 @@
 import { useMemo, useState } from "react";
 import { METRIC_NAME, SPLIT_COLOR } from "./DataBoard";
 import { api } from "./api";
-import { type ReleaseInfo, SPLIT_LABEL, STATE_LABEL, type TreeDataset, bytesLabel, classColor } from "./catalogTypes";
+import { type ReleaseInfo, SPLIT_LABEL, STATE_LABEL, classColor } from "./catalogTypes";
 import { metric } from "./trainTypes";
-import { Icon, timeAgo, usePolling } from "./ui";
+import { Icon, timeAgo, usePolling, pressed } from "./ui";
 
 interface Charts {
   splits: Record<string, number>;
@@ -59,7 +59,8 @@ export function ClassesTab({
   const head = (key: typeof sort.key, label: string, right = false) => (
     <th
       className={`sortable ${right ? "right" : ""}`}
-      onClick={() => setSort(sort.key === key ? { key, dir: sort.dir === 1 ? -1 : 1 } : { key, dir: key === "name" || key === "id" ? 1 : -1 })}
+      {...pressed(() => setSort(sort.key === key ? { key, dir: sort.dir === 1 ? -1 : 1 } : { key, dir: key === "name" || key === "id" ? 1 : -1 }))}
+      aria-sort={sort.key === key ? (sort.dir === 1 ? "ascending" : "descending") : undefined}
     >
       {label}
       {sort.key === key ? (sort.dir === 1 ? " ↑" : " ↓") : ""}
@@ -80,7 +81,7 @@ export function ClassesTab({
         <div>
           <h3>클래스</h3>
           <div className="muted small">
-            {release.label_space.name} · 클래스 {release.label_space.classes.length}개 · {Object.keys(stats).length}개가 이 버전에 나옴
+            클래스 {release.label_space.classes.length}개 · {Object.keys(stats).length}개가 이 버전에 나옴
           </div>
         </div>
         <div className="head-actions">
@@ -118,7 +119,7 @@ export function ClassesTab({
                   <td>
                     <label className="swatch-pick" title="색 바꾸기 (화면에만 쓰임)">
                       <i style={{ background: color }} />
-                      <input type="color" value={toHex(color)} onChange={(e) => void paint(c.id, e.target.value)} />
+                      <input type="color" aria-label={`${c.name} 색`} value={toHex(color)} onChange={(e) => void paint(c.id, e.target.value)} />
                     </label>
                   </td>
                   <td className="num muted">{c.id}</td>
@@ -144,7 +145,7 @@ export function ClassesTab({
         </table>
       </div>
       <p className="muted small">
-        색은 화면에만 쓰이고 라벨이나 버전은 바뀌지 않습니다. 클래스를 합치거나 이름을 바꾸는 것은 새 버전을 만드는 방식으로 다음에 넣습니다.
+        색은 화면에만 쓰이고 라벨이나 버전은 바뀌지 않습니다. 클래스의 이름을 바꾸거나 합치거나 빼면 이 버전은 그대로 두고 새 버전을 만듭니다{onEditClasses ? " (위의 이름 바꾸기 · 합치기)" : ""}.
       </p>
     </section>
   );
@@ -414,72 +415,6 @@ export function ModelsTab({ release }: { release: ReleaseInfo }) {
           ))}
         </tbody>
       </table>
-    </section>
-  );
-}
-
-// ---- the family's releases ---------------------------------------------------------------
-
-export function ReleasesTab({ release, onCompare }: { release: ReleaseInfo; onCompare: (otherId: string) => void }) {
-  const { data: tree } = usePolling(() => api<TreeDataset[]>(`/projects/${release.project_id}/datasets`), 30000, [release.project_id]);
-  const family = tree?.find((d) => d.id === release.dataset.id);
-  if (!family) return <p className="muted">불러오는 중…</p>;
-  return (
-    <section className="card table-wrap">
-      <table className="plain">
-        <thead>
-          <tr>
-            <th>버전</th>
-            <th className="right">항목</th>
-            <th>검수</th>
-            <th>라벨 공간</th>
-            <th className="right">만든 때</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {family.releases.map((r) => (
-            <tr key={r.id} className={r.id === release.id ? "current-row" : ""}>
-              <td>
-                <a href={`#/datasets/${r.id}`}>{r.version}</a>
-                {r.id === release.id && <span className="tag">지금 보는 버전</span>}
-                {r.status === "building" && <span className="tag">등록 중</span>}
-                {r.status === "draft" && <span className="tag accent">고친 것 {(r.edited ?? 0).toLocaleString()} · 아직 버전 아님</span>}
-              </td>
-              <td className="num right">{r.items.toLocaleString()}</td>
-              <td>
-                {r.review ? (
-                  <a className="review-badge" href={`#/review/${r.id}`} title="검수 화면에서 보기">
-                    {r.review.recorded && <span className="tag ok">검수 기록</span>}
-                    {r.review.open != null ? (
-                      <span className={r.review.open ? "warn-text small" : "muted small"}>
-                        {r.review.open ? `남은 문제 ${r.review.open.toLocaleString()}장` : "걸린 것 없음"}
-                      </span>
-                    ) : (
-                      !r.review.recorded && <span className="muted small">검사 전</span>
-                    )}
-                  </a>
-                ) : (
-                  <span className="muted">–</span>
-                )}
-              </td>
-              <td className="muted">{r.label_space}</td>
-              <td className="muted right">{timeAgo(r.created_at)}</td>
-              <td className="right">
-                {r.id !== release.id && (
-                  <button className="link small" onClick={() => onCompare(r.id)}>
-                    {release.version}와 비교
-                  </button>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p className="muted small">
-        버전은 만든 뒤 바뀌지 않습니다. 최신 버전의 이미지에서 "라벨 고치기"로 고친 라벨은 작업 중에 모였다가 "버전으로 확정"하면 새 버전이 됩니다.
-        용량 {bytesLabel(release.stats.bytes)}.
-      </p>
     </section>
   );
 }

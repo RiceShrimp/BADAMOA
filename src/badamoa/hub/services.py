@@ -415,7 +415,7 @@ def node_view(db: Session, settings: HubSettings, node: Node) -> dict[str, Any]:
 def get_node(db: Session, node_id: str) -> Node:
     node = db.get(Node, node_id)
     if node is None:
-        raise ServiceError(404, "노드를 찾을 수 없습니다.")
+        raise ServiceError(404, "서버를 찾을 수 없습니다.")
     return node
 
 
@@ -490,9 +490,9 @@ def delete_node(db: Session, user: User, node_id: str) -> None:
     require_admin(user)
     node = get_node(db, node_id)
     if node.is_local:
-        raise ServiceError(400, "Hub 로컬 노드는 삭제할 수 없습니다. 비활성화하세요.")
+        raise ServiceError(400, "Hub가 있는 PC는 삭제할 수 없습니다. 비활성화하세요.")
     for job in db.scalars(select(Job).where(Job.node_id == node.id, Job.status == "running")):
-        job.status, job.error, job.finished_at = "failed", "노드가 삭제되었습니다.", utcnow()
+        job.status, job.error, job.finished_at = "failed", "서버가 삭제되었습니다.", utcnow()
     audit(db, user.id, "api", "node.delete", node.id, name=node.name)
     db.delete(node)
 
@@ -541,12 +541,12 @@ def create_job(
             requirements["need_mb"] = int(need_mb)
     if picked:
         if not node_id:
-            raise ServiceError(400, "GPU를 고르려면 작업이 갈 노드를 하나로 정해야 합니다.")
+            raise ServiceError(400, "GPU를 고르려면 작업이 갈 서버를 하나로 정해야 합니다.")
         requirements["gpu_indices"] = picked
     if node_id:
         node = get_node(db, node_id)
         if not node.enabled:
-            raise ServiceError(400, "비활성화된 노드에는 작업을 보낼 수 없습니다.")
+            raise ServiceError(400, "비활성화된 서버에는 작업을 보낼 수 없습니다.")
     if nodes:
         requirements["nodes"] = list(dict.fromkeys(nodes))
     if after:
@@ -620,7 +620,7 @@ def try_claim(db: Session, node: Node, settings: HubSettings) -> Job | None:
 def _job_for_node(db: Session, node: Node, job_id: str) -> Job:
     job = db.get(Job, job_id)
     if job is None or job.node_id != node.id:
-        raise ServiceError(404, "이 노드에 할당된 작업이 아닙니다.")
+        raise ServiceError(404, "이 서버에 할당된 작업이 아닙니다.")
     return job
 
 
@@ -643,9 +643,37 @@ def complete_job(db: Session, node: Node, job_id: str, req: CompleteRequest) -> 
         job.lost = ""
     job.status = req.status
     job.result = req.result
-    job.error = req.error
+    job.error = _why(db, job.id, req.error) if req.status == "failed" else req.error
     job.finished_at = utcnow()
     return job
+
+
+# "프로세스가 종료 코드 1로 끝났습니다.": true, and of no help to anyone
+_CODE = re.compile(r"종료 코드 (-?\d+)로 끝났습니다")
+_RAISED = re.compile(r"^(?:[A-Za-z_][\w.]*\.)?([A-Z]\w*(?:Error|Exception|Interrupt|Exhausted|NotFound\w*)): (.+)")
+_KILLED = "서버의 메모리가 모자라 운영체제가 작업을 멈춘 것 같습니다"
+WHY_LINES = 200  # of the end of a log looked through
+
+
+def _why(db: Session, job_id: str, error: str | None) -> str | None:
+    """Why a job failed in one line, when its node only gave the number its process ended with: what the process said
+    last of what went wrong. Its log has the rest."""
+    code = _CODE.search(error or "")
+    if code is None:
+        return error
+    lines = db.scalars(select(JobLog.text).where(JobLog.job_id == job_id).order_by(JobLog.seq.desc()).limit(WHY_LINES))
+    raised = ""
+    for line in lines:
+        line = line.strip()
+        if line.startswith("실패: ") and not _CODE.search(line):  # expected, and said as people say it
+            return line.removeprefix("실패: ")[:500]
+        if not raised and (found := _RAISED.match(line)):
+            raised = f"{found[1]}: {found[2]}"
+    # code of someone's own (a training, a module): its number stays, for whoever wrote it
+    tail = f" (종료 코드 {code[1]})"
+    if raised:
+        return raised[:460] + tail
+    return _KILLED + tail if code[1] in ("-9", "137") else error
 
 
 def get_job(db: Session, job_id: str) -> Job:
@@ -794,18 +822,18 @@ def explain_wait(db: Session, settings: HubSettings, job: Job) -> str:
     if job.target_node_id:
         nodes = [n for n in nodes if n.id == job.target_node_id]
         if not nodes:
-            return "지정한 노드가 더 이상 없습니다."
+            return "지정한 서버가 더 이상 없습니다."
     nodes = [n for n in nodes if n.enabled]
     if not nodes:
-        return "작업을 받을 수 있는 노드가 없습니다."
+        return "작업을 받을 수 있는 서버가 없습니다."
     online = [n for n in nodes if node_status(n, settings) == "online"]
     if not online:
-        return "지정한 노드가 오프라인입니다." if job.target_node_id else "온라인 노드가 없습니다."
+        return "지정한 서버가 오프라인입니다." if job.target_node_id else "온라인 서버가 없습니다."
     req = job.requirements or {}
     eligible = [n for n in online if all(role in n.roles for role in req.get("roles", []))]
     if not eligible:
         wanted = ", ".join(ROLE_LABELS.get(r, r) for r in req.get("roles", []))
-        return f"{wanted} 역할을 가진 온라인 노드가 없습니다."
+        return f"{wanted} 역할을 가진 온라인 서버가 없습니다."
     need = req.get("gpus", 0)
     if req.get("gpu_indices"):
         assigned = resources.assignments(db)
@@ -852,7 +880,7 @@ def explain_wait(db: Session, settings: HubSettings, job: Job) -> str:
                 parts.append(f"사람 전용 {kept}개")
             details.append(f"{node.name} — {' · '.join(parts)}")
         return f"빈 GPU가 부족합니다 (필요 {need}개). " + " / ".join(details)
-    return "노드가 작업을 가져가기를 기다리는 중입니다."
+    return "서버가 작업을 가져가기를 기다리는 중입니다."
 
 
 def node_name_map(db: Session) -> dict[str, str]:

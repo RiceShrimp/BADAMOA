@@ -32,6 +32,8 @@
 
 ### 결과를 데이터셋에 넣기
 
+오토라벨의 기록 화면은 **작업 중에** 넣는 길만 보여 줍니다. 넣은 뒤 확인은 검수에서 하고, 버전으로 확정하기 전에는 통째로 되돌릴 수 있습니다([설명서 7.4](MANUAL.md#74-모듈)). 기록 화면은 데이터셋에 없는 클래스를 함께 추가하고, 돌린 뒤에 새 버전이 나왔으면 최신 라벨에 넣습니다. 이 화면이 하는 일은 모듈이 꺼져 있어도 됩니다. 아래 두 길은 모듈의 자체 화면이 쓰는 규격(`runs.apply`)이고 그대로입니다.
+
 **작업 중에**(`draft`)
 - 라벨 이름이 모두 데이터셋의 클래스에 있어야 합니다. 없는 이름이 있으면 그 이름을 알려 주고, 그 자리에서 작업 중에 클래스를 더할 수 있습니다.
 - 이번 실행이 다루지 않은 클래스의 라벨은 그대로 둡니다.
@@ -126,7 +128,7 @@ entry = "web/module.html"       # 자체 화면 (없어도 됨)
 @@module {"event":"describe","contract":1,"module":{"name":"my-labeler","version":"1.0.0"},"models":[…],"settings":[…]}
 ```
 
-- `models`: `{"id","name","kind":"fixed"|"text","family","ready":bool,"classes":[{"id":0,"name":"car"}],"about","seconds":0.03|null,"gb":1}`. `text`(말로 찾는 모델)는 `classes`가 빈 목록입니다. `gb`는 GPU 메모리입니다. 없어도 되는 필드: `needs_gpu`(CPU로 돌릴 수 없음), `download_gb`(처음 쓸 때 받는 크기. 화면에 "처음 쓸 때 받음 · N GB"로 나옴)
+- `models`: `{"id","name","kind":"fixed"|"text","family","ready":bool,"classes":[{"id":0,"name":"car"}],"about","seconds":0.03|null,"gb":1}`. `text`(말로 찾는 모델)는 `classes`가 빈 목록입니다. `gb`는 GPU 메모리입니다. 없어도 되는 필드: `needs_gpu`(CPU로 돌릴 수 없음), `download_gb`(처음 쓸 때 받는 크기. 화면에 "처음 쓸 때 받음 · N GB"로 나옴), `one_of`(같은 값을 적은 모델은 한 모델의 여러 모드. 화면에서 하나만 고르게 함)
 - `settings`: `{"key","title","type":"choice"|"text"|"number","choices":[[값,이름]],"default","help","when":"compare"|"text"|"mixed"|""}`
 
 **run**

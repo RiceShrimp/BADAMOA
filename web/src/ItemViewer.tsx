@@ -30,12 +30,17 @@ import {
   polygonShape,
   withKeypoints,
 } from "./LabelEditor";
+import { PartEnd, askReason } from "./PartEnd";
 import { followLabels, foundState, iou, nowLabelled } from "./foundLabels";
 import { NO_CLASS, PLACE_COLOR, PLACE_NAME, Places, isPlace, labelsOf, placeChanges, placeClass, placesOf, toPlace, together } from "./Hidden";
+import { withWa } from "./josa";
 import { CHANGE_LABEL, diffLabels } from "./labelDiff";
 import { heldBy, keyOf, typingIn } from "./keys";
+import { type Offer, allOffers, firstOffers, hasIt, offersOf, withBox } from "./modelBox";
+import { type RunBasis, RunFound } from "./RunFound";
+import { useRunFound } from "./useRunFound";
 import { leaving } from "./leave";
-import { Icon, useUnsaved } from "./ui";
+import { Icon, useDialogFocus, useUnsaved } from "./ui";
 
 interface Props {
   releaseId: string;
@@ -56,6 +61,8 @@ interface Props {
   checkOp?: string;
   /** A model run whose predictions the grid lays over the thumbnails: shown over the image from the start. */
   predictionRun?: string;
+  /** A run whose boxes the labels can take (모델 박스로) also while it is not laid over the image: 검수's basis. */
+  atHand?: string;
   /** A part of a labeling set opened to label (fixing from the start) or to review. */
   labeling?: LabelingMode;
   /** Opened from a label check (검수): its name; the labels it flagged are marked on the image. */
@@ -66,6 +73,8 @@ interface Props {
   qaLetBe?: boolean;
   /** Several checks picked (검수): each one's name, by "rule:<check>" / "model:<mistake>" (an image's ``qa_by``). */
   qaTitles?: Record<string, string>;
+  /** The basis is an 오토라벨 run (검수): what it found on each image is gone through here. */
+  run?: RunBasis;
 }
 
 /** What one check found on the image: labels (indices into this version's labels) or the model's own boxes. */
@@ -176,6 +185,12 @@ function versus(mine: Box[], other: Box[]) {
 
 const copy = (boxes: Box[]) => boxes.map((b) => [...b]);
 
+/** An image's labels and places as fixing starts from them: the work in progress's, or this version's. */
+const labelsToFix = (item: ItemDetail): Box[] => {
+  const rev = item.revisions.find((r) => r.id === item.edit.revision_id);
+  return together(copy(rev?.boxes ?? []), rev?.hidden ?? []);
+};
+
 const MAX_ZOOM = 16;
 
 /** Full-screen item view: labels over the image, label revisions (one or two side by side), where else the image is used.
@@ -194,11 +209,13 @@ export function ItemViewer({
   onSaved,
   checkOp,
   predictionRun,
+  atHand,
   labeling,
   qaTitle,
   qaCheck,
   qaLetBe = false,
   qaTitles,
+  run,
 }: Props) {
   const [index, setIndex] = useState(start);
   const [reloads, setReloads] = useState(0); // the list changed under the same index: load it again
@@ -232,6 +249,7 @@ export function ItemViewer({
   const [letBeNote, setLetBeNote] = useState("");
   const [judging, setJudging] = useState(false);
   const [progress, setProgress] = useState<{ size: number; states: Record<SetState, number> } | null>(null);
+  const [ended, setEnded] = useState<number | null>(null); // the part's last image, done: what comes next is asked
   const refreshProgress = async () => {
     if (!labeling) return;
     try {
@@ -264,7 +282,7 @@ export function ItemViewer({
   // a prediction pointed at in "지금 라벨에 없는 예측": where it is ([class, cx, cy, w, h] and a tag)
   const [hoverMissing, setHoverMissing] = useState<{ box: number[]; tag: string } | null>(null);
   const [showPlaces, setShowPlaces] = useState(true); // places to hide from trainings, hatched grey
-  const [showDiff, setShowDiff] = useState(true); // what the work in progress changed, over the image
+  const [showDiff, setShowDiff] = useState(!run); // what the work in progress changed, over the image
 
   // ---- zoom: 1 fits the image; pan is where the zoomed image sits inside its frame (screen pixels)
   const [zoom, setZoomState] = useState(1);
@@ -309,6 +327,8 @@ export function ItemViewer({
   const dirty = editing && JSON.stringify(boxes) !== baseline;
   const unsaved = dirty || (editing && sketch.length > 0); // an outline half drawn is work too
   // Back closes only this view (the list behind it stays as it is); every way out asks while something is unsaved.
+  const frame = useRef<HTMLDivElement>(null);
+  useDialogFocus(frame, false);
   const closing = useRef(onClose);
   closing.current = onClose;
   useEffect(() => leaving.layer(() => closing.current()), []);
@@ -370,7 +390,7 @@ export function ItemViewer({
   /** Begin fixing this image from the labels of the work in progress (or this version's). */
   const startFrom = (detail: ItemDetail) => {
     const rev = detail.revisions.find((r) => r.id === detail.edit.revision_id);
-    const begin = together(copy(rev?.boxes ?? []), rev?.hidden ?? []);
+    const begin = labelsToFix(detail);
     setBoxes(begin);
     setBaseline(JSON.stringify(begin));
     setUndo([]);
@@ -384,8 +404,11 @@ export function ItemViewer({
     setCompareId(null);
   };
 
+  // opened from two versions side by side: the other one's labels come along
+  const other = new URLSearchParams(filterQuery).get("versus");
+  const against = other ? `?versus=${other}` : "";
   const load = async (itemId: number) => {
-    const detail = await api<ItemDetail>(`/releases/${releaseId}/items/${itemId}`);
+    const detail = await api<ItemDetail>(`/releases/${releaseId}/items/${itemId}${against}`);
     setItem(detail);
     return detail;
   };
@@ -397,15 +420,19 @@ export function ItemViewer({
       try {
         const page = await api<ItemPage>(`/releases/${releaseId}/items?${filterQuery}&offset=${index}&limit=1`);
         if (!alive) return;
-        if (page.items.length === 0) return setError("항목을 찾을 수 없습니다.");
-        const detail = await api<ItemDetail>(`/releases/${releaseId}/items/${page.items[0].id}`);
+        if (page.items.length === 0) return setError("이미지를 찾을 수 없습니다.");
+        const detail = await api<ItemDetail>(`/releases/${releaseId}/items/${page.items[0].id}${against}`);
         if (!alive) return;
         setItem(detail);
         setInSet(page.items[0].set ? { state: page.items[0].set.state, note: page.items[0].set.note } : null);
         const found = page.items[0];
         setGroups(
-          found.qa_by
-            ? Object.entries(found.qa_by).map(([key, qa]) => ({ ...qa, key, check: key.split(":")[1] ?? key, title: qaTitles?.[key] ?? key }))
+          run?.picks.length && found.qa // (a run's findings have a panel of their own)
+            ? []
+            : found.qa_by
+              ? Object.entries(found.qa_by)
+                  .filter(([key]) => !(run && key.startsWith("model:")))
+                  .map(([key, qa]) => ({ ...qa, key, check: key.split(":")[1] ?? key, title: qaTitles?.[key] ?? key }))
             : found.qa
               ? [{ ...found.qa, key: qaCheck ?? "check", check: qaCheck ?? "", title: qaTitle ?? "" }]
               : [],
@@ -567,21 +594,25 @@ export function ItemViewer({
     if (on) select(null);
   };
 
-  /** Take predictions as labels: added to the labels being fixed (fixing starts if it has not). */
-  const takePredictions = (labels: Box[]) => {
-    if (!item?.edit.allowed || !labels.length) return;
-    const add = (current: Box[]) => (task === "classify" ? copy(labels.slice(0, 1)) : [...current, ...copy(labels)]);
+  /** One step on the labels being fixed (fixing starts if it has not). */
+  const change = (to: (current: Box[]) => Box[]) => {
+    if (!item?.edit.allowed) return;
     if (editing) {
-      apply(add(boxes));
+      apply(to(boxes));
       return;
     }
-    const rev = item.revisions.find((r) => r.id === item.edit.revision_id);
-    const begin = together(copy(rev?.boxes ?? []), rev?.hidden ?? []);
+    const begin = labelsToFix(item);
     startFrom(item);
-    setBoxes(add(begin));
+    setBoxes(to(begin));
     setUndo([begin]); // one undo step brings the labels back as they were
     setNote(null);
     setEditing(true);
+  };
+
+  /** Take predictions as labels: added to the labels being fixed (fixing starts if it has not). */
+  const takePredictions = (labels: Box[]) => {
+    if (!item?.edit.allowed || !labels.length) return;
+    change((current) => (task === "classify" ? copy(labels.slice(0, 1)) : [...current, ...copy(labels)]));
   };
 
   /** Take the model's box in place of a label's (박스가 어긋난 라벨): the label keeps its place in the list and its class.
@@ -597,17 +628,7 @@ export function ItemViewer({
       }
       return next;
     };
-    if (editing) {
-      apply(swap(boxes));
-      return;
-    }
-    const rev = item.revisions.find((r) => r.id === item.edit.revision_id);
-    const begin = together(copy(rev?.boxes ?? []), rev?.hidden ?? []);
-    startFrom(item);
-    setBoxes(swap(begin));
-    setUndo([begin]); // one undo step brings the labels back as they were
-    setNote(null);
-    setEditing(true);
+    change(swap);
   };
 
   const beginEdit = () => {
@@ -644,6 +665,7 @@ export function ItemViewer({
       setSketch(outline);
       setRevisionId(saved.revision_id);
       setNote({ kind: "saved", text: `작업 중에 저장했습니다 · 고친 이미지 ${saved.edited.toLocaleString()}장` });
+      found.saved({ index, item: item.id, name: item.file_name, release: saved.release_id, from: item.edit.revision_id, to: saved.revision_id });
       onSaved?.();
       return true;
     } catch (e) {
@@ -739,14 +761,14 @@ export function ItemViewer({
       }
     }
     if (index < total - 1) setIndex(index + 1);
-    else setNote({ kind: "saved", text: "이 일감의 마지막 이미지입니다." });
+    else setEnded(index);
   };
   /** Review: approve this image (with the fix just made, if any), or send it back with a reason. */
   const reviewItem = async (approve: boolean) => {
     if (!labeling || !item) return;
     let reason = "";
     if (!approve) {
-      reason = window.prompt("돌려보내는 이유 (라벨링한 사람에게 보입니다)", "")?.trim() ?? "";
+      reason = askReason();
       if (!reason) return;
     }
     if (dirty && !(await save())) return;
@@ -762,11 +784,32 @@ export function ItemViewer({
       return;
     }
     if (index < total - 1) setIndex(index + 1);
-    else setNote({ kind: "saved", text: "이 일감의 마지막 이미지입니다." });
+    else setEnded(index);
   };
 
-  // The work in progress itself is listed and this image was fixed since it was opened: it may have left the list.
-  const mayHaveLeft = Boolean(item && item.edit.draft_id === releaseId && item.revision_id !== foundOn.revision);
+  // ---- 검수 by an 오토라벨 run: what it found here, followed through the labels being fixed
+  const found = useRunFound({
+    basis: run,
+    releaseId,
+    item,
+    index,
+    reloads,
+    fixing: editing ? boxes : null,
+    undone: editing ? undo.length : 0,
+    change,
+    undoStep,
+    addClasses,
+    onSaved,
+    goBack: (to) => {
+      setReloads((n) => n + 1);
+      setIndex(to);
+    },
+    onError: (text) => setNote(text ? { kind: "error", text } : null),
+  });
+
+  // The work in progress itself is listed and this image was fixed since it was opened, or a run's findings on it were
+  // settled by a word: it may have left the list.
+  const mayHaveLeft = Boolean(item && ((item.edit.draft_id === releaseId && item.revision_id !== foundOn.revision) || found.said));
   const go = async (to: number) => {
     const changed = mayHaveLeft || (dirty && item?.edit.draft_id === releaseId);
     if (to < 0 || to === index || (to >= total && !changed)) return;
@@ -856,7 +899,10 @@ export function ItemViewer({
     return () => el.removeEventListener("wheel", onWheel);
   }, []);
   /** A drag moves the zoomed image: any drag while only looking, space + drag or the middle button while fixing. */
+  const ownBox = useRef(new Map<string, number[]>()); // labels that took a model's box here: what each was
+  const pressed = useRef<Pt | null>(null); // where a press began, to tell it from a drag
   const panDown = (e: React.PointerEvent) => {
+    if (e.button === 0) pressed.current = [e.clientX, e.clientY];
     if (zoom <= 1) return;
     if (!(e.button === 1 || space || (!editing && e.button === 0))) return;
     e.preventDefault();
@@ -864,14 +910,35 @@ export function ItemViewer({
     setGrabbing(true);
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
   };
+  /** Where on the picture the pointer is (shares of it), and how much a few screen pixels are there. */
+  const pointOn = (e: React.MouseEvent): { at: Pt; near: Pt } | null => {
+    const box = stageRef.current?.querySelector(".viewer-canvas")?.getBoundingClientRect();
+    if (!box?.width || e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) return null;
+    return { at: [(e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height], near: [4 / box.width, 4 / box.height] };
+  };
   const panMove = (e: React.PointerEvent) => {
     const start = panning.current;
+    if (!start && run && !drawing && e.buttons === 0) found.point(pointOn(e), editing);
     if (!start) return;
     setPan(clampPan([start.from[0] + e.clientX - start.x, start.from[1] + e.clientY - start.y], zoom));
   };
-  const panUp = () => {
+  const panUp = (e?: React.PointerEvent) => {
+    const from = pressed.current;
+    pressed.current = null;
     panning.current = null;
     setGrabbing(false);
+    if (!e || e.type !== "pointerup" || !from || drawing || space || placing != null) return;
+    if (Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 4) return;
+    const p = pointOn(e);
+    if (run && found.press(p, editing)) return;
+    if (!p || editing || compare || !shapes || !shownRevision) return;
+    // only looking: the smallest label there is picked, as a press on its row does
+    const at = shownRevision.boxes
+      .map((b, i) => ({ b, i }))
+      .filter(({ b, i }) => b.length >= 5 && !boxOff(shownRevision, i) && shownBox(shownRevision, b))
+      .filter(({ b }) => Math.abs(p.at[0] - b[1]) <= b[3] / 2 + p.near[0] && Math.abs(p.at[1] - b[2]) <= b[4] / 2 + p.near[1])
+      .sort((a, b) => a.b[3] * a.b[4] - b.b[3] * b.b[4])[0]?.i;
+    setFocusBox(at == null || at === focusBox ? null : at);
   };
 
   // One listener; it always calls the newest handler (the editor's state changes on every step).
@@ -880,6 +947,7 @@ export function ItemViewer({
     const key = keyOf(e); // by the place on the keyboard when Korean is on
     if (typingIn(e.target) || heldBy(e.target, key)) return;
     const mod = e.ctrlKey || e.metaKey;
+    if (key === "Enter" && ended === index) return; // it presses what comes after the part's last image
     if (key === " ") {
       e.preventDefault();
       setSpace(true);
@@ -959,6 +1027,16 @@ export function ItemViewer({
       }
     }
     if (mod) return;
+    if (key === "m") {
+      toggleBox(hoverBox ?? pickedLabel);
+      return;
+    }
+    if (run && !labeling && (key === "a" || key === "x" || key === "z")) {
+      if (key === "z") void found.back();
+      else if (key === "x" && found.hot) found.out(found.hot);
+      else found.all(key === "a" ? "in" : "out");
+      return;
+    }
     if (labeling?.mode === "review" && (key === "a" || key === "r")) {
       void reviewItem(key === "a");
       return;
@@ -1186,7 +1264,7 @@ export function ItemViewer({
       if (qaLetBe) await api(`${path}?check=${encodeURIComponent(check)}`, { method: "DELETE" });
       else await api(path, { method: "PUT", body: { check, note: letBeNote } });
       onSaved?.();
-      if (groups.length > 1) {
+      if (groups.length > 1 || (run && !qaCheck)) {
         // several checks: the image stays while another of them still finds something here
         setReloads((n) => n + 1);
         return;
@@ -1200,7 +1278,7 @@ export function ItemViewer({
       setJudging(false);
     }
   };
-  const className = (id: number) => classes.find((c) => c.id === id)?.name ?? String(id);
+  const className = (id: number) => (classes.find((c) => c.id === id) ?? item?.versus?.gone_classes.find((c) => c.id === id))?.name ?? String(id);
   // What the checks found, numbered across the image in the panel's order (the model's boxes first in a group). Each
   // is judged again on the labels as they are now (being fixed, or saved in the work in progress), so what was
   // deleted or changed is no longer pointed at, and no other label takes its number.
@@ -1220,7 +1298,7 @@ export function ItemViewer({
     return editing || (fixedRev && revision?.id === fixedRev.id) ? (followed[i]?.at ?? -1) : -1;
   };
   const numbered = (() => {
-    let n = 0;
+    let n = run ? found.panel.rows.length : 0; // (the run's own findings come first)
     return groups.map((group) => {
       const stateOf = (i: number) => foundState(group.check, group.limit, followed[i], nowLabels, w, h);
       if (group.ious) {
@@ -1365,9 +1443,11 @@ export function ItemViewer({
   /** A tag goes under its box; at the image's bottom edge, inside the box instead. */
   const tagTop = (bottom: number) => (bottom + font * 1.2 <= h ? bottom : bottom - font * 1.2);
   // What changed against the base version: the labels shown (or being fixed) next to the base's.
-  const baseFound = item?.edit.base_revision_id != null ? item.revisions.find((r) => r.id === item.edit.base_revision_id) : undefined;
+  const baseFound = item?.versus
+    ? { ...item.versus, id: item.versus.revision_id, label_space: { id: revision?.label_space.id ?? "" } }
+    : item?.edit.base_revision_id != null ? item.revisions.find((r) => r.id === item.edit.base_revision_id) : undefined;
   // An image the base version had no labels for (labelling it from scratch): every label would read "추가".
-  const baseRevision = baseFound && baseFound.boxes.length > 0 ? baseFound : undefined;
+  const baseRevision = baseFound && (item?.versus || baseFound.boxes.length > 0) ? baseFound : undefined;
   const afterLabels = editing ? labels : revision && revision.id !== baseRevision?.id ? revision.boxes : null;
   const changes =
     baseRevision && afterLabels && (editing || revision?.label_space.id === baseRevision.label_space.id)
@@ -1539,6 +1619,80 @@ export function ItemViewer({
       )
       .sort((a, b) => b.score - a.score);
 
+  // ---- 모델 박스로: for a label, the box a model drew for the same object: the 검수 run's own proposals, then the runs laid
+  // over the image, in their order
+  const shownLabels = shownRevision?.boxes ?? [];
+  const canFix = Boolean(item?.edit.allowed && shapes) && (editing || (revision != null && (revision.id === item?.revision_id || revision.id === item?.edit.revision_id)));
+  const offers = canFix
+    ? firstOffers([
+        editing || revision?.id === found.revision ? found.offers : [],
+        ...[...overlays.map(({ run: r }) => r), ...(runs ?? []).filter((r) => r.op_id === atHand && !shownRuns.includes(r.op_id))].map((r) =>
+          offersOf(
+            { who: r.model ? `${r.model.name} v${r.model.version}` : "모델", labels: r.labels ?? [], scores: r.scores ?? [], pairs: r.pairs ?? [] },
+            shownLabels,
+            foundOn.boxes.map((_, j) => shownAt(j)),
+            minScore,
+            (b) => !isPlace(b),
+            iou,
+          ),
+        ),
+      ])
+    : new Map<number, Offer>();
+  /** The labels these offers are for take the models' boxes; ``back``: the label it was, instead. */
+  const takeModelBoxes = (list: Offer[], back = false) => {
+    const before = shownLabels;
+    const next = new Map(
+      list.flatMap((o) => {
+        const was = before[o.at];
+        if (!back) {
+          ownBox.current.set(JSON.stringify(withBox(was, o)), was);
+          return [[o.at, withBox(was, o)] as [number, number[]]];
+        }
+        const own = oldBox(o);
+        return own ? [[o.at, own] as [number, number[]]] : [];
+      }),
+    );
+    if (!next.size) return;
+    let kept = -1; // one label: it stays picked when fixing starts with this
+    change((current) => {
+      if (editing) return current.map((b, i) => next.get(i) ?? b);
+      const where = followLabels(before, current); // the version was looked at; what is fixed is the work in progress
+      const out = copy(current);
+      next.forEach((label, i) => {
+        const at = where[i]?.at ?? -1;
+        if (at >= 0) out[(kept = at)] = [out[at][0], ...label.slice(1)];
+      });
+      return out;
+    });
+    if (!editing && list.length === 1 && kept >= 0) select(kept);
+  };
+  /** What a label with the model's box was before: as it was here, or as the image was opened. */
+  const oldBox = (o: Offer): number[] | null => {
+    const label = shownLabels[o.at];
+    const kept = ownBox.current.get(JSON.stringify(label));
+    if (kept) return [label[0], ...kept.slice(1)];
+    const j = foundOn.boxes.findIndex((_, i) => shownAt(i) === o.at);
+    const first = j >= 0 ? foundOn.boxes[j] : null;
+    return first && iou(first, o.box) < 0.99 ? [label[0], ...first.slice(1)] : null;
+  };
+  const toggleBox = (at: number | null) => {
+    const o = at == null ? undefined : offers.get(at);
+    if (o) takeModelBoxes([o], hasIt(o));
+  };
+  const pickedLabel = editing ? selected : focusBox;
+  const inOneGo = allOffers(offers.values(), (at) => {
+    const label = shownLabels[at];
+    if (!editing && shownRevision && (boxOff(shownRevision, at) || !shownBox(shownRevision, label))) return true;
+    return numbered.some((g) => g.pairs.some((p) => framesOff.has(p.key) && shownAt(p.i) === at));
+  });
+  const offered = pickedLabel == null ? undefined : offers.get(pickedLabel);
+  // pointed at (or picked): the label and the model's box beside each other
+  const beside = offers.get(hoverBox ?? pickedLabel ?? -1);
+  const drawBeside = () =>
+    beside && !hasIt(beside)
+      ? drawFrames([{ key: "beside", box: beside.box, tag: `모델${beside.score != null ? ` ${Math.round(beside.score * 100)}%` : ""}`, model: true }], null)
+      : null;
+
   const shown = editRevision ? [editRevision] : [revision, compare].filter((r): r is Revision => r !== null);
   const anyForeign = shown.some(foreign) && classes.length > 0;
   const editVisible = new Set(boxes.map((b, i) => (editRevision && shownBox(editRevision, b) ? i : -1)).filter((i) => i >= 0));
@@ -1547,6 +1701,15 @@ export function ItemViewer({
   const drawTool = kind === "outline" ? "윤곽 그리기" : kind === "pose" ? "새로 그리기" : "박스 그리기";
   const canvasStyle = { transform: `translate(${pan[0]}px, ${pan[1]}px) scale(${zoom})` };
   const panCursor = grabbing ? "grabbing" : zoom > 1 && (space || !editing) ? "grab" : undefined;
+
+  /** Where the picture offers it: over the box's upper right corner (its name is at the left), or under the box where
+   * there is no room above. */
+  const offerPlace = (b: number[]): React.CSSProperties => {
+    const x = pan[0] + (b[1] + b[3] / 2) * fitWidth * zoom;
+    const [y1, y2] = [-1, 1].map((side) => pan[1] + (b[2] + (side * b[4]) / 2) * fitHeight * zoom);
+    const top = y1 >= 34 ? y1 - 32 : Math.max(0, Math.min(fitHeight - 32, y2 + 24));
+    return { right: Math.min(fitWidth - 130, Math.max(0, fitWidth - x)), top };
+  };
 
   const hint = (() => {
     if (task === "classify") return "이 이미지의 클래스를 고르세요. 숫자키 1~9로도 고르고, ← →로 저장하고 넘깁니다.";
@@ -1564,17 +1727,22 @@ export function ItemViewer({
   })();
 
   return (
-    <div className={`viewer ${editing ? "editing" : ""}`} role="dialog" aria-modal="true" aria-label="항목 보기">
+    <div className={`viewer ${editing ? "editing" : ""}`} ref={frame} tabIndex={-1} role="dialog" aria-modal="true" aria-label="이미지 보기">
       <div className="viewer-stage" ref={stageRef}>
         {error && <div className="error">{error}</div>}
         {item && (
           <div
-            className="viewer-frames"
+            className={`viewer-frames ${found.hot && !drawing ? "pointing" : ""}`}
             style={{ cursor: panCursor }}
             onPointerDown={panDown}
             onPointerMove={panMove}
             onPointerUp={panUp}
             onPointerCancel={panUp}
+            onContextMenu={(e) => {
+              if (!run || drawing) return;
+              e.preventDefault();
+              found.leaveOut(pointOn(e), editing);
+            }}
             onMouseDown={(e) => e.button === 1 && e.preventDefault()}
           >
             {(shown.length ? shown : [null]).map((r, n) => (
@@ -1598,6 +1766,8 @@ export function ItemViewer({
                     {(showLabels || editing) && r && task !== "classify" && drawBoxes(r)}
                     {showPred && !both && n === 0 && task !== "classify" && overlays.map(({ run, style }) => drawPredictions(run.labels ?? [], run.scores ?? [], style))}
                     {anyFound && showFlagged && !editing && n === 0 && item && drawChecks(r?.boxes ?? null)}
+                    {run && showFlagged && !both && n === 0 && shapes && drawFrames(found.frames(editing || revision?.id === found.revision), found.hot || null)}
+                    {n === 0 && !both && drawBeside()}
                     {hoverMissing &&
                       !editing &&
                       n === 0 &&
@@ -1637,6 +1807,18 @@ export function ItemViewer({
                     )}
                   </div>
                   {/* outside the zoomed canvas: it keeps its size */}
+                  {n === 0 && offered && pickedLabel != null && !drawing && !both && (
+                    <button
+                      className="small box-offer"
+                      style={offerPlace(shownLabels[pickedLabel])}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={() => toggleBox(pickedLabel)}
+                      disabled={hasIt(offered) && !oldBox(offered)}
+                      title={`${offered.who}이(가) 이 물체에 그린 박스 · 겹침 ${offered.over.toFixed(2)}${offered.covers ? " · 옆 물체까지 덮습니다" : ""}`}
+                    >
+                      {boxWords(offered, oldBox(offered) !== null)} <kbd>M</kbd>
+                    </button>
+                  )}
                   {(showLabels || editing) && r && task === "classify" && classBadge(r)}
                   {both && n === 0 && !shapes && (
                     <span className="class-badge predicted" style={{ top: "46px" }}>
@@ -1664,7 +1846,7 @@ export function ItemViewer({
                 {pair && r && (
                   <figcaption>
                     <strong>{revisionName(r)}</strong> · {r.state === "labelled" ? `박스 ${visible(r).length}개` : STATE_LABEL[r.state]} ·{" "}
-                    {r.label_space.name}
+                    클래스 {r.label_space.classes}개
                     {n === 1 && (
                       <button className="link" onClick={() => setCompareId(null)}>
                         닫기
@@ -1677,10 +1859,10 @@ export function ItemViewer({
           </div>
         )}
         {item && full === "loading" && item.image_local === false && (
-          <div className="viewer-note">원본을 이미지가 있는 노드에서 받는 중… (받은 뒤에는 바로 열림)</div>
+          <div className="viewer-note">원본을 이미지가 있는 서버에서 받는 중… (받은 뒤에는 바로 열림)</div>
         )}
         {item && full === "error" && (
-          <div className="viewer-note">원본을 받지 못해 썸네일로 보여 줍니다 (노드가 꺼져 있거나 파일이 바뀌었을 수 있음).</div>
+          <div className="viewer-note">원본을 받지 못해 썸네일로 보여 줍니다 (서버가 꺼져 있거나 파일이 바뀌었을 수 있음).</div>
         )}
         <div className="viewer-nav">
           <button className="icon-btn" onClick={() => void go(index - 1)} disabled={index === 0 || saving} aria-label="이전">
@@ -1726,7 +1908,18 @@ export function ItemViewer({
         {item && (qaTitle || groups.length > 0) && (
           <section className="qa-panel">
             <div className="eyebrow">검수{groups.length > 1 ? ` · 검사 ${groups.length}개` : ""}</div>
-            {groups.length === 0 && <strong>{qaTitle}</strong>}
+            {run ? (
+              <RunFound
+                basis={run}
+                {...found.panel}
+                allowed={Boolean(item.edit.allowed && shapes)}
+                classes={classes}
+                colorOf={colorHere}
+                onLetBe={qaCheck || qaLetBe || editing ? undefined : (check) => void judge(check)}
+              />
+            ) : (
+              groups.length === 0 && <strong>{qaTitle}</strong>
+            )}
             {numbered.map(({ group: g, predicted, labels: ls, pairs, solved, left }) => (
               <div key={g.key} className={`qa-group ${groups.length > 1 ? "several" : ""}`}>
                 <div className="qa-group-head">
@@ -1790,7 +1983,7 @@ export function ItemViewer({
                               }}
                               title="이 라벨의 박스를 모델이 그린 박스로 바꿉니다 (클래스는 그대로)"
                             >
-                              {p.open ? "예측의 박스로" : nowLabels.some((x) => x.length >= 5 && iou(x, p.b) > 0.99) ? "바꿈" : "해결함"}
+                              {p.open ? "모델 박스로" : nowLabels.some((x) => x.length >= 5 && iou(x, p.b) > 0.99) ? "모델 박스" : "해결함"}
                             </button>
                           )}
                           {frameEye(p.key, p.n)}
@@ -1816,7 +2009,7 @@ export function ItemViewer({
                     const left = pairs.filter((p) => p.open && !p.covers && !framesOff.has(p.key));
                     return left.length > 1 ? (
                       <button className="link small" onClick={() => takeBoxes(left)} title="눈으로 끈 줄과, 모델 박스가 옆 물체까지 덮은 줄은 바꾸지 않습니다">
-                        {left.length < pairs.length ? `${left.length}개를 한 번에` : `${left.length}개 모두`} 예측의 박스로 바꾸기
+                        {left.length < pairs.length ? `${left.length}개를 한 번에` : `${left.length}개 모두`} 모델 박스로
                       </button>
                     ) : null;
                   })()}
@@ -1981,7 +2174,9 @@ export function ItemViewer({
                 <p className="note small">{labeling.instructions}</p>
               </details>
             )}
-            {labeling.mode === "label" ? (
+            {ended === index ? (
+              <PartEnd setId={labeling.setId} part={labeling.part} mode={labeling.mode} onGo={go} />
+            ) : labeling.mode === "label" ? (
               <button className="primary" onClick={() => void finishAndNext()} disabled={saving}>
                 완료하고 다음 <kbd>Enter</kbd>
               </button>
@@ -2002,7 +2197,7 @@ export function ItemViewer({
           <section className="model-labels">
             <div className="notice small">
               지금 라벨은 <strong>모델이 그린 것</strong>입니다 ({revision.source.slice(6)}
-              {/ v\d+$/.test(revision.source) ? ", 오토라벨에서 확신도가 높아 바로 넣음" : ", 모듈의 결과로 넣음"}). 아직 사람이
+              {/ v\d+$/.test(revision.source) ? ", 오토라벨에서 확신도가 높아 바로 넣음" : ", 오토라벨로 넣음"}). 아직 사람이
               확인하지 않았습니다. 고치면 사람이 고친 라벨이 됩니다.
             </div>
           </section>
@@ -2273,9 +2468,9 @@ export function ItemViewer({
 
         {item && baseRevision && afterLabels && (
           <section className="change-panel">
-            <div className="eyebrow">바뀐 것 · 바탕 버전과 비교</div>
+            <div className="eyebrow">바뀐 것 · {withWa(item.versus?.version ?? "바탕 버전")} 비교</div>
             {changeCount === 0 ? (
-              <p className="muted small">바탕 버전의 라벨과 같습니다.</p>
+              <p className="muted small">{item.versus ? item.versus.version : "바탕 버전"}의 라벨과 같습니다.</p>
             ) : (
               <>
                 <div className="small">
@@ -2480,6 +2675,11 @@ export function ItemViewer({
             active={hoverBox ?? focusBox}
             picked={editing ? selected : focusBox}
             editing={editing}
+            offers={offers}
+            canBack={(o) => oldBox(o) !== null}
+            onBox={toggleBox}
+            onAllBoxes={() => takeModelBoxes(inOneGo)}
+            all={inOneGo.length}
             onHover={setHoverBox}
             onPick={(i) => (editing ? select(i) : setFocusBox(focusBox === i ? null : i))}
             flagged={
@@ -2521,7 +2721,7 @@ export function ItemViewer({
                   <div className="revision-body" onClick={() => !editing && setRevisionId(r.id)}>
                     <div>
                       <strong title={`라벨 개정 ${r.rev}`}>{revisionName(r)}</strong> ·{r.state === "labelled" ? `박스 ${r.box_count}개` : STATE_LABEL[r.state]}
-                      {(r.hidden?.length ?? 0) > 0 && ` · 가릴 곳 ${r.hidden.length}개`} · {r.label_space.name}
+                      {(r.hidden?.length ?? 0) > 0 && ` · 가릴 곳 ${r.hidden.length}개`} · 클래스 {r.label_space.classes}개
                       {r.id === item.revision_id && <span className="tag accent">이 버전</span>}
                     </div>
                     <div className="muted small">
@@ -2530,8 +2730,8 @@ export function ItemViewer({
                     </div>
                     {r.id === revisionId && r.labelled_classes.length > 0 && (
                       <div className="muted small">
-                        빠짐없이 라벨한 클래스 {r.labelled_classes.length}개: {r.labelled_classes.slice(0, 12).join(", ")}
-                        {r.labelled_classes.length > 12 && " 외"}
+                        이 이미지에서 찾아본 클래스 {r.labelled_classes.length}개: {r.labelled_classes.slice(0, 12).join(", ")}
+                        {r.labelled_classes.length > 12 && " 외"} (라벨이 없는 클래스는 이미지에 없다고 배움)
                       </div>
                     )}
                   </div>
@@ -2612,7 +2812,15 @@ function placeOf(cx: number, cy: number): string {
 /** Every label of the labels shown, one row each, in words: its class and its number within the class (top to
  * bottom, left to right), where it is and how big. Pointing at a row makes its label blink on the image; a row turns
  * its label off on its own (while viewing) or picks it (while fixing). */
+/** What the button of a label with a model's box says. */
+const boxWords = (o: Offer, back: boolean) => (!hasIt(o) ? "모델 박스로" : back ? "원래 박스로" : "모델 박스와 같음");
+
 function LabelList({
+  offers,
+  canBack,
+  onBox,
+  onAllBoxes,
+  all,
   revision,
   order,
   width,
@@ -2629,6 +2837,11 @@ function LabelList({
   onShowAll,
   flagged,
 }: {
+  offers: Map<number, Offer>; // the models' boxes for these labels
+  canBack: (o: Offer) => boolean;
+  onBox: (index: number) => void; // take the model's box, or the old one back
+  onAllBoxes: () => void;
+  all: number; // how many that takes together
   revision: Revision;
   order: string[]; // classes as the chips list them
   width: number;
@@ -2682,12 +2895,22 @@ function LabelList({
           </button>
         )}
       </div>
+      {all > 0 && (
+        <button
+          className="small box-all"
+          onClick={onAllBoxes}
+          title="라벨마다 같은 물체에 모델이 그린 박스를 씁니다. 클래스는 그대로입니다. 눈으로 끈 라벨과, 모델 박스가 옆 물체까지 덮은 라벨은 바꾸지 않습니다"
+        >
+          이 이미지 모두 모델 박스로 <span className="muted num">{all}</span>
+        </button>
+      )}
       <div className="label-list" ref={list} onMouseLeave={() => onHover(null)}>
         {numbered.map(({ b, i, name, n }) => {
           const [, cx, cy, bw, bh] = b;
           const classOff = classHidden(name);
           const isOff = classOff || off(i);
           const color = colorIn(revision, b[0]);
+          const offer = offers.get(i);
           return (
             <div
               key={i}
@@ -2704,6 +2927,7 @@ function LabelList({
                       검수 {flagged.get(i)}
                     </span>
                   )}
+                  {offer && hasIt(offer) && canBack(offer) && <span className="label-qa label-box">모델 박스</span>}
                 </span>
                 <span className="muted small label-where">
                   {placeOf(cx, cy)} · {Math.round(bw * width)}×{Math.round(bh * height)}
@@ -2720,6 +2944,18 @@ function LabelList({
                 >
                   <Icon name={isOff ? "eye-off" : "eye"} size={15} />
                 </button>
+              )}
+              {offer && picked === i && (
+                <div className="box-row small">
+                  <button className="small" onClick={() => onBox(i)} disabled={hasIt(offer) && !canBack(offer)}>
+                    {boxWords(offer, canBack(offer))} <kbd>M</kbd>
+                  </button>
+                  <span className="muted ellipsis" title={offer.who}>
+                    {offer.who}
+                    {!hasIt(offer) && ` · 겹침 ${offer.over.toFixed(2)}`}
+                    {offer.covers && !hasIt(offer) && " · 옆 물체까지 덮음"}
+                  </span>
+                </div>
               )}
             </div>
           );

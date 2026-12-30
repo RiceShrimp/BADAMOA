@@ -122,7 +122,7 @@ def _copy(db: Session, settings: Any, row: NodeRelease, node: Node | None, usage
     cache = ((node.metrics or {}).get("cache") or {}) if node else {}
     return {
         "node_id": row.node_id,
-        "node_name": node.name if node else "삭제된 노드",
+        "node_name": node.name if node else "삭제된 서버",
         "dir": str(cache.get("dir") or ""),  # the folder the node keeps received images in
         "node_status": services.node_status(node, settings) if node else "offline",
         "items": row.items,
@@ -418,7 +418,7 @@ def expected(db: Session, node: Node, job_id: str, release_id: str = "", after: 
     """
     job = db.get(Job, job_id)
     if job is None or job.node_id != node.id or job.status != "running" or job.type != "data.check":
-        raise ServiceError(404, "이 노드에서 실행 중인 확인 작업이 아닙니다.")
+        raise ServiceError(404, "이 서버에서 실행 중인 확인 작업이 아닙니다.")
     if not release_id:
         kept = db.scalars(
             select(NodeRelease).where(NodeRelease.node_id == node.id, NodeRelease.state != "removing")

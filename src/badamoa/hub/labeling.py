@@ -15,10 +15,10 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
-from sqlalchemy import delete, false, func, insert, select
+from sqlalchemy import delete, exists, false, func, insert, select
 from sqlalchemy.orm import Session
 
-from . import catalog, checks, drafts, qa, services
+from . import catalog, checks, drafts, findings, fit, qa, services
 from .catalog_models import (
     Dataset,
     ItemPrediction,
@@ -83,11 +83,14 @@ def _chosen(db: Session, release: Release, wanted: dict[str, Any]) -> Any:
             others=str(wanted.get("others") or ""),
         ),
         at=qa.limits(str(wanted.get("rules") or "")),
+        least=findings.floors(str(wanted.get("least") or "")),
+        only_run=wanted.get("only_run") in (True, "true"),
         page=False,
     ).get("query")
     if query is None:  # only what the work in progress changed, and there is none
         return select(ReleaseItem.item_id).where(false())
-    if suspect and not picks and mistake not in checks.FOUND:  # an evaluation's images it got wrong, the most first
+    by_run = bool(suspect) and findings.is_run(db, suspect)
+    if suspect and not by_run and not picks and mistake not in (*checks.MISTAKES, fit.CHECK):  # those it got wrong
         query = query.where(ItemPrediction.wrong > 0)
     return query.with_only_columns(ReleaseItem.item_id)
 
@@ -104,9 +107,14 @@ def create_set(
     review: bool = True,
     via: str = "ui",
     parts: int = 0,
+    assignees: list[str] | None = None,
+    reviewer: str = "",
 ) -> LabelSet:
     """A set of the release's images that match the version screen's filters (all of them without). ``parts``: split
     into that many parts instead (as even as can be; 1: all of it to one person), whatever the images come to.
+
+    ``assignees``: people the parts are given to in turn (one: all of them); ``reviewer``: who checks every part.
+    None: that is decided on the board.
 
     ``match`` also takes ``edited`` (only the images the work in progress changed) and ``suspect`` (an
     evaluation: the images it got wrong, the most mistakes first — a set to check labels that are likely wrong).
@@ -118,6 +126,10 @@ def create_set(
     name = name.strip()
     if not name:
         raise ServiceError(400, "이름을 적으세요.")
+    given = [who for who in assignees or [] if who]
+    for who in [*given, *([reviewer] if reviewer else [])]:
+        if db.get(User, who) is None:
+            raise ServiceError(400, "그런 사용자가 없습니다.")
     if part_size < 1:
         raise ServiceError(400, "일감 하나의 이미지 수는 1장 이상입니다.")
     item_ids = list(db.scalars(_chosen(db, release, match or {}).limit(MAX_ITEMS + 1)))
@@ -148,7 +160,12 @@ def create_set(
     for start in range(0, len(rows), 5000):
         db.execute(insert(LabelSetItem), rows[start : start + 5000])
     parts = (len(item_ids) + part_size - 1) // part_size
-    db.execute(insert(LabelSetPart), [{"set_id": found.id, "part": n} for n in range(parts)])
+    to = [given[n % len(given)] if given else None for n in range(parts)]
+    checks = (reviewer or None) if review else None
+    db.execute(
+        insert(LabelSetPart),
+        [{"set_id": found.id, "part": n, "assignee": to[n], "reviewer": checks} for n in range(parts)],
+    )
     services.audit(db, user.id, via, "label_set.create", found.id, name=found.name, items=len(item_ids), parts=parts)
     db.flush()
     return found
@@ -245,11 +262,23 @@ def _without_labels(db: Session, found: LabelSet) -> int:
     return autolabel.unlabelled(db, found)
 
 
+def live_sets() -> Any:
+    """The sets of datasets that are there: one in the trash takes its sets out of sight (they come back with it)."""
+    alive = exists().where(Release.dataset_id == LabelSet.dataset_id, Release.deleted_at.is_(None))
+    return select(LabelSet).where(alive).order_by(LabelSet.created_at.desc())
+
+
 def list_sets(db: Session, user: User, project_id: str = "") -> list[dict[str, Any]]:
-    query = select(LabelSet).order_by(LabelSet.created_at.desc())
+    query = live_sets()
     if project_id:
         query = query.where(LabelSet.project_id == project_id)
     return [set_summary(db, s, user) for s in db.scalars(query)]
+
+
+def people(db: Session) -> list[dict[str, str]]:
+    """Whoever a part can be given to."""
+    rows = db.execute(select(User.id, User.username).where(User.disabled_at.is_(None)).order_by(User.username))
+    return [{"id": i, "name": n} for i, n in rows]
 
 
 def set_view(db: Session, user: User, set_id: str) -> dict[str, Any]:
@@ -258,9 +287,6 @@ def set_view(db: Session, user: User, set_id: str) -> dict[str, Any]:
     counts = _counts(db, found.id)
     parts = db.scalars(select(LabelSetPart).where(LabelSetPart.set_id == found.id).order_by(LabelSetPart.part)).all()
     names = _names(db, {p.assignee or "" for p in parts} | {p.reviewer or "" for p in parts})
-    people = db.execute(
-        select(User.id, User.username).where(User.disabled_at.is_(None)).order_by(User.username)
-    ).all()
     opened = _open_release(db, found)
     out = []
     for p in parts:
@@ -283,7 +309,7 @@ def set_view(db: Session, user: User, set_id: str) -> dict[str, Any]:
         "instructions": found.instructions,
         "open_release_id": opened.id if opened else None,
         "unlabelled": _without_labels(db, found),  # what 오토라벨 can run over
-        "people": [{"id": i, "name": n} for i, n in people],
+        "people": people(db),
         "part_list": out,
         "me": user.id,
     }

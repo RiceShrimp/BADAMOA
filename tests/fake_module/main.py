@@ -1,7 +1,7 @@
 """A module for tests, on the standard library alone: it draws the same boxes on every image.
 
 ``settings.act`` makes it misbehave (die, silent, bad-number, bad-place, bad-image, bad-finding, bad-json, twice, slow)
-or leave something undecided (open), or change some images only (some).
+or leave something undecided (open), change some images only (some), or find something wrong with each (finds).
 """
 
 import json
@@ -119,6 +119,19 @@ def run(config):
                 scores.append(0.9)
             if n == 3 and labels:
                 labels[0] = [labels[0][0], *[round(v * 0.9, 5) for v in labels[0][1:]]]
+        if act == "finds":  # changes nothing; something is wrong with the first label of each image, or one is missing
+            row["unsure"], findings = [], [f for f in findings if f["id"] != image["id"]]
+            had = sum(1 for f in findings if f["label"] is not None)
+            kind = ("class", "shift", "ghost", "size")[had % 4] if labels else "missing"
+            found = {"id": image["id"], "kind": kind, "score": (0.9, 0.6, 0.3)[n % 3], "label": 0, "to": None}
+            found["box"] = labels[0][1:] if labels else [0.3, 0.3, 0.2, 0.2]
+            if kind == "missing":
+                found.update(label=None, to=0)
+            if kind == "class":
+                found["to"] = 1 - labels[0][0]
+            if kind == "shift":
+                found["box"] = [round(v * 0.9, 5) for v in found["box"]]
+            findings.append(found)
         if act == "partly":  # only the first label was looked for everywhere
             row["seen"] = [0]
         if act == "unread-empty":

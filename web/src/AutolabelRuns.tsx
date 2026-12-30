@@ -56,6 +56,7 @@ export interface AutolabelRun {
   paint_unsure?: boolean;
   reached?: EngineProgress | null; // how far it had come when it ended
   applied?: number;
+  dropped?: boolean; // 버리기: its result is not used
 }
 
 export interface RunDetail extends AutolabelRun {
@@ -168,6 +169,7 @@ export function RunsTable({ runs }: { runs: AutolabelRun[] | null }) {
                   <span className="muted">지운 묶음</span>
                 )}
                 {(r.applied ?? 0) > 0 && <span className="tag ok al-current">데이터셋에 넣음</span>}
+                {r.dropped && <span className="tag al-current">버림</span>}
                 {r.current && <span className="tag al-current" title="이 묶음의 라벨링은 이 기록의 예측에서 시작합니다">지금 씀</span>}
                 <div className="muted small">
                   {r.dataset?.name ?? ""} {r.release?.version ?? ""}

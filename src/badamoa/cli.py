@@ -96,8 +96,8 @@ def hub_run(
     host: Annotated[str, typer.Option(help="바인드 주소")] = "0.0.0.0",
     port: Annotated[int, typer.Option(help="포트")] = 8470,
     home: HomeOpt = None,
-    public_url: Annotated[str | None, typer.Option(help="원격 노드·에이전트가 접속할 URL")] = None,
-    local_node: Annotated[bool, typer.Option(help="이 머신도 노드로 사용 (All-in-one)")] = True,
+    public_url: Annotated[str | None, typer.Option(help="다른 서버·에이전트가 접속할 URL")] = None,
+    local_node: Annotated[bool, typer.Option(help="이 PC도 서버로 씀 (All-in-one)")] = True,
     gpu_busy_memory_pct: Annotated[
         float,
         typer.Option(
@@ -268,7 +268,7 @@ def hub_import(
         raise typer.Exit(1) from e
     made = done["manifest"]
     typer.echo(f"가져왔습니다: {made.get('exported_at')}에 BADAMOA {made.get('version')}에서 내보낸 Hub → {target}")
-    typer.echo("이제 Hub를 켜고(badamoa hub run), 예전 Hub의 설정 → Hub 옮기기에서 이 Hub 주소를 적으면 노드가 넘어옵니다.")
+    typer.echo("이제 Hub를 켜고(badamoa hub run), 예전 Hub의 설정 → Hub 옮기기에서 이 Hub 주소를 적으면 서버가 넘어옵니다.")
 
 
 @hub_app.command("publish-wheel")
@@ -284,7 +284,7 @@ def hub_publish_wheel(wheel: Path, home: HomeOpt = None) -> None:
 def hub_install_service(
     home: HomeOpt = None,
     port: Annotated[int, typer.Option(help="포트")] = 8470,
-    public_url: Annotated[str | None, typer.Option(help="원격 노드·에이전트가 접속할 URL")] = None,
+    public_url: Annotated[str | None, typer.Option(help="다른 서버·에이전트가 접속할 URL")] = None,
 ) -> None:
     """이 데이터 폴더 · 포트의 Hub가 PC가 켜질 때 자동으로 실행되게 합니다 (화면의 설정 → Hub 실행과 같음).
 
@@ -322,10 +322,10 @@ def hub_uninstall_service(home: HomeOpt = None, port: Annotated[int, typer.Optio
 @node_app.command("join")
 def node_join(
     hub: Annotated[str, typer.Option(help="Hub URL, 예: http://192.168.0.10:8470")],
-    token: Annotated[str, typer.Option(help="Hub UI의 '노드 추가'에서 받은 join token")],
-    name: Annotated[str | None, typer.Option(help="노드 표시 이름 (기본: 호스트명)")] = None,
+    token: Annotated[str, typer.Option(help="Hub UI의 '서버 추가'에서 받은 join token")],
+    name: Annotated[str | None, typer.Option(help="서버 표시 이름 (기본: 호스트명)")] = None,
     home: HomeOpt = None,
-    rejoin: Annotated[bool, typer.Option(help="이미 등록되어 있어도 새 노드로 다시 등록")] = False,
+    rejoin: Annotated[bool, typer.Option(help="이미 등록되어 있어도 새 서버로 다시 등록")] = False,
 ) -> None:
     """이 머신을 Hub에 노드로 등록합니다. 이미 그 Hub에 등록된 머신이면 등록은 그대로 둡니다."""
     from badamoa.node import agent, service
@@ -341,7 +341,7 @@ def node_join(
             typer.echo(took)
     existing = None if rejoin else agent.already_joined(hub, node_dir)
     if existing is not None:
-        typer.secho(f"이미 이 Hub에 등록된 노드입니다: node_id={existing.node_id}. 등록은 그대로 둡니다.", fg="green")
+        typer.secho(f"이미 이 Hub에 등록된 서버입니다: node_id={existing.node_id}. 등록은 그대로 둡니다.", fg="green")
         return
     try:
         config = agent.join(hub, token, node_dir, name)
@@ -371,7 +371,7 @@ def node_run(
         raise typer.Exit(1) from e
     lock = service.hold_lock(node_dir)  # held until this process ends
     if lock is None:
-        typer.echo(f"이 노드({node_dir})의 Node Agent가 이미 실행 중입니다.")
+        typer.echo(f"이 서버({node_dir})의 Node Agent가 이미 실행 중입니다.")
         return
     runner = agent.NodeAgent(config, node_dir, max_jobs=max_jobs)
 
@@ -411,7 +411,7 @@ def node_start(home: HomeOpt = None) -> None:
 
     node_dir = agent.node_home(home)
     if not agent.NodeConfig.path(node_dir).is_file():
-        typer.secho(f"노드 설정이 없습니다: {node_dir}. 먼저 `badamoa node join`을 실행하세요.", fg="red")
+        typer.secho(f"서버 설정이 없습니다: {node_dir}. 먼저 `badamoa node join`을 실행하세요.", fg="red")
         raise typer.Exit(1)
     started = service.start(node_dir)
     typer.echo(f"Node Agent를 켰습니다. 로그: {node_dir / service.LOG}" if started else "Node Agent가 이미 실행 중입니다.")
@@ -427,7 +427,7 @@ def node_install_service() -> None:
 
 @node_app.command("trust-registries")
 def node_trust_registries(
-    hub: Annotated[str, typer.Option(help="Hub 주소 (기본: 이 노드가 등록된 Hub)")] = "",
+    hub: Annotated[str, typer.Option(help="Hub 주소 (기본: 이 서버가 등록된 Hub)")] = "",
     home: HomeOpt = None,
 ) -> None:
     """Hub의 모델 종류 · 환경이 쓰는 사내 Docker 레지스트리 중 HTTPS가 없는 것을 이 서버의 Docker에 허용합니다 (root).
@@ -529,7 +529,7 @@ STEP_LABEL = {
     "data": "시험 데이터",
     "env": "환경",
     "train": "학습",
-    "predict": "테스트",
+    "predict": "추론",
     "autolabel": "오토라벨",
     "eval": "평가",
     "export": "내보내기",
@@ -668,7 +668,7 @@ def _local_trial(folder: Path, manifest, home: Path | None) -> dict:
 def template_check(
     folder: Annotated[Path, typer.Argument(help="템플릿 폴더")] = Path("."),
     run: Annotated[
-        bool, typer.Option("--run", help="올린 뒤 서버가 하는 시험 실행(합성 데이터로 학습 → 테스트 · 평가)을 이 PC에서")
+        bool, typer.Option("--run", help="올린 뒤 서버가 하는 시험 실행(합성 데이터로 학습 → 추론 · 평가)을 이 PC에서")
     ] = False,
     home: Annotated[Path | None, typer.Option(help="--run의 환경 · 캐시를 둘 폴더 (기본 ~/.badamoa/template-trial)")] = None,
 ) -> None:
@@ -693,7 +693,7 @@ def template_check(
     typer.echo(f"  설정   : {', '.join(basic) or '(없음)'}")
     if detailed:
         typer.echo(f"  세부 설정 : {', '.join(detailed)}")
-    environment = manifest.environment.default or ("자동 설치" if manifest.environment.requirements else "노드의 Python")
+    environment = manifest.environment.default or ("자동 설치" if manifest.environment.requirements else "서버의 Python")
     typer.echo(f"  환경   : {environment}")
     typer.echo(f"  묶음   : {size / 1024:.0f} KB")
     for note in manifest.notes:
@@ -789,11 +789,11 @@ def template_push(
 
 @dataset_app.command("import")
 def dataset_import(
-    path: Annotated[str, typer.Argument(help="그 노드에서의 폴더 경로 (이미지나 영상)")],
+    path: Annotated[str, typer.Argument(help="그 서버에서의 폴더 경로 (이미지나 영상)")],
     project: Annotated[str, typer.Option(help="프로젝트 이름 또는 id")],
     dataset: Annotated[str, typer.Option(help="데이터셋 이름 (있는 이름이면 그 데이터셋의 새 버전)")],
     version: Annotated[str, typer.Option(help="버전 이름")] = "v1",
-    node: Annotated[str, typer.Option(help="데이터가 있는 노드의 이름 또는 id (하나뿐이면 비워도 됨)")] = "",
+    node: Annotated[str, typer.Option(help="데이터가 있는 서버의 이름 또는 id (하나뿐이면 비워도 됨)")] = "",
     format: Annotated[str, typer.Option(help="auto · yolo · coco · imagefolder · video")] = "auto",
     task: Annotated[str, typer.Option(help="Det · Seg · Kpt · Cls 또는 정한 이름 (비우면 자동)")] = "",
     classes: Annotated[str, typer.Option(help="클래스 이름, 쉼표로 (클래스 이름이 없는 폴더와 영상에)")] = "",
@@ -840,9 +840,9 @@ def dataset_import(
     target = named(ask("GET", "/api/projects"), project, "프로젝트")
     servers = [n for n in ask("GET", "/api/nodes") if n["enabled"] and "storage" in (n["roles"] or [])]
     if not node and len(servers) != 1:
-        names = ", ".join(n["name"] for n in servers) or "데이터 서버용 노드 없음"
-        raise _fail(f"--node로 데이터가 있는 노드를 고르세요: {names}")
-    server = named(servers, node, "노드") if node else servers[0]
+        names = ", ".join(n["name"] for n in servers) or "역할이 데이터 서버용인 서버 없음"
+        raise _fail(f"--node로 데이터가 있는 서버를 고르세요: {names}")
+    server = named(servers, node, "서버") if node else servers[0]
     body = {
         "node_id": server["id"], "path": path, "dataset": dataset, "version": version, "format": format, "task": task,
         "classes": [c.strip() for c in classes.split(",") if c.strip()], "unlabelled": unlabelled, "note": note,

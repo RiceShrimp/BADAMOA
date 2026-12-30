@@ -50,6 +50,7 @@ from . import (
     template_checks,
     training_api,
     upright,
+    versions,
 )
 from .config import HubSettings
 from .db import Database, utcnow
@@ -105,6 +106,10 @@ async def _sweeper(hub: Hub) -> None:
         with hub.db.session() as db:
             return fit.fill_runs(db)
 
+    def version_changes() -> int:
+        with hub.db.session() as db:
+            return versions.fill(db)
+
     ticks = 0
     while True:
         await anyio.sleep(_SWEEP_INTERVAL_S)
@@ -117,6 +122,10 @@ async def _sweeper(hub: Hub) -> None:
             await anyio.to_thread.run_sync(charts)
         except Exception:
             log.exception("version statistics failed")
+        try:  # what each version changed, one each round, so the list of versions says it at once
+            await anyio.to_thread.run_sync(version_changes)
+        except Exception:
+            log.exception("what versions changed failed")
         if hub_storage.images_due(hub.settings):  # what the images take: after a change, or every ten minutes
             try:
                 await anyio.to_thread.run_sync(hub_storage.refresh_images, hub.db, hub.settings)

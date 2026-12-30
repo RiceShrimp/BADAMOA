@@ -770,8 +770,8 @@ dl.info .path {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 14px;
-  margin-bottom: 14px;
+  padding: 7px 14px;
+  margin-bottom: 10px;
   color: var(--text);
   text-decoration: none;
   border-color: var(--accent);
@@ -1253,6 +1253,7 @@ select.active-select {
 }
 .qa-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   background: rgb(255 212 0 / 0.12);
   margin: 0 -16px;
@@ -1267,8 +1268,21 @@ select.active-select {
 
 /* ---- what the work in progress changed ---- */
 .draft-changes {
-  padding: 12px 16px;
-  margin-bottom: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 8px 14px;
+  margin-bottom: 12px;
+}
+.draft-changes .change-summary {
+  margin: 0;
+}
+.draft-changes:not(.open) .change-summary > .small {
+  display: none;
+}
+.draft-changes.open {
+  align-items: baseline;
 }
 .change-summary {
   display: grid;
@@ -2125,4 +2139,51 @@ select.active-select {
 }
 .tidy-runs svg {
   color: var(--ok);
+}
+
+/* ---- a new labeling set: which images, how many to a part, to whom ---- */
+.new-set fieldset {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 14px;
+  padding: 10px 14px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.new-set legend {
+  padding: 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.new-set .set-which {
+  margin: 0;
+  font-weight: 400;
+}
+.new-set .set-which.none {
+  color: var(--muted);
+}
+.new-set .filters {
+  margin: 4px 0 0 24px;
+}
+.new-set .filters input,
+.new-set .filters select {
+  min-width: 0;
+}
+.new-set .set-people p,
+.new-set .set-parts {
+  margin: 0;
+}
+.new-set .set-parts {
+  align-self: center;
+}
+/* after the last image of a part */
+.part-end {
+  display: grid;
+  gap: 8px;
+}
+.part-end .btn {
+  text-decoration: none;
+}
+.empty-action {
+  margin-top: 12px;
 }

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 HUB = "Hub가 꺼지면서 이 PC에서 돌던"
-NODE = "서버가 꺼지거나 노드 프로그램이 다시 켜지면서"
+NODE = "서버가 꺼지거나 MOA 프로그램이 다시 켜지면서"
 AWAY = "서버와 연결이 끊긴 사이"
 
 

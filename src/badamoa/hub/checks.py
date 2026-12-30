@@ -352,12 +352,13 @@ def _pairing(
     ``shifted``: (label, prediction, how far they overlap, which lies in the other) of one object whose boxes differ,
     the model sure enough of it (``BOX_CONF``): pairs, and what was left over on both sides but is one object
     (``_same_objects``) — that is then neither ``extra`` nor ``missed``. ``size``: the image's, in pixels.
-    ``joined``: (prediction, label) of the latter. ``scored``: (score, right) of every prediction judged, for how often
+    ``joined``: (prediction, label) of the latter; ``pairs``: of every pair, whatever its classes and however near the
+    boxes. ``scored``: (score, right) of every prediction judged, for how often
     the model is right (``precision``): one whose box is that far from the label's is not; ``labels``: the
     labels it could find.
     Classification (no box): the class it gives against the image's own."""
     out: dict[str, list[Any]] = {"found": [], "extra": [], "reclass": [], "missed": [], "shifted": [], "scored": []}
-    out["joined"] = []
+    out["joined"], out["pairs"] = [], []
     mine = [j for j, b in enumerate(truth) if b and (not known or int(b[0]) in known)]
     out["labels"] = mine
     score = [scores[i] if i < len(scores) else 0.0 for i in range(len(predicted))]
@@ -393,6 +394,7 @@ def _pairing(
             out["extra"].append((i, score[i]))
             continue
         left.remove(at)
+        out["pairs"].append((i, at))
         right = int(predicted[i][0]) == int(truth[at][0])
         out["scored"].append((score[i], right))
         if right:
@@ -404,6 +406,7 @@ def _pairing(
         out["joined"] = _same_objects(predicted, truth, [i for i, _ in out["extra"]], left, ease)
         for i, j in out["joined"]:
             left.remove(j)
+            out["pairs"].append((i, j))
             compare(i, j)
         joined = {i for i, _ in out["joined"]}
         out["extra"] = [(i, s) for i, s in out["extra"] if i not in joined]
@@ -940,7 +943,9 @@ def _labelled_already(
 
 def item_prediction_runs(db: Session, release: Release, item_id: int) -> list[dict[str, Any]]:
     """Every run that predicted this image, newest first, each with what it predicted (in the version's label form).
-    ``same``: (prediction, label) where the label is there, however little the boxes overlap: no object without one."""
+    ``same``: (prediction, label) where the label is there, however little the boxes overlap: no object without one.
+    ``pairs``: (prediction, label, 1 when the prediction takes in a neighbour too) of one object each, with no threshold:
+    the box a label can take from the model (모델 박스로)."""
     ops = prediction_runs(db, release)
     rows = {
         row.op_id: row
@@ -956,7 +961,12 @@ def item_prediction_runs(db: Session, release: Release, item_id: int) -> list[di
         if row is None:
             continue
         run = {**run_ref(db, op, sets), "labels": row.labels or [], "scores": row.scores or []}
-        run["same"] = _labelled_already(run["labels"], run["scores"], truth, _known(db, op), size)
+        known = _known(db, op)
+        run["same"] = _labelled_already(run["labels"], run["scores"], truth, known, size)
+        run["pairs"] = [
+            (i, j, int(_takes_in(run["labels"][i][1:5], j, truth)))
+            for i, j in _pairing(run["labels"], run["scores"], truth, known, None, size)["pairs"]
+        ]
         if op.kind == "eval":
             run.update(found=row.found, missed=row.missed, extra=row.extra, reclass=row.reclass, shifted=row.shifted)
         out.append(run)

@@ -1,0 +1,113 @@
+/* The dataset's versions as a story (버전 tab). */
+.version-story {
+  display: grid;
+  gap: 10px;
+}
+.version-story > .segmented {
+  justify-self: start;
+}
+.version-story ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.version-story li {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 12px 4px 12px 22px;
+  position: relative;
+}
+.version-story li::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 19px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--border-strong, var(--border));
+}
+.version-story li.here::before {
+  background: var(--accent);
+}
+.version-story li.working::before {
+  background: var(--warn);
+}
+.version-story li.for-training::before {
+  border-radius: 2px;
+}
+.version-story ol > li + li {
+  border-top: 1px solid var(--border);
+}
+.version-main {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.version-title {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  min-width: 0;
+}
+.version-title > a {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.version-changes,
+.version-used {
+  overflow-wrap: anywhere;
+}
+.version-note {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+.version-used {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+}
+.version-acts {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+  max-width: 45%;
+}
+.restart-says {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding-left: 18px;
+}
+.versus-card .card-head {
+  margin-bottom: 0;
+}
+.job-why {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .version-story li {
+    flex-direction: column;
+    gap: 8px;
+  }
+  .version-acts {
+    justify-content: flex-start;
+    max-width: none;
+  }
+}
+.versus-all {
+  margin: 10px 0 6px;
+}
+/* a version's name as it is written */
+.versus-card .eyebrow,
+.change-panel .eyebrow {
+  text-transform: none;
+}

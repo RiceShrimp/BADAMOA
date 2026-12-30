@@ -108,7 +108,8 @@ class Duplicate(Kind):
         self.keep, self.limit = keep, (filters.get("at") or qa.DEFAULTS)["duplicate"]
 
     def lists(self) -> dict[str, Any]:
-        return {"check": "duplicate", "suspect": "", "mistake": ""}
+        run = self.filters.get("suspect") or "" if self.filters.get("only_run") else ""  # 이번 오토라벨만: of its images
+        return {"check": "duplicate", "suspect": run, "mistake": ""}
 
     def changes(self, members: dict[int, int], labels: dict[int, Labels]) -> dict[int, list[Any]]:
         return {i: spare(labels[r], self.limit, self.keep, self.classes) for i, r in members.items()}

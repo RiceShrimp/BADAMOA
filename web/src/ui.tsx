@@ -1,4 +1,4 @@
-import { type ReactNode, type RefObject, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type KeyboardEvent as ReactKey, type ReactNode, type RefObject, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api, hub } from "./api";
 import { composing } from "./keys";
 import { leaving } from "./leave";
@@ -387,6 +387,105 @@ export function useTyped() {
   };
 }
 
+const REACHED = [
+  "a[href]", "button", "input:not([type=hidden],[hidden])", "select", "textarea", "summary", "iframe", "[tabindex]", "[contenteditable=true]",
+]
+  .map((s) => `${s}:not(:disabled,[tabindex="-1"])`)
+  .join(); // prettier-ignore
+
+/** What Tab stops at inside an element, in order. One choice of a group of radio buttons: the one picked, else the first. */
+function reached(box: HTMLElement): HTMLElement[] {
+  const all = [...box.querySelectorAll<HTMLElement>(REACHED)].filter((el) => el.getClientRects().length > 0 && !el.closest("[inert]"));
+  return all.filter((el) => {
+    if (!(el instanceof HTMLInputElement) || el.type !== "radio" || !el.name) return true;
+    const group = all.filter((o): o is HTMLInputElement => o instanceof HTMLInputElement && o.type === "radio" && o.name === el.name && o.form === el.form);
+    return el === (group.find((o) => o.checked) ?? group[0]);
+  });
+}
+
+const dialogs: RefObject<HTMLDivElement | null>[] = [];
+
+/**
+ * The keyboard belongs to the dialog opened last: focus goes into it (its first field; ``field`` false: the dialog itself),
+ * Tab goes round in it, and closing it puts the focus back on what opened it. Needs ``tabIndex={-1}`` on its element.
+ */
+export function useDialogFocus(box: RefObject<HTMLDivElement | null>, field = true) {
+  const entered = useRef<Element | null>(null); // where the focus was put here
+  const acted = useRef(false); // someone typed or clicked since it opened: the focus is theirs
+  const enter = () => {
+    const el = box.current;
+    if (!el || dialogs[dialogs.length - 1] !== box) return;
+    const at = document.activeElement;
+    if (acted.current && at !== el && el.contains(at)) return;
+    const first = field ? reached(el).find((f) => f.matches("input,select,textarea") && !f.closest("[data-free]")) : undefined;
+    const auto = !acted.current && at !== el && el.contains(at) && at !== entered.current; // an autoFocus of the form's own
+    if (auto) return;
+    entered.current = first ?? el;
+    if (first) first.focus();
+    else if (at !== el) el.focus({ preventScroll: true });
+  };
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    dialogs.push(box);
+    const el = box.current;
+    // an autoFocus inside has the focus already, and then ``opener`` is that field: what had it before is told by the event
+    const from = opener && el?.contains(opener) ? lastOutside : opener;
+    enter();
+    const act = () => void (acted.current = true);
+    el?.addEventListener("pointerdown", act);
+    const keys = (e: KeyboardEvent) => {
+      act();
+      if (e.key !== "Tab" || !box.current || dialogs[dialogs.length - 1] !== box) return;
+      const stops = reached(box.current);
+      const at = stops.indexOf(document.activeElement as HTMLElement);
+      const inside = box.current.contains(document.activeElement);
+      if (stops.length === 0) return e.preventDefault();
+      if (inside && at < 0 && document.activeElement !== box.current) return; // between two stops: the browser finds the next
+      const next = !inside || at < 0 ? (e.shiftKey ? stops.length - 1 : 0) : e.shiftKey ? (at === 0 ? stops.length - 1 : -1) : at === stops.length - 1 ? 0 : -1;
+      if (next < 0) return;
+      e.preventDefault();
+      stops[next].focus();
+    };
+    document.addEventListener("keydown", keys);
+    return () => {
+      document.removeEventListener("keydown", keys);
+      el?.removeEventListener("pointerdown", act);
+      dialogs.splice(dialogs.indexOf(box), 1);
+      const at = document.activeElement;
+      if (from?.isConnected && (!at || at === document.body || el?.contains(at))) from.focus({ preventScroll: true });
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // what had the focus may be gone with a step of the dialog, or its fields came later than the dialog
+  useEffect(() => {
+    const at = document.activeElement;
+    const el = box.current;
+    if (!acted.current) enter(); // fields that came after it opened: the first of them all
+    else if ((!at || at === document.body) && el && dialogs[dialogs.length - 1] === box) el.focus({ preventScroll: true });
+  });
+}
+let lastOutside: HTMLElement | null = null;
+if (typeof document !== "undefined")
+  document.addEventListener("focusin", (e) => {
+    if (e.target instanceof HTMLElement && !e.target.closest('[role="dialog"]')) lastOutside = e.target;
+  });
+
+/** A row of a table that opens something: with the mouse, and with Enter once Tab is on it. */
+export const openRow = (open: () => void) => ({ className: "clickable", ...pressed(open) });
+
+/** The same for anything else that is no button and does something when clicked (a column's heading that sorts). */
+export function pressed(open: () => void) {
+  return {
+    tabIndex: 0,
+    onClick: open,
+    onKeyDown: (e: ReactKey) => {
+      if (e.key !== "Enter" || e.target !== e.currentTarget) return; // not from a button or link in it
+      e.preventDefault();
+      open();
+    },
+  };
+}
+
 const FIELDS = ["input:not([type=hidden],[hidden])", "select", "textarea"].map((f) => `${f}:not(:disabled)`).join();
 
 /**
@@ -414,10 +513,11 @@ export function Modal({
     if (!stay && (!unsaved() || window.confirm(DISCARD))) onClose();
   };
   useEscape(close);
+  useDialogFocus(box);
   useUnsaved(unsaved, DISCARD_LEAVE, onClose);
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label={title} ref={box} {...form}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={title} ref={box} tabIndex={-1} {...form}>
         <header>
           <h2>{title}</h2>
           <button className="icon-btn" onClick={close} aria-label="닫기">
@@ -571,4 +671,4 @@ export const STATUS_LABEL: Record<string, string> = {
   canceled: "취소됨",
 };
 
-export const VIA_LABEL: Record<string, string> = { ui: "웹", mcp: "에이전트", api: "API", agent: "노드", pipeline: "파이프라인", setup: "처음 설정" };
+export const VIA_LABEL: Record<string, string> = { ui: "웹", mcp: "에이전트", api: "API", agent: "서버", pipeline: "파이프라인", setup: "처음 설정" };

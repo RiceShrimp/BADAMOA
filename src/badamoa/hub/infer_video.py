@@ -314,7 +314,7 @@ def drawn_view(db: Session, settings: HubSettings, task: InferTask) -> dict[str,
 def _drawing(db: Session, node: Node, job_id: str) -> tuple[Job, InferTask]:
     job = db.get(Job, job_id)
     if job is None or job.type != "model.draw" or job.node_id != node.id or job.status != "running":
-        raise ServiceError(404, "이 노드에서 돌고 있는 작업이 아닙니다.")
+        raise ServiceError(404, "이 서버에서 돌고 있는 작업이 아닙니다.")
     task = db.get(InferTask, int((job.params or {}).get("task_id") or 0))
     if task is None:
         raise ServiceError(404, "본 기록이 지워졌습니다.")

@@ -10,7 +10,7 @@ const fieldWords = (fields: string[]) => fields.map((f) => FIELD[f] ?? f).join("
 function problems(said: InfoListed | null | undefined): string[] {
   if (said?.not_read)
     return [
-      `서버의 노드(${said.not_read})가 이미지 정보 목록(image_info.csv)을 읽을 줄 모릅니다. 폴더에 그 파일이 있으면 노드를 업데이트하고 다시 가져오거나, 이미지 탭의 "이미지 정보 넣기"로 넣으세요.`,
+      `서버의 MOA(${said.not_read})가 이미지 정보 목록(image_info.csv)을 읽을 줄 모릅니다. 폴더에 그 파일이 있으면 서버의 MOA를 업데이트하고 다시 가져오거나, 이미지 탭의 "이미지 정보 넣기"로 넣으세요.`,
     ];
   return said?.words ?? [];
 }
@@ -34,6 +34,8 @@ export function InfoProblems({ said }: { said: InfoListed | null | undefined }) 
     </details>
   );
 }
+
+export const infoProblems = (stats: ReleaseStats): boolean => problems(stats.info_list).length > 0;
 
 /** On a version imported from a folder: what its list of cameras, sites … gave. */
 export function InfoRecord({ stats }: { stats: ReleaseStats }) {

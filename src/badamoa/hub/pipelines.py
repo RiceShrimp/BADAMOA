@@ -50,6 +50,7 @@ from . import (
     autolabel,
     came_in,
     catalog,
+    division,
     drafts,
     embeddings,
     labeling,
@@ -195,7 +196,7 @@ BUILTIN_TEMPLATES: list[dict[str, Any]] = [
     {
         "id": "builtin-sweep",
         "name": "탐색 → 최고 모델 평가 → 내보내기",
-        "description": "하이퍼파라미터 탐색이 끝나면 가장 좋은 실행의 모델을 평가해 나을 때만 SOTA로 지정하고 내보냅니다.",
+        "description": "학습 설정 탐색이 끝나면 가장 좋은 실행의 모델을 평가해 나을 때만 SOTA로 지정하고 내보냅니다.",
         "trigger": "manual",
         "steps": [
             {"kind": "sweep", "config": {"space": {}, "method": "random", "max_runs": 6}},
@@ -242,7 +243,7 @@ def _split_of(release: Release, wanted: str) -> str:
 def _check_alias(alias: str) -> str:
     alias = alias.strip()
     if not training.ALIAS_RE.match(alias) or alias.lower() == "latest" or re.fullmatch(r"[vV]\d+", alias):
-        raise ServiceError(400, "alias는 32자 이내의 글자·숫자·._- 로 짓고, latest나 v1 같은 버전 표기는 쓸 수 없습니다.")
+        raise ServiceError(400, "별칭은 32자 이내의 글자·숫자·._- 로 짓고, latest나 v1 같은 버전 표기는 쓸 수 없습니다.")
     return alias
 
 
@@ -281,7 +282,7 @@ def _model_choice(config: dict[str, Any]) -> dict[str, str] | None:
         return None
     name, alias = str(model.get("name") or "").strip(), str(model.get("alias") or "").strip()
     if not name or not alias:
-        raise ServiceError(400, f"모델을 고르세요: 모델 이름과 alias(예: {DEFAULT_ALIAS}).")
+        raise ServiceError(400, f"모델을 고르세요: 모델 이름과 별칭(예: {DEFAULT_ALIAS}).")
     return {"name": name, "alias": _check_alias(alias)}
 
 
@@ -329,14 +330,14 @@ def node_rules(db: Session, node: Node, kind: str, release: Release | None) -> l
     if not node.enabled:
         return ["작업을 받지 않도록 되어 있음"]
     if kind == "import" and not registry.has_role(node, registry.STORES):
-        why.append("데이터 서버용 서버가 아님 (노드 설정에서 '데이터 서버용'을 켭니다)")
+        why.append("데이터 서버용 서버가 아님 (서버 설정에서 '데이터 서버용'을 켭니다)")
     if kind == "sync" and not registry.runs_models(node):
         why.append("학습용 · 오토라벨용 서버가 아님 (이미지는 학습하거나 오토라벨할 서버로 보냅니다)")
     role = PLACE_ROLE.get(kind)
     if role == registry.AUTOLABELS and not registry.has_role(node, role):
-        why.append("오토라벨용 서버가 아님 (노드 설정에서 '오토라벨용'을 켭니다)")
+        why.append("오토라벨용 서버가 아님 (서버 설정에서 '오토라벨용'을 켭니다)")
     elif role == registry.TRAINS and not registry.has_role(node, role):
-        why.append("학습용 서버가 아님 (노드 설정에서 '학습용'을 켭니다)")
+        why.append("학습용 서버가 아님 (서버 설정에서 '학습용'을 켭니다)")
     if kind == "embed":
         why += embeddings._place_why(node)
     if kind == "autolabel" and not asks.answers_questions(node.agent_version or "", autolabel.SINCE):
@@ -596,6 +597,10 @@ def _clean_confirm(db: Session, dataset: Dataset | None, config: dict[str, Any],
     version = _version_pattern(db, dataset, config)
     if version:
         out["version"] = version
+    if wanted := config.get("divide"):  # into train · val · test as well, as the dialog does (``division``)
+        if division.clean(wanted) is None:
+            raise ServiceError(400, "나누는 비율(ratios)이나 묶음(groups)을 적으세요.")
+        out["divide"] = {k: wanted[k] for k in ("ratios", "by", "groups", "keep") if wanted.get(k) is not None}
     _note_of(config, out)
     return out
 
@@ -607,7 +612,7 @@ def _clean_mix(db: Session, dataset: Dataset | None, config: dict[str, Any], **_
             f"{dataset.name}에는 규칙으로 고른 버전이 없습니다. "
             "프로젝트 화면의 '학습 데이터 고르기'로 먼저 한 버전을 만드세요.",
         )
-    return _clean_confirm(db, dataset, config)
+    return _clean_confirm(db, dataset, {k: v for k, v in config.items() if k != "divide"})
 
 
 def _clean_train(db: Session, dataset: Dataset | None, config: dict[str, Any], **_: Any) -> dict[str, Any]:
@@ -724,7 +729,7 @@ def clean_steps(db: Session, dataset: Dataset | None, steps: list[dict[str, Any]
             raise ServiceError(e.status, f"{where}: {e.message}") from e
         if kind in USES_MODEL and not model_ready and not config.get("model"):
             raise ServiceError(
-                400, f"{where}: 앞에 학습이나 탐색이 없으면 쓸 모델을 고르세요(모델 이름과 alias, 예: {DEFAULT_ALIAS})."
+                400, f"{where}: 앞에 학습이나 탐색이 없으면 쓸 모델을 고르세요(모델 이름과 별칭, 예: {DEFAULT_ALIAS})."
             )
         if kind == "promote" and not measured:
             raise ServiceError(
@@ -1420,11 +1425,20 @@ def _begin(
         release = catalog.get_release(db, release_id)
         draft = drafts.draft_of(db, release.dataset_id)
         edited = drafts.edited_count(db, draft) if draft is not None else 0
-        if edited:
+        divide = c.get("divide")
+        if not edited and divide and _to_divide(db, release, divide):  # nothing fixed, but images to divide
+            version = _version_name(db, release.dataset_id, c.get("version", ""))
+            made = catalog.new_release(
+                db, owner, sources=[release.id], version=version, divide=divide, via=via,
+                note=c.get("note") or f"파이프라인 {run.name}에서 나눔",
+            )  # fmt: skip
+            refs = {"release_out": made["release_id"], "version": version, "edited": 0, "splits": made["splits"]}
+        elif edited:
             version = _version_name(db, release.dataset_id, c.get("version", ""))
             note = c.get("note") or f"파이프라인 {run.name}에서 확정"
-            made = drafts.confirm(db, owner, draft.id, version, note=note, via=via)
+            made = drafts.confirm(db, owner, draft.id, version, note=note, via=via, divide=divide)
             refs = {"release_out": draft.id, "version": version, "edited": edited, "unapproved": made["unapproved"]}
+            refs |= {"splits": made["splits"]} if divide else {}
         else:
             refs = {"edited": 0}
     elif kind == "train":
@@ -1583,13 +1597,13 @@ def _check(db: Session, owner: User, run: PipelineRun, steps: list[dict[str, Any
         return "succeeded", f"{who} · 이미지 {images:,}장 검사 · 라벨이 틀렸을 수 있는 이미지 {wrong:,}장"
     if kind == "embed":
         if refs.get("skipped"):
-            return "succeeded", "이 버전의 이미지는 모두 벡터가 있어 건너뜀"
+            return "succeeded", "이 버전의 이미지는 모두 임베딩이 있어 건너뜀"
         ended = _ended(db, refs.get("job_id"), "임베딩")
         if ended is None or ended[0] != "succeeded":
             return ended
         job = db.get(Job, refs["job_id"])
         result = (job.result or {}) if job else {}
-        return "succeeded", f"벡터 {int(result.get('embedded') or 0):,}개 만듦"
+        return "succeeded", f"임베딩 {int(result.get('embedded') or 0):,}개 만듦"
     if kind == "sync":
         if not refs.get("job_id"):
             return "succeeded", "이미 그 서버에 있음"
@@ -1625,9 +1639,12 @@ def _check(db: Session, owner: User, run: PipelineRun, steps: list[dict[str, Any
         changes = f"새 이미지 {new['added']:,} · 빠짐 {new['removed']:,} · 라벨 바뀜 {new['relabelled']:,}"
         return "succeeded", f"{refs['version']} · 이미지 {refs['items']:,}장 ({new['version']}과 비교: {changes}).{fixes}"
     if kind == "confirm":
-        if not refs.get("edited"):
+        if not refs.get("release_out"):
             return "succeeded", "고친 이미지가 없어 새 버전을 만들지 않음"
-        said = f"{refs['version']} 확정 · 고친 이미지 {refs['edited']:,}장"
+        said = f"{refs['version']} 확정 · 고친 이미지 {refs['edited']:,}장" if refs["edited"] else f"{refs['version']} 만듦"
+        if refs.get("splits"):
+            sides = [(s, refs["splits"].get(s)) for s in ("train", "val", "test")]
+            said += " · " + " · ".join(f"{side} {n:,}" for side, n in sides if n)
         if waiting := (refs.get("unapproved") or {}).get("images"):  # (a step begun before 0.130 does not know)
             said += f" · 그중 라벨링 묶음에서 확인이 끝나지 않은 이미지 {waiting:,}장"
         return "succeeded", said
@@ -2019,7 +2036,7 @@ def _summary(db: Session, project: Project | None, dataset: Dataset | None, step
     if kind == "sync":
         return f"{_node_name(db, c.get('node_id'))}(으)로"
     if kind == "embed":
-        return "벡터가 없는 이미지만" + (where or " · 이미지가 있는 임베딩용 서버에서")
+        return "임베딩이 없는 이미지만" + (where or " · 이미지가 있는 임베딩용 서버에서")
     if kind == "autolabel":
         said = f"{who} · {SPLIT_LABEL.get(c.get('split', ''), c.get('split'))}의 라벨 안 한 이미지{where}"
         return said + (f" · 확신도 {c['accept']} 이상 자동 승인" if c.get("accept") is not None else "")
@@ -2029,7 +2046,7 @@ def _summary(db: Session, project: Project | None, dataset: Dataset | None, step
     if kind == "mix":
         return f"원래 데이터셋의 최신 버전에서 같은 규칙으로 {_version_said(c)}"
     if kind == "confirm":
-        return f"작업 중을 새 버전으로 {_version_said(c)}"
+        return f"작업 중을 새 버전으로 {_version_said(c)}{_divide_said(c)}"
     if kind == "train":
         if c.get("attached"):
             return "따로 시작한 학습"
@@ -2052,6 +2069,20 @@ def _summary(db: Session, project: Project | None, dataset: Dataset | None, step
     if kind == "export":
         return str(c.get("format", "onnx")).upper() + where
     return ""
+
+
+def _to_divide(db: Session, release: Release, divide: dict[str, Any]) -> bool:
+    """Dividing the version this way would move an image."""
+    now = division.members_of(db, release.id)
+    return any(now[i].split != split for i, split in division.of_release(db, release, divide, groups=False).splits.items())
+
+
+def _divide_said(c: dict[str, Any]) -> str:
+    """ · 80/10/10으로 나눔"""
+    divide = c.get("divide") or {}
+    if ratios := divide.get("ratios"):
+        return f" · {'/'.join(f'{float(ratios.get(s) or 0):g}' for s in division.SPLITS)}으로 나눔"
+    return " · 정한 묶음대로 나눔" if divide.get("groups") else ""
 
 
 def _version_said(c: dict[str, Any]) -> str:

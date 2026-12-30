@@ -526,6 +526,7 @@ def test_boxes_that_are_off_are_listed_let_be_and_handed_out(hub, settings, tmp_
     # the image's own screen does not offer it as an object without a label besides
     (run,) = hub.get(f"/api/releases/{v1}/items/{off}/prediction-runs").json()
     assert run["same"] == [[0, 0]]
+    assert run["pairs"] == [[1, 1, 0], [0, 0, 0]]  # the boxes labels can take: with no threshold, the near one too
 
     # let be: not counted, listed apart
     done = hub.put(f"/api/releases/{v1}/items/{part}/let-be", json={"check": "shifted", "note": "가려진 물체"})

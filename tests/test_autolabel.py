@@ -81,6 +81,23 @@ def test_autolabel_screen_runs_targets_and_starting_from_a_dataset(hub, release,
     assert (row["items"], row["keep"], row["accept"], row["gpus"]) == (8, 0.25, 0.9, 0)
     assert row["started_by"] == "admin" and row["node_name"] == "train-node"
 
+    # ---- what it put in by itself nobody has looked at: 검수 counts it, by how sure the model was
+    draft = made["open_release_id"]
+    seen = hub.get(f"/api/releases/{draft}/qa", params={"basis": first["id"]}).json()
+    (offered,) = seen["runs"]
+    assert (offered["id"], offered["kind"], offered["images"]) == (first["id"], "model", 8)
+    assert seen["run"]["checks"]["fresh"]["images"] == 3 == seen["draft"]["left"] == seen["draft"]["edited"]
+    assert all(seen["run"]["checks"][c]["images"] == 0 for c in ("extra", "missed", "unsure"))
+    view = {"suspect": first["id"], "mistake": "fresh"}
+    page = hub.get(f"/api/releases/{draft}/items", params=view).json()
+    assert page["total"] == 3 and all(i["qa"]["boxes"] for i in page["items"])
+    one = page["items"][0]["id"]
+    detail = hub.get(f"/api/releases/{draft}/items/{one}").json()
+    boxes = next(r for r in detail["revisions"] if r["id"] == detail["revision_id"])["boxes"]
+    moved = [[boxes[0][0], 0.4, 0.4, 0.1, 0.1], *boxes[1:]]
+    assert hub.put(f"/api/releases/{draft}/items/{one}/labels", json={"boxes": moved}).status_code == 200
+    assert hub.get(f"/api/releases/{draft}/qa", params={"basis": first["id"]}).json()["draft"]["left"] == 2
+
     shown = hub.get(f"/api/autolabel/runs/{first['id']}").json()
     assert shown["log_count"] > 0 and shown["code"]["name"] == "dummy"
     assert hub.get("/api/autolabel/runs/nope").status_code == 404

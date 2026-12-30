@@ -70,7 +70,7 @@ async def upload(job_id: str, request: Request, name: str = "release.zip", hub: 
         with hub.db.session() as db:
             node = services.authenticate_node(db, token)
             if node is None:
-                raise HTTPException(status_code=401, detail="노드 인증 실패")
+                raise HTTPException(status_code=401, detail="서버 인증 실패")
             exports.check_upload(db, node, job_id)
 
     await anyio.to_thread.run_sync(check)

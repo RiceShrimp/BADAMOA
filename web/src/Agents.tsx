@@ -3,9 +3,12 @@ import { type ApiTokenInfo, api } from "./api";
 import { CopyBlock, Icon, timeAgo, useHubUrl, usePolling } from "./ui";
 
 const CAPABILITIES = [
-  { icon: "server", title: "노드 조회", text: "어떤 서버가 온라인인지, GPU와 디스크가 얼마나 남았는지" },
-  { icon: "activity", title: "작업 실행·추적", text: "작업을 실행하고, 끝날 때까지 기다리고, 로그를 읽고, 취소" },
-  { icon: "alert", title: "진단", text: "실패한 작업의 원인 분석, 전체 노드 상태 점검" },
+  { icon: "database", title: "데이터셋", text: "폴더 가져오기, 버전 비교, 새 버전 만들기, 학습할 데이터 고르기" },
+  { icon: "review", title: "라벨 · 검수", text: "라벨 고치기, 미라벨 · 오라벨 찾기, 라벨링 묶음 만들기, 작업 중을 버전으로 확정" },
+  { icon: "chart", title: "학습 · 파이프라인", text: "학습과 설정 탐색을 시작하고 지표를 보며, 저장한 파이프라인을 실행" },
+  { icon: "box", title: "모델", text: "모델 비교, 이미지에 돌려 보기, 별칭 지정, 무엇으로 만든 모델인지 따라가기" },
+  { icon: "server", title: "서버", text: "어떤 서버가 온라인인지, GPU와 디스크가 얼마나 남았는지" },
+  { icon: "activity", title: "작업 · 진단", text: "작업을 기다리고 로그를 읽고 취소, 실패한 작업의 원인 찾기" },
 ];
 
 export function Agents() {
@@ -93,7 +96,7 @@ export function Agents() {
               )}
             />
           </details>
-          <p className="muted small">연결한 뒤 "MOA 노드 상태 점검해줘"라고 요청해 보세요.</p>
+          <p className="muted small">연결한 뒤 "MOA 서버 상태 점검해줘"라고 요청해 보세요.</p>
         </section>
       </div>
 

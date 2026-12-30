@@ -55,7 +55,7 @@ def remove(home: Path, images: Path | None = None, keep: Iterable[str] = ()) -> 
     home = Path(home).resolve()
     if where is None:
         (home / "node.json").unlink(missing_ok=True)
-        return "등록만 지웠습니다 (설치 스크립트로 설치한 노드가 아님)"
+        return "등록만 지웠습니다 (설치 스크립트로 설치한 서버가 아님)"
     root = where["root"].resolve()
     if not _ours(root, "badamoa") or not _ours(home, "node"):
         raise RuntimeError(f"지울 폴더가 예상과 다릅니다: {root}, {home}")

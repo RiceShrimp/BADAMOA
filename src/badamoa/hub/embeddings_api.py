@@ -280,7 +280,7 @@ async def _encoder_file(job_id: str, request: Request, kind: str, hub: Hub, keep
         with hub.db.session() as db:
             node = services.authenticate_node(db, token)
             if node is None:
-                raise HTTPException(status_code=401, detail="노드 인증 실패")
+                raise HTTPException(status_code=401, detail="서버 인증 실패")
             found = keep(db, hub.settings, _storage(hub), node, job_id, kind, blob)
             db.commit()
             return found

@@ -162,7 +162,7 @@ export function StepChain({
           <>
             <i />
             {s.label}
-            {gate && <span className="pl-gate-mark" title="게이트: 기준을 넘어야 다음으로" aria-label="게이트" />}
+            {gate && <span className="pl-gate-mark" title="기준을 넘어야 다음으로 갑니다" aria-label="기준 있음" />}
             {note && <span className="num">{note}</span>}
           </>
         );
@@ -454,7 +454,7 @@ export function FollowBanner({
       <div className="notice pl-nudge-card">
         <div>
           <strong>이 모델은 아직 평가하지 않았습니다.</strong> 평가하면 다른 모델과 같은 데이터로 비교하고, 검수에서 틀렸을 법한 라벨부터 보고, 지금
-          SOTA보다 나으면 바로 지정할 수 있습니다.
+          SOTA(가장 좋은 모델에 붙이는 별칭)보다 나으면 바로 지정할 수 있습니다.
         </div>
         <button type="button" className="primary small" onClick={() => setAdding(true)}>
           이어서 하기

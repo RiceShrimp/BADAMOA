@@ -56,7 +56,7 @@ def _connect(path: Path) -> Any:
     with _lock:
         if _conn["path"] != str(path):
             if _moving["state"] == "moving":
-                raise ServiceError(409, "벡터 DB를 옮기는 중입니다. 끝난 뒤 다시 하세요.")
+                raise ServiceError(409, "임베딩 저장소를 옮기는 중입니다. 끝난 뒤 다시 하세요.")
             path.mkdir(parents=True, exist_ok=True)
             _conn.update(path=str(path), db=lancedb.connect(str(path)))
         return _conn["db"]
@@ -156,9 +156,9 @@ def _keep_indexed(table: Any, dim: int) -> None:
                 table.create_scalar_index("project_id", index_type="BITMAP")
                 table.create_scalar_index("item_id")
                 table.optimize(cleanup_older_than=timedelta(hours=1))  # earlier versions of the table let go
-            log.info("벡터 색인을 만들었습니다: %s (%d개)", name, rows)
+            log.info("임베딩 색인을 만들었습니다: %s (%d개)", name, rows)
         except Exception as e:  # noqa: BLE001 - searching goes on without (every row, exact)
-            log.warning("벡터 색인을 만들지 못했습니다 (%s): %s", name, e)
+            log.warning("임베딩 색인을 만들지 못했습니다 (%s): %s", name, e)
         finally:
             with _lock:
                 _indexing.discard(name)
@@ -292,7 +292,7 @@ def move(db: Session, settings: HubSettings, target: str) -> dict[str, Any]:
     the Hub using it from there once whole, the old folder removed."""
     path = Path(target.strip()).expanduser() if target.strip() else None
     if path is None or not path.is_absolute():
-        raise ServiceError(400, "벡터 DB를 둘 폴더를 Hub PC의 절대 경로로 적으세요.")
+        raise ServiceError(400, "임베딩 저장소를 둘 폴더를 Hub PC의 절대 경로로 적으세요.")
     old = location(db, settings)
     if path.resolve() == old.resolve():
         raise ServiceError(400, "지금 쓰는 곳과 같은 폴더입니다.")
@@ -307,7 +307,7 @@ def move(db: Session, settings: HubSettings, target: str) -> dict[str, Any]:
         raise ServiceError(400, f"그 폴더에 쓸 수 없습니다: {e}") from e
     with _lock:
         if _moving["state"] == "moving":
-            raise ServiceError(409, "벡터 DB를 이미 옮기는 중입니다.")
+            raise ServiceError(409, "임베딩 저장소를 이미 옮기는 중입니다.")
         _moving.update(state="moving", **{"from": str(old), "to": str(path)}, copied=0, total=_size(old), error="")
         _conn.update(path=None, db=None)
     database = db.get_bind()
@@ -334,11 +334,11 @@ def move(db: Session, settings: HubSettings, target: str) -> dict[str, Any]:
                 session.commit()
             shutil.rmtree(old, ignore_errors=True)
             _moving.update(state="done")
-            log.info("벡터 DB를 옮겼습니다: %s → %s", old, path)
+            log.info("임베딩 저장소를 옮겼습니다: %s → %s", old, path)
         except Exception as e:  # noqa: BLE001 - the old folder stays in use
             _moving.update(state="failed", error=f"{type(e).__name__}: {e}")
             shutil.rmtree(path, ignore_errors=True)
-            log.warning("벡터 DB를 옮기지 못했습니다: %s", e)
+            log.warning("임베딩 저장소를 옮기지 못했습니다: %s", e)
 
     threading.Thread(target=run, name="vectors-move", daemon=True).start()
     return view(db, settings)

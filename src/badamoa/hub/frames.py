@@ -48,7 +48,7 @@ def too_old(node: Node) -> str:
     if version is None or version >= video.SINCE:
         return ""
     need = ".".join(str(n) for n in video.SINCE)
-    return f"{node.name}의 MOA({node.agent_version})는 영상을 가져올 줄 모릅니다. 노드를 {need} 이상으로 업데이트하세요."
+    return f"{node.name}의 MOA({node.agent_version})는 영상을 가져올 줄 모릅니다. {need} 이상으로 업데이트하세요."
 
 
 def _node(db: Session, node_id: str) -> Node:
@@ -69,7 +69,7 @@ def survey(db: Session, settings: HubSettings, node_id: str, path: str) -> dict[
     """How many videos and images a folder on a node has (asked of the node, seconds at most)."""
     node = _node(db, node_id)
     if services.node_status(node, settings) == "offline":
-        raise ServiceError(409, "노드가 꺼져 있어 폴더를 볼 수 없습니다.")
+        raise ServiceError(409, "서버가 꺼져 있어 폴더를 볼 수 없습니다.")
     node_id = node.id
     db.close()  # nothing more from the database while waiting for the node
     return asks.ask(node_id, "videos", {"path": path}, wait=30)
@@ -187,7 +187,7 @@ def registered(db: Session, node: Node, job_id: str, folder: str, after: str = "
     """The pictures of a place some dataset points at, of any project, page by page: a sweep leaves these."""
     job = db.get(Job, job_id)
     if job is None or job.node_id != node.id or job.type != "data.frames" or job.status != "running":
-        raise ServiceError(404, "이 노드에서 실행 중인 정리 작업이 아닙니다.")
+        raise ServiceError(404, "이 서버에서 실행 중인 정리 작업이 아닙니다.")
     if folder not in ((job.params or {}).get("folders") or []):
         raise ServiceError(400, "이 작업이 정리할 폴더가 아닙니다.")
     location = db.scalar(select(StorageLocation).where(StorageLocation.node_id == node.id, StorageLocation.root == folder))

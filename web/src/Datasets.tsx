@@ -1,5 +1,4 @@
 import { AllProjects, useInProject } from "./ProjectPicker";
-import { ReviewRecordCard } from "./ReviewRecord";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   FOLDER_HINT,
@@ -13,24 +12,26 @@ import {
 import { CameIn } from "./CameIn";
 import { ClassFilter } from "./ClassFilter";
 import { MoveDatasetDialog } from "./DatasetMove";
-import { EmbedHistory, NewEmbedding } from "./Explore";
+import { NewEmbedding } from "./Explore";
 import { FolderBrowser, LAYOUT_NAME } from "./FolderBrowser";
-import { HiddenRecord, HiddenSurvey } from "./HiddenList";
-import { InfoRecord, InfoSurvey, PutInfoDialog } from "./ImageInfo";
-import { MixNotice, MixPage, RecipeCard } from "./Mixes";
+import { HiddenSurvey } from "./HiddenList";
+import { InfoSurvey, PutInfoDialog } from "./ImageInfo";
+import { MixPage } from "./Mixes";
 import { NameFilter, type NameOption } from "./NameFilter";
 import { ImportProgress, announceImport, useImports } from "./Imports";
 import { ListDownload } from "./ListDownload";
 import { ChangeSummary, DraftActions, DraftLine, DraftNotice } from "./DraftBar";
+import { withWa } from "./josa";
 import { CHANGE_LABEL } from "./labelDiff";
 import { ItemViewer } from "./ItemViewer";
-import { NewSetDialog } from "./Labeling";
+import { NewSetDialog } from "./NewLabelSet";
+import { VersionAlerts, VersionInfo, VersionNumbers } from "./VersionInfo";
 import { Pager, usePaging } from "./Pager";
-import { Fingerprint, ReleaseCopies } from "./NodeCopies";
 import { ExportDialog, type ItemFilter, NewReleaseDialog, describeFilter } from "./ReleaseMaker";
 import { AddClassesDialog, NoClasses } from "./AddClasses";
-import { ClassNames, VIDEO_DEFAULTS, VideoImport, VideoRecord, type VideoSettings, useSurvey, videoProblem } from "./VideoImport";
-import { ChartsTab, ClassesTab, ModelsTab, ReleasesTab, colorFor } from "./ReleaseTabs";
+import { ClassNames, VIDEO_DEFAULTS, VideoImport, type VideoSettings, useSurvey, videoProblem } from "./VideoImport";
+import { ChartsTab, ClassesTab, ModelsTab, colorFor } from "./ReleaseTabs";
+import { VersionStory } from "./VersionStory";
 import { type Job, type NodeInfo, api } from "./api";
 import {
   type ChangeFilter,
@@ -48,12 +49,11 @@ import {
   TASK_LABEL,
   type TreeDataset,
   announceTrash,
-  bytesLabel,
-  taskLabel,
+    taskLabel,
   type PredictionRun,
   runName,
 } from "./catalogTypes";
-import { Badge, Icon, Modal, Stat, timeAgo, usePolling } from "./ui";
+import { Badge, Icon, Modal, timeAgo, usePolling, openRow } from "./ui";
 
 /**
  * The data screens: projects as cards (``#/datasets``), a project's datasets as cards
@@ -105,6 +105,7 @@ const TABS = [
   { id: "charts", label: "통계" },
   { id: "models", label: "모델" },
   { id: "releases", label: "버전" },
+  { id: "info", label: "정보" }, // the note, 검수's record, servers, where it came from
 ];
 const VIEWS = [
   { id: "large", label: "크게" },
@@ -196,11 +197,14 @@ function ReleaseView({
   const [q, setQ] = useState("");
   const [fixedOnly, setFixedOnly] = useState(false); // only the images the work in progress changed
   const [changeKind, setChangeKind] = useState<ChangeFilter>(""); // and only those changed this way
+  // or against another version: ``?versus=<its id>&changed=<how>``
+  const versus = new URLSearchParams(query).get("versus") ?? "";
+  const versusKind = (new URLSearchParams(query).get("changed") ?? "") as ChangeFilter;
   const { page, setPage, pageSize, setPageSize } = usePaging();
   const listTop = useRef<HTMLDivElement>(null); // the pager above the images: the one under them brings it back
   const [viewing, setViewing] = useState<number | null>(null);
   const [compareWith, setCompareWith] = useState("");
-  const [making, setMaking] = useState<"" | "items" | "classes">("");
+  const [making, setMaking] = useState<"" | "items" | "classes" | "split">("");
   const [labelingSet, setLabelingSet] = useState(false); // making a labeling set of the filtered images
   const [exporting, setExporting] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -225,8 +229,12 @@ function ReleaseView({
     if (q.trim()) params.set("q", q.trim());
     if (fixedOnly) params.set("edited", "true");
     if (fixedOnly && changeKind) params.set("changed", changeKind);
+    if (versus && !fixedOnly) {
+      params.set("versus", versus);
+      if (versusKind) params.set("changed", versusKind);
+    }
     return params.toString();
-  }, [split, state, classIds, site, camera, labelSource, q, fixedOnly, changeKind, hiding]);
+  }, [split, state, classIds, site, camera, labelSource, q, fixedOnly, changeKind, hiding, versus, versusKind]);
   // The images a model's evaluation finds likely wrong are 검수's (its model cards), not this list's order.
   useEffect(() => setPage(0), [filterQuery]);
   // The same filters as the Hub takes them for a new release.
@@ -309,17 +317,11 @@ function ReleaseView({
             <DraftLine release={release} />
           ) : (
           <p className="muted">
-            라벨 공간 {release.label_space.name} · 클래스 {classes.length}개 · {release.created_at.slice(0, 10)} 등록
+            클래스 {classes.length}개 · {release.created_at.slice(0, 10)} 등록
             {release.base && (
               <>
                 {" "}
-                · base <a href={`#/datasets/${release.base.id}`}>{release.base.version}</a>
-              </>
-            )}
-            {release.digest && (
-              <>
-                {" "}
-                · 지문 <Fingerprint digest={release.digest} />
+                · 바탕 <a href={`#/datasets/${release.base.id}`}>{release.base.version}</a>
               </>
             )}
             {(release.same_as ?? []).length > 0 && (
@@ -336,14 +338,10 @@ function ReleaseView({
                 ))}
               </>
             )}
-            {vectors && vectors.total > 0 && (
-              <>
-                {" "}
-                ·{" "}
-                <a href={`#/explore/project/${release.project_id}`} title="이미지 탐색에서 글 · 비슷한 이미지로 찾는 데 쓰는 벡터">
-                  벡터 {vectors.done.toLocaleString()}/{vectors.total.toLocaleString()}장
-                </a>
-              </>
+            {release.note && (
+              <a className="head-note" href={`#/datasets/${release.id}/info`} title={release.note}>
+                메모: {release.note}
+              </a>
             )}
           </p>
           )}
@@ -359,7 +357,7 @@ function ReleaseView({
         ) : (
         <div className="head-actions">
           {release.status === "ready" && (
-            <button onClick={() => setMaking("items")} title="이 버전의 항목을 골라 새 버전을 만들거나 split을 다시 나눕니다">
+            <button onClick={() => setMaking("items")} title="이 버전의 이미지를 골라 새 버전을 만들거나 split을 다시 나눕니다">
               새 버전
             </button>
           )}
@@ -373,8 +371,8 @@ function ReleaseView({
               onClick={() => setEmbedding(true)}
               title={
                 vectors && vectors.total > 0 && vectors.done >= vectors.total
-                  ? "이 버전의 이미지는 모두 벡터가 있습니다 (이미지 탐색에서 찾을 수 있음)"
-                  : "이미지 탐색에서 글 · 비슷한 이미지로 찾을 수 있게 이 버전 이미지의 벡터를 만듭니다"
+                  ? "이 버전의 이미지는 모두 임베딩이 있습니다 (이미지 탐색에서 찾을 수 있음)"
+                  : "이미지 탐색에서 글 · 비슷한 이미지로 찾을 수 있게 이 버전 이미지의 임베딩을 만듭니다"
               }
             >
               임베딩
@@ -402,7 +400,7 @@ function ReleaseView({
           )}
           {isAdmin && (
             <button className="danger" onClick={remove}>
-              삭제
+              휴지통으로
             </button>
           )}
         </div>
@@ -411,69 +409,13 @@ function ReleaseView({
       <DraftNotice release={release} />
       <NoClasses release={release} onAdd={() => setAddingClasses(true)} />
       {addingClasses && <AddClassesDialog release={release} onClose={() => setAddingClasses(false)} />}
-      {release.status === "ready" && <ReviewRecordCard releaseId={release.id} />}
-      {release.status === "ready" && <EmbedHistory releaseId={release.id} fold />}
       {isDraft && fixing && fixing.edited > 0 && (
         <DraftChangesCard releaseId={release.id} edited={fixing.edited} picked={changeKind} onPick={pickChange} />
       )}
 
-      <div className="stats five">
-        <Stat icon="images" label="전체 항목" value={(stats.items ?? 0).toLocaleString()} sub={bytesLabel(stats.bytes)} />
-        {splits.map(([name, s]) => (
-          <Stat key={name} icon="database" label={SPLIT_LABEL[name] ?? name} value={s.items.toLocaleString()} sub={bytesLabel(s.bytes)} />
-        ))}
-        <Stat
-          icon="check"
-          label="라벨 있음"
-          value={(stats.states?.labelled ?? 0).toLocaleString()}
-          sub={`${unit} ${(stats.boxes ?? 0).toLocaleString()}개`}
-        />
-        <Stat
-          icon="review"
-          label="배경"
-          value={(stats.states?.background ?? 0).toLocaleString()}
-          sub={
-            (stats.no_label?.background ?? 0) > 0
-              ? `그중 ${stats.no_label?.background?.toLocaleString()}장은 라벨 파일이 없음`
-              : "라벨 없음 · 찾을 물체 없음"
-          }
-        />
-        {(stats.states?.unlabelled ?? 0) > 0 && (
-          <Stat icon="edit" label="아직 안 함" value={(stats.states?.unlabelled ?? 0).toLocaleString()} sub="라벨할 이미지 · 학습에서 빠짐" />
-        )}
-        {(stats.partial ?? 0) > 0 && (
-          <Stat icon="review" label="일부만 라벨" value={(stats.partial ?? 0).toLocaleString()} sub="일부 클래스만 라벨함 · 학습에서 빠짐" />
-        )}
-        {(stats.hidden?.items ?? 0) > 0 && (
-          <Stat
-            icon="eye"
-            label="가릴 곳 있는 이미지"
-            value={(stats.hidden?.items ?? 0).toLocaleString()}
-            sub={`${(stats.hidden?.places ?? 0).toLocaleString()}곳 · 학습할 때 회색으로 칠함`}
-          />
-        )}
-      </div>
-
       {release.status === "building" && <BuildingBar releaseId={release.id} />}
-      {release.status === "ready" && stats.came_in && (
-        <CameIn
-          key={release.id}
-          releaseId={release.id}
-          name={`${release.dataset.name}-${release.version}`}
-          onChanged={() => {
-            void refresh();
-            void refreshItems();
-          }}
-          onClasses={() => setMaking("classes")}
-          onSplit={() => setMaking("items")}
-        />
-      )}
-      {release.status === "ready" && <ReleaseCopies releaseId={release.id} />}
-      <RecipeCard release={release} />
-      {isDraft && <MixNotice release={release} />}
-      <VideoRecord stats={stats} picked={camera} onPick={setCamera} />
-      {release.status === "ready" && <HiddenRecord stats={stats} />}
-      {release.status === "ready" && <InfoRecord stats={stats} />}
+      <VersionAlerts release={release} />
+      <VersionNumbers release={release} unit={unit} />
       {puttingInfo && (
         <PutInfoDialog
           release={release}
@@ -484,13 +426,6 @@ function ReleaseView({
           }}
         />
       )}
-      {release.note && (
-        <details className="card fold">
-          <summary>메모</summary>
-          <p className="note">{release.note}</p>
-        </details>
-      )}
-
       <nav className="tabs" aria-label="버전 보기">
         {TABS.map((t) => (
           <a key={t.id} href={`#/datasets/${release.id}/${t.id}`} className={tab === t.id ? "active" : ""}>
@@ -507,13 +442,33 @@ function ReleaseView({
       )}
       {tab === "charts" && <ChartsTab release={release} />}
       {tab === "models" && <ModelsTab release={release} />}
-      {tab === "releases" && <ReleasesTab release={release} onCompare={setCompareWith} />}
+      {tab === "releases" && <VersionStory release={release} onCompare={setCompareWith} />}
       {tab === "releases" && compareWith && (
         <CompareCard releaseId={releaseId} otherId={compareWith} onClose={() => setCompareWith("")} />
       )}
 
+      {tab === "info" && (
+        <VersionInfo
+          release={release}
+          unit={unit}
+          vectors={vectors}
+          picked={camera}
+          onCamera={(names) => {
+            setCamera(names);
+            window.location.hash = `#/datasets/${release.id}/images`; // the images of that video
+          }}
+          onChanged={() => {
+            void refresh();
+            void refreshItems();
+          }}
+          onClasses={() => setMaking("classes")}
+          onSplit={() => setMaking("split")}
+        />
+      )}
+
       {tab === "images" && (
         <>
+      {versus && <VersusCard releaseId={release.id} otherId={versus} picked={versusKind} />}
       <div className="filters">
         <select value={split} onChange={(e) => setSplit(e.target.value)} aria-label="split">
           <option value="all">모든 split</option>
@@ -645,7 +600,7 @@ function ReleaseView({
 
       <Pager page={page} pages={pages} onGo={setPage} pageSize={pageSize} onPageSize={setPageSize} innerRef={listTop} />
 
-      {items && items.items.length === 0 && <div className="card empty">조건에 맞는 항목이 없습니다.</div>}
+      {items && items.items.length === 0 && <div className="card empty">조건에 맞는 이미지가 없습니다.</div>}
       {view === "list" ? (
         <div className="card table-wrap">
           <table className="plain item-list">
@@ -660,7 +615,7 @@ function ReleaseView({
             </thead>
             <tbody>
               {items?.items.map((item, i) => (
-                <tr key={item.id} onClick={() => setViewing(page * pageSize + i)} className="clickable">
+                <tr key={item.id} {...openRow(() => setViewing(page * pageSize + i))}>
                   <td className="item-thumb">
                     {item.thumb_url && (
                       <Shot
@@ -715,7 +670,7 @@ function ReleaseView({
                   <Icon name="edit" size={11} />
                 </span>
               )}
-              {item.fixed && item.change && <ChangeBadge change={item.change} draft={isDraft} />}
+              {(item.fixed || versus) && item.change && <ChangeBadge change={item.change} draft={isDraft} versus={Boolean(versus)} />}
               {item.check && item.check.missed + item.check.extra + (item.check.reclass ?? 0) + (item.check.shifted ?? 0) > 0 && (
                 <span
                   className="check-mark"
@@ -805,6 +760,7 @@ function ReleaseView({
           filter={filter}
           filtered={items?.total ?? 0}
           editClasses={making === "classes"}
+          splitFirst={making === "split"}
           onClose={() => setMaking("")}
           onCreated={(id) => {
             setMaking("");
@@ -834,7 +790,7 @@ function ReleaseView({
 }
 
 /** On a thumbnail: how the work in progress changed this image's labels (+added −removed ⤢moved ⇄reclassed). */
-function ChangeBadge({ change, draft }: { change: Record<ChangeKind, number> & { hidden?: number }; draft: boolean }) {
+function ChangeBadge({ change, draft, versus = false }: { change: Record<ChangeKind, number> & { hidden?: number }; draft: boolean; versus?: boolean }) {
   const parts: [ChangeKind, string][] = [
     ["added", "+"],
     ["removed", "−"],
@@ -844,7 +800,7 @@ function ChangeBadge({ change, draft }: { change: Record<ChangeKind, number> & {
   const title = [...parts.map(([k]) => `${CHANGE_LABEL[k]} ${change[k]}`), ...(change.hidden ? [`가릴 곳 ${change.hidden}`] : [])].join(" · ");
   const shown = parts.filter(([k]) => change[k] > 0);
   return (
-    <span className="change-badge" title={`${draft ? "이 작업 중에서" : "작업 중에서"} 고침: ${title}`}>
+    <span className="change-badge" title={versus ? `비교한 버전과 다름: ${title}` : `${draft ? "이 작업 중에서" : "작업 중에서"} 고침: ${title}`}>
       <Icon name="edit" size={10} />
       {change.hidden ? <span>▨{change.hidden}</span> : null}
       {shown.length === 0 ? !change.hidden && <span>상태</span> : shown.map(([k, sign]) => (
@@ -870,11 +826,20 @@ function DraftChangesCard({
   onPick: (kind: ChangeFilter) => void;
 }) {
   const { data: changes } = usePolling(() => api<DraftChanges>(`/releases/${releaseId}/changes`), 30000, [releaseId, edited]);
+  const [open, setOpen] = useState(false); // which class became which, states, who: one press away
   if (!changes) return null;
+  const more = changes.class_changes.length + changes.states.length + changes.editors.length + (changes.modules?.length ?? 0) > 0;
   return (
-    <div className="card draft-changes">
-      <div className="eyebrow">바뀐 내용 · {changes.base?.version ?? "바탕"}과 비교 · 이미지 {changes.images.toLocaleString()}장</div>
+    <div className={`card draft-changes ${open ? "open" : ""}`}>
+      <span className="small">
+        <strong>바뀐 것</strong> <span className="muted">{withWa(changes.base?.version ?? "바탕")} 비교 · 이미지 {changes.images.toLocaleString()}장</span>
+      </span>
       <ChangeSummary changes={changes} picked={picked} onPick={onPick} />
+      {more && (
+        <button type="button" className="link small" onClick={() => setOpen(!open)} aria-expanded={open}>
+          {open ? "접기" : "자세히"}
+        </button>
+      )}
     </div>
   );
 }
@@ -887,6 +852,37 @@ function BuildingBar({ releaseId }: { releaseId: string }) {
       <strong className="small">등록 중</strong>
       <ImportProgress info={info} />
       <span className="muted small">들어온 이미지부터 아래에 보입니다. 다른 화면으로 가도 등록은 계속됩니다.</span>
+    </div>
+  );
+}
+
+/** To the images that changed that way between two versions; those that went are the other version's own. */
+function goVersus(releaseId: string, otherId: string, kind: ChangeFilter) {
+  const [at, against] = kind === "out" ? [otherId, releaseId] : [releaseId, otherId];
+  window.location.hash = `#/datasets/${at}/images?versus=${against}${kind ? `&changed=${kind === "out" ? "in" : kind}` : ""}`;
+}
+
+/** Over the images, when they are those that differ from another version: the same numbers as 작업 중 has. */
+function VersusCard({ releaseId, otherId, picked }: { releaseId: string; otherId: string; picked: ChangeFilter }) {
+  const { data: diff, error } = usePolling(() => api<CompareResult>(`/releases/${releaseId}/compare?other=${otherId}`), 0, [releaseId, otherId]);
+  return (
+    <div className="card draft-changes versus-card">
+      <div className="card-head">
+        <div className="eyebrow keep-case">
+          {diff ? (
+            <>
+              <a href={`#/datasets/${otherId}`}>{diff.other.version}</a> → {diff.release.version} · 라벨이 바뀐 이미지 {diff.changes.images.toLocaleString()}장
+            </>
+          ) : (
+            "두 버전을 비교하는 중…"
+          )}
+        </div>
+        <a className="icon-btn" href={`#/datasets/${releaseId}/images`} title="비교를 끝내고 모든 이미지 보기" aria-label="비교 닫기">
+          <Icon name="x" />
+        </a>
+      </div>
+      {error && <div className="error">{error}</div>}
+      {diff && <ChangeSummary changes={diff.changes} picked={picked} onPick={(kind) => goVersus(releaseId, otherId, kind)} />}
     </div>
   );
 }
@@ -917,21 +913,17 @@ function CompareCard({ releaseId, otherId, onClose }: { releaseId: string; other
       {error && <div className="error">{error}</div>}
       {diff && (
         <>
-          <div className="stats">
-            <Stat icon="plus" label="추가된 항목" value={diff.added.toLocaleString()} sub={`전체 ${signed(diff.release.items - diff.other.items)}`} />
-            <Stat icon="x" label="제거된 항목" value={diff.removed.toLocaleString()} />
-            <Stat icon="review" label="라벨이 바뀐 항목" value={diff.relabelled.toLocaleString()} sub="가리키는 개정이 다름" />
-            <Stat icon="flow" label="split이 바뀐 항목" value={diff.moved_split.toLocaleString()} />
-            {(diff.release.hidden > 0 || diff.other.hidden > 0) && (
-              <Stat
-                icon="eye"
-                label="가릴 곳 있는 이미지"
-                value={diff.release.hidden.toLocaleString()}
-                sub={`${diff.other.version} ${diff.other.hidden.toLocaleString()} · 둘 다 있는 이미지에서 +${diff.hidden.added.toLocaleString()}곳 −${diff.hidden.removed.toLocaleString()}곳`}
-              />
-            )}
-          </div>
-          {diff.label_space_changed && <div className="notice">두 버전의 라벨 공간이 다릅니다. 클래스는 이름으로 맞춰 비교했습니다.</div>}
+          <p className="muted small">
+            이미지 {diff.other.items.toLocaleString()} → {diff.release.items.toLocaleString()}장 · 라벨이 바뀐 이미지 {diff.changes.images.toLocaleString()}장. 숫자를 누르면 그
+            이미지가 앞뒤 라벨과 함께 나옵니다.
+          </p>
+          <ChangeSummary changes={diff.changes} onPick={(kind) => kind && goVersus(releaseId, otherId, kind)} />
+          {diff.changes.images > 0 && (
+            <button type="button" className="small versus-all" onClick={() => goVersus(releaseId, otherId, "")}>
+              라벨이 바뀐 이미지 {diff.changes.images.toLocaleString()}장 모두 보기
+            </button>
+          )}
+          {diff.label_space_changed && <p className="muted small">두 버전의 클래스 목록이 달라 이름으로 맞춰 비교했습니다.</p>}
           <div className="table-wrap">
             <table>
               <thead>
@@ -1211,13 +1203,13 @@ export function ImportDialog({ projectId, onClose }: { projectId: string; onClos
       ) : !job ? (
         <form onSubmit={submit}>
           <p className="muted">
-            노드에 있는 폴더를 그대로 등록합니다. 이미지는 복사하지 않고, 해시·크기·라벨·썸네일만 Hub에 저장합니다. 영상 폴더면 화면을 뽑아
+            서버에 있는 폴더를 그대로 등록합니다. 이미지는 복사하지 않고, 해시·크기·라벨·썸네일만 Hub에 저장합니다. 영상 폴더면 화면을 뽑아
             이미지로 등록합니다.
           </p>
           <label>
-            데이터가 있는 노드
+            데이터가 있는 서버
             <select value={form.node_id} onChange={set("node_id")} required>
-              {!nodes.some(isDataServer) && <option value="">데이터 서버용 노드가 없습니다</option>}
+              {!nodes.some(isDataServer) && <option value="">역할이 데이터 서버용인 서버가 없습니다</option>}
               {nodes.map((n) => (
                 <option key={n.id} value={n.id} disabled={!isDataServer(n)}>
                   {n.name} {n.status === "online" ? "" : "(오프라인)"}
@@ -1226,11 +1218,11 @@ export function ImportDialog({ projectId, onClose }: { projectId: string; onClos
               ))}
             </select>
             {nodes.length > 0 && !nodes.some(isDataServer) && (
-              <span className="muted small field-hint">데이터가 있는 서버의 노드 설정에서 역할 &quot;데이터 서버용&quot;을 켜세요.</span>
+              <span className="muted small field-hint">데이터가 있는 서버의 설정에서 역할 &quot;데이터 서버용&quot;을 켜세요.</span>
             )}
           </label>
           <div className="field-label">
-            폴더 경로 <span className="muted small">(그 노드에서의 경로)</span>
+            폴더 경로 <span className="muted small">(그 서버에서의 경로)</span>
             <div className="input-with-button">
               <input
                 value={form.path}
@@ -1247,6 +1239,10 @@ export function ImportDialog({ projectId, onClose }: { projectId: string; onClos
                 <Icon name="folder" size={13} /> 찾아보기
               </button>
             </div>
+            {survey?.gone && <span className="bad-text small field-hint">{node?.name ?? "이 서버"}에 없는 폴더입니다. 경로를 확인하거나 찾아보기로 고르세요.</span>}
+            {survey && !survey.gone && !survey.partial && survey.images === 0 && survey.videos === 0 && (
+              <span className="bad-text small field-hint">이 폴더에는 이미지도 영상도 없습니다.</span>
+            )}
             {layout && <span className="muted small field-hint">{LAYOUT_NAME[layout] ?? layout} 형식으로 보입니다. 형식은 자동 감지로 두면 됩니다.</span>}
             {!asVideo && form.path && <HiddenSurvey found={survey?.hidden} version={node?.agent_version ?? ""} />}
             {!asVideo && form.path && <InfoSurvey found={survey?.info} skip={skipInfo} onSkip={setSkipInfo} />}
@@ -1263,7 +1259,7 @@ export function ImportDialog({ projectId, onClose }: { projectId: string; onClos
                 </label>
               </div>
             )}
-            {node && node.status !== "online" && <span className="muted small field-hint">노드가 꺼져 있어 폴더를 볼 수 없습니다. 경로를 직접 적으세요.</span>}
+            {node && node.status !== "online" && <span className="muted small field-hint">서버가 꺼져 있어 폴더를 볼 수 없습니다. 경로를 직접 적으세요.</span>}
           </div>
           <div className="field-label">
             데이터셋
@@ -1462,8 +1458,15 @@ export function ImportDialog({ projectId, onClose }: { projectId: string; onClos
           {job.wait_reason && job.status === "queued" && <div className="notice">{job.wait_reason}</div>}
           {progress && <ImportProgress info={progress} />}
           {releaseId && <CameIn releaseId={releaseId} name={`${form.dataset}-${form.version}`} counts />}
-          {lastLog && !releaseId && <pre className="json">{lastLog}</pre>}
-          {job.error && <div className="error">{job.error} 자세한 내용은 작업 화면의 로그를 확인하세요.</div>}
+          {lastLog && (job.status === "queued" || job.status === "running") && <pre className="json">{lastLog}</pre>}
+          {job.error && (
+            <div className="error job-why">
+              {job.error}{" "}
+              <a className="small" href="#/jobs" onClick={onClose}>
+                작업 화면에서 로그 보기
+              </a>
+            </div>
+          )}
           {(job.status === "queued" || job.status === "running") && (
             <p className="muted small">창을 닫아도 등록은 계속됩니다. 진행 상황은 화면 오른쪽 위 "등록 중"에서 볼 수 있습니다.</p>
           )}
@@ -1471,6 +1474,17 @@ export function ImportDialog({ projectId, onClose }: { projectId: string; onClos
             <button onClick={onClose} className={job.status === "queued" || job.status === "running" ? "primary" : ""}>
               {job.status === "queued" || job.status === "running" ? "닫고 다른 작업 하기" : "닫기"}
             </button>
+            {(job.status === "failed" || job.status === "canceled") && (
+              <button
+                className="primary"
+                onClick={() => {
+                  setJob(null); // the form as it was filled
+                  setLastLog("");
+                }}
+              >
+                고쳐서 다시
+              </button>
+            )}
             {releaseId && (
               <a
                 className="btn primary-link"

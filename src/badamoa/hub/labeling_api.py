@@ -28,6 +28,8 @@ class NewSet(BaseModel):
     filter: dict[str, Any] | None = None
     part_size: int = 50
     review: bool = True
+    assignees: list[str] = []  # user ids the parts are given to in turn; none: on the board
+    reviewer: str = ""
 
 
 @router.post("/label-sets")
@@ -41,9 +43,17 @@ def create_set(body: NewSet, user: User = Depends(current_user), db: Session = D
         match=body.filter,
         part_size=body.part_size,
         review=body.review,
+        assignees=body.assignees,
+        reviewer=body.reviewer,
     )
     db.commit()
     return labeling.set_view(db, user, found.id)
+
+
+@router.get("/label-sets/people")
+def people(user: User = Depends(current_user), db: Session = Depends(db_session)) -> dict[str, Any]:
+    """Whoever a new set's parts can be given to."""
+    return {"people": labeling.people(db), "me": user.id}
 
 
 @router.get("/label-sets/{set_id}")

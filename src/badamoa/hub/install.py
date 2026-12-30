@@ -67,7 +67,7 @@ def ensure_node_wheel(settings: HubSettings) -> str:
     root, uv = _source_root(), shutil.which("uv")
     if root is None or uv is None:
         hint = "`badamoa hub publish-wheel <wheel>`로 올리세요"
-        log.warning("노드 설치 파일(badamoa %s wheel)이 없습니다. %s.", services.HUB_VERSION, hint)
+        log.warning("서버 설치 파일(badamoa %s wheel)이 없습니다. %s.", services.HUB_VERSION, hint)
         return "missing"
     done = subprocess.run(
         [uv, "build", "--wheel", "--out-dir", str(settings.wheels_dir), str(root)],
@@ -76,9 +76,9 @@ def ensure_node_wheel(settings: HubSettings) -> str:
         timeout=600,
     )
     if done.returncode != 0 or node_wheel(settings) is None:
-        log.warning("노드 설치 파일을 만들지 못했습니다: %s", (done.stderr or done.stdout)[-500:])
+        log.warning("서버 설치 파일을 만들지 못했습니다: %s", (done.stderr or done.stdout)[-500:])
         return "missing"
-    log.info("노드 설치 파일을 만들었습니다: %s", node_wheel(settings).name)
+    log.info("서버 설치 파일을 만들었습니다: %s", node_wheel(settings).name)
     return "built"
 
 

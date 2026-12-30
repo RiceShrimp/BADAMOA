@@ -32,7 +32,7 @@ from typing import Any
 from sqlalchemy import Table, bindparam, delete, func, insert, select, update
 from sqlalchemy.orm import Session
 
-from . import catalog, fit, hub_storage, qa, services
+from . import catalog, findings, fit, hub_storage, qa, services
 from .catalog_models import (
     Batch,
     Dataset,
@@ -50,16 +50,18 @@ from .catalog_models import (
     Release,
     ReleaseItem,
     RevisionClass,
+    VersionDiff,
+    VersionDiffItem,
 )
 from .db import write_lock
 from .models import Job, User
-from .module_models import ModuleRun, ModuleRunItem
+from .module_models import ModuleRun, ModuleRunItem, RunVerdict
 from .services import ServiceError
 from .train_models import ModelJob, ModelVersion, Pipeline, PipelineRun, Run, Sweep
 
 CHUNK = 800  # values bound at once; SQLite takes up to 999
 JOB_WHAT = {"train.run": "학습", "data.export": "내려받기", "data.sync": "서버로 이미지 보내기", "module.run": "모듈 실행"}
-OP_WHAT = {"eval": "평가", "autolabel": "오토라벨", "export": "모델 내보내기", "predict": "모델 테스트"}
+OP_WHAT = {"eval": "평가", "autolabel": "오토라벨", "export": "모델 내보내기", "predict": "모델 추론"}
 
 
 def _chunks(values: Iterable[Any], size: int = CHUNK) -> list[list[Any]]:
@@ -494,6 +496,9 @@ def move(db: Session, user: User, dataset_id: str, project_id: str, name: str = 
     copied = sorted(set(shared) | set(known))
     item_map, rev_map = _copy_images(db, dataset, target.id, copied, known) if copied else ({}, {})
     if item_map:
+        for table in (VersionDiffItem, VersionDiff):  # they name the images that were copied: worked out again
+            db.execute(delete(table).where(table.after_id.in_(_releases(dataset))))
+            db.execute(delete(table).where(table.before_id.in_(_releases(dataset))))
         moved_rel = ReleaseItem.__table__
         _remap(db, moved_rel, moved_rel.c.release_id.in_(_releases(dataset)), item_map, rev_map)
         _remap(db, MixFix.__table__, MixFix.__table__.c.release_id.in_(_releases(dataset)), item_map, rev_map)
@@ -509,6 +514,11 @@ def move(db: Session, user: User, dataset_id: str, project_id: str, name: str = 
         fit.forget(db, module_runs)
         read = ModuleRunItem.__table__
         _remap(db, read, read.c.run_id.in_(module_runs), item_map, rev_map)
+        verdicts = RunVerdict.__table__
+        _remap(db, verdicts, verdicts.c.run_id.in_(module_runs), item_map)
+        _remap(db, verdicts, verdicts.c.run_id.in_(ops), item_map)
+        for runs in (module_runs, ops):  # worked out anew for the labels as they are numbered there
+            findings.forget(db, runs)
     dropped = _leave_behind(db, copied, rev_map) if copied else 0
     alone = [i for i in items if i not in item_map]
     for chunk in _chunks(alone):

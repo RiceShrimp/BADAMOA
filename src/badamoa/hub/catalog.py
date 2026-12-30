@@ -16,7 +16,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from sqlalchemy import and_, case, func, insert, literal, or_, select
+from sqlalchemy import and_, case, exists, func, insert, literal, or_, select
 from sqlalchemy.orm import Session
 
 from badamoa import video as video_import
@@ -29,17 +29,19 @@ from . import (  # these import this module too: each uses the other only when c
     asks,
     came_in,
     checks,
+    division,
     drafts,
+    findings,
     fit,
     frames,
     hub_storage,
     image_infos,
-    label_diff,
     labeling,
     mixes,
     qa,
     review,
     services,
+    version_diff,
 )
 from .catalog_models import (
     Batch,
@@ -253,6 +255,45 @@ def project_tasks(db: Session) -> dict[str, list[str]]:
     return found
 
 
+def live_item() -> Any:
+    """Of an image: some version that is not in the trash (or a work in progress) has it."""
+    alive = select(Release.id).where(Release.deleted_at.is_(None))
+    return exists().where(ReleaseItem.item_id == Item.id, ReleaseItem.release_id.in_(alive))
+
+
+_live_images: dict[str, tuple[Any, int]] = {}  # per project with something in the trash: what it was counted for, how many
+
+
+def project_images(db: Session) -> dict[str, int]:
+    """How many images each project has, without those only versions in the trash have. Asked every few seconds: a
+    project with nothing in the trash is counted by its images alone, any other again once its versions changed."""
+    images = dict(db.execute(select(Item.project_id, func.count(Item.id)).group_by(Item.project_id)).all())
+    binned = (
+        select(Dataset.project_id)
+        .join(Release, Release.dataset_id == Dataset.id)
+        .where(Release.deleted_at.is_not(None))
+    )
+    versions = (
+        select(Dataset.project_id, Release.id, Release.status, Release.base_release_id)
+        .join(Dataset, Dataset.id == Release.dataset_id)
+        .where(Release.deleted_at.is_(None))
+        .order_by(Release.id)
+    )
+    alive: dict[str, list[Any]] = {project_id: [] for project_id in db.scalars(binned.distinct())}
+    for project_id, *version in db.execute(versions):
+        if project_id in alive:
+            alive[project_id].append(tuple(version))
+    for project_id, now in alive.items():
+        if project_id not in images:
+            continue
+        key = (images[project_id], tuple(now))
+        if _live_images.get(project_id, (None, 0))[0] != key:
+            query = select(func.count(Item.id)).where(Item.project_id == project_id, live_item())
+            _live_images[project_id] = (key, db.scalar(query) or 0)
+        images[project_id] = _live_images[project_id][1]
+    return images
+
+
 def list_projects(db: Session) -> list[dict[str, Any]]:
     projects = db.scalars(select(Project).where(Project.deleted_at.is_(None)).order_by(Project.folder, Project.name)).all()
     tasks = project_tasks(db)
@@ -264,7 +305,7 @@ def list_projects(db: Session) -> list[dict[str, Any]]:
             .group_by(Dataset.project_id)
         ).all()
     )
-    items = dict(db.execute(select(Item.project_id, func.count(Item.id)).group_by(Item.project_id)).all())
+    items = project_images(db)
     return [
         {
             "id": p.id,
@@ -647,14 +688,14 @@ def import_node_problem(node: Node | None) -> None:
     if not node.enabled:
         raise ServiceError(400, f"{node.name}은(는) 작업을 받지 않도록 되어 있습니다.")
     if not registry.has_role(node, registry.STORES):
-        hint = "데이터가 있는 서버의 노드 설정에서 '데이터 서버용'을 켜세요"
+        hint = "데이터가 있는 서버의 설정에서 '데이터 서버용'을 켜세요"
         raise ServiceError(400, f"{node.name}은(는) 데이터 서버용 서버가 아닙니다. {hint}.")
 
 
 def _import_job(db: Session, node: Node, job_id: str) -> Job:
     job = db.get(Job, job_id)
     if job is None or job.node_id != node.id or job.type != "data.import" or job.status != "running":
-        raise ServiceError(404, "이 노드에서 실행 중인 가져오기 작업이 아닙니다.")
+        raise ServiceError(404, "이 서버에서 실행 중인 가져오기 작업이 아닙니다.")
     return job
 
 
@@ -805,8 +846,11 @@ def import_begin(
         .limit(1)
     )
     db.flush()
+    before = db.get(Release, base_id) if base_id else None
     release = Release(
         dataset_id=dataset.id,
+        division=dict(before.division or {}) if before is not None and before.dataset_id == dataset.id else {},
+        made={"how": ["video" if body.format == "video" else "import"]},
         version=p["version"],
         label_space_id=space.id,
         base_release_id=base_id,
@@ -1068,6 +1112,13 @@ def import_items(
     labels, splits = _carried(db, release, space, waiting, batch.name)
     if labels:
         came_in.note_carried(progress, waiting, labels)
+    # the folder says no split: the one the version before has the image in, or the group it was divided by
+    plain = {
+        items[sha].id: (items[sha].camera or "", items[sha].site or "", items[sha].rel_path or "")
+        for sha, data in incoming.items()
+        if data.split not in ("train", "val", "test") and items[sha].id not in splits
+    }
+    splits |= division.inherited(db, _before_in_dataset(db, release), plain)
     for sha, data in incoming.items():
         item = items[sha]
         history = revisions.get(item.id, [])
@@ -1153,6 +1204,12 @@ def import_items(
         progress["videos"] = [int(n) for n in chunk.videos]
     release.stats = {**stats, "import": progress}
     return {"accepted": len(incoming)}
+
+
+def _before_in_dataset(db: Session, release: Release) -> Release | None:
+    """The version of the same dataset it goes on from."""
+    base = db.get(Release, release.base_release_id) if release.base_release_id else None
+    return base if base is not None and base.dataset_id == release.dataset_id else None
 
 
 HIDDEN_LIST_SINCE = (0, 124, 0)  # nodes from here on read a folder's list of places to hide
@@ -1327,8 +1384,9 @@ def _carried(
 RECENT_IMPORTS_S = 30 * 60  # finished ones stay listed this long
 
 
-def imports(db: Session) -> list[dict[str, Any]]:
-    """Dataset imports that are queued or running, and those that ended in the last half hour."""
+def imports(db: Session, user_id: str = "") -> list[dict[str, Any]]:
+    """Dataset imports that are queued or running, and those that ended in the last half hour. ``user_id``: whose
+    screen it is (``mine``)."""
     since = utcnow() - timedelta(seconds=RECENT_IMPORTS_S)
     jobs = db.scalars(
         select(Job)
@@ -1349,6 +1407,14 @@ def imports(db: Session) -> list[dict[str, Any]]:
     targets = [j.node_id or j.target_node_id for j in jobs if j.node_id or j.target_node_id]
     nodes = {n.id: n.name for n in db.scalars(select(Node).where(Node.id.in_(targets)))}
     out = []
+    came = {  # versions that are there, by project, dataset and name
+        (project_id, name, version)
+        for project_id, name, version in db.execute(
+            select(Dataset.project_id, Dataset.name, Release.version)
+            .join(Release, Release.dataset_id == Dataset.id)
+            .where(Release.status == "ready", Release.version.in_([(j.params or {}).get("version", "") for j in jobs]))
+        )
+    }
     for job in jobs:
         params = job.params or {}
         project = db.get(Project, params.get("project_id") or "")
@@ -1414,6 +1480,9 @@ def imports(db: Session) -> list[dict[str, Any]]:
                 "started_at": iso(job.started_at),
                 "finished_at": iso(job.finished_at),
                 "error": job.error or "",
+                "mine": bool(user_id) and job.created_by == user_id,  # a failed one is told to who started it only
+                # it failed, and the same version came in since
+                "again": status == "failed" and tuple(params.get(k) for k in ("project_id", "dataset", "version")) in came,
                 # asked to stop, its server not done yet: "stop" (what it read goes) or "pause" (it stays)
                 "stopping": ("pause" if params.get("paused") else "stop")
                 if job.status in ACTIVE and job.cancel_requested
@@ -1824,8 +1893,15 @@ def list_items(
     ids: list[int] | None = None,
     page: bool = True,
     hidden: str = "",
+    versus: str = "",
+    least: dict[str, float] | None = None,
+    only_run: bool = False,
 ) -> dict[str, Any]:
-    """A page of a release's items. ``hidden``: ``yes`` (only images with places to hide) or ``no``.
+    """A page of a release's items. ``versus``: another version's id: only the images that differ from it, ``changed``
+    that way (``version_diff.picked``; ``in``: images the other one has not), each with how many of its labels.
+    ``suspect`` may be an 오토라벨 run instead of an evaluation (``findings``): then ``mistake`` is one of
+    ``findings.CHECKS`` and ``least`` how doubtful, by check; ``only_run``: with it, only images the run put labels
+    into or has something to say of. ``hidden``: ``yes`` (only images with places to hide) or ``no``.
     ``ids``: only these, in this order (이미지 탐색's results, opened one by one).
     ``page=False``: the whole list instead, as ``{"query": …}`` (a select of ``ReleaseItem, Item`` in the list's
     order), for a list file (``item_lists``).
@@ -1859,13 +1935,27 @@ def list_items(
             if changed not in (*drafts.KINDS, "hidden"):
                 raise ServiceError(400, "changed는 added, removed, moved, reclassed, hidden 중 하나여야 합니다.")
             query = query.where(ReleaseItem.item_id.in_(drafts.items_changed(db, draft, changed)))
+    other = get_release(db, versus) if versus else None
+    if other is not None and not edited:
+        query = query.where(ReleaseItem.item_id.in_(version_diff.picked(db, release, other, changed)))
     limit = max(1, min(limit, MAX_PAGE))
     order = [ReleaseItem.item_id]
+    run = findings.basis(db, release, suspect) if suspect and findings.is_run(db, suspect) else None
+    floor = least or {}
+    if run is not None:
+        findings.ready(db, release, run)
+        if only_run:
+            query = query.where(findings.touched(run.id))
     if ids:
         wanted = list(dict.fromkeys(int(i) for i in ids))[:MAX_IDS]
         query = query.where(ReleaseItem.item_id.in_(wanted))
         order = [case({item_id: n for n, item_id in enumerate(wanted)}, value=ReleaseItem.item_id), ReleaseItem.item_id]
-    if suspect:
+    if run is not None and mistake:
+        if mistake not in findings.CHECKS:
+            raise ServiceError(400, f"mistake는 {', '.join(findings.CHECKS)} 중 하나여야 합니다.")
+        query = query.where(findings.over(run.id, mistake, floor.get(mistake, 0.0)))
+        order = [findings.order_of(run.id, mistake).desc(), ReleaseItem.item_id]
+    elif suspect and run is None:
         op = checks.check_of(db, release, suspect)
         query = query.join(
             ItemPrediction, and_(ItemPrediction.op_id == op.id, ItemPrediction.item_id == ReleaseItem.item_id)
@@ -1884,9 +1974,9 @@ def list_items(
     of_class: dict[int, list[int]] = {}
     chosen = parse_picks(picks or [])
     if chosen:
-        if ("model", fit.CHECK) in chosen:
+        if ("model", fit.CHECK) in chosen and run is None:
             fit.ready(db, fit.ask(db, release, suspect, counting), wait=not page)
-        found_by, hits = picks_condition(db, release, chosen, suspect, counting, at, picked, let_be)
+        found_by, hits = picks_condition(db, release, chosen, suspect, counting, at, picked, let_be, run, floor)
         query = query.where(found_by)
         order = [hits.desc(), ReleaseItem.item_id]
     elif check:
@@ -1903,13 +1993,17 @@ def list_items(
         if picked:
             of_class = qa.of_classes(db, release.id, check, picked, at)
             query = query.where(ReleaseItem.item_id.in_(list(of_class)))
+    elif picked and run is not None and mistake:
+        found_of = findings.of_classes(db, release, run.id, mistake, picked, floor.get(mistake, 0.0))
+        query = query.where(ReleaseItem.item_id.in_(found_of))
     elif picked and suspect and mistake in checks.MISTAKES:
         found_of = checks.mistakes_of_classes(db, release, suspect, mistake, picked, counting)
         query = query.where(ReleaseItem.item_id.in_(list(found_of)))
     elif picked and not (suspect and mistake == fit.CHECK):
         holding = select(RevisionClass.revision_id).where(RevisionClass.class_id.in_(picked))
         query = query.where(ReleaseItem.revision_id.in_(holding))
-    judged = "" if chosen else check or (mistake if suspect and mistake in checks.FOUND else "")  # whose 문제 없음
+    by_model = (*findings.CHECKS, fit.CHECK)
+    judged = "" if chosen else check or (mistake if suspect and mistake in by_model else "")  # whose 문제 없음
     if judged:
         kept = checks.let_be(judged, ReleaseItem.item_id, ReleaseItem.revision_id)
         query = query.where(kept if let_be else ~kept)
@@ -1927,11 +2021,13 @@ def list_items(
     # an evaluation's findings on each image, at the thresholds asked for, against this version's labels
     mistakes = (
         checks.page_counts(db, release, suspect, [item.id for _, item in rows], counting or checks.rule())
-        if suspect and rows
+        if suspect and run is None and rows
         else {}
     )
     fixed = drafts.edited_ids(db, draft, [item.id for _, item in rows]) if draft is not None and rows else set()
     change = drafts.change_counts(db, draft, list(fixed)) if fixed else {}
+    if other is not None and rows:
+        change = version_diff.of_items(db, other, release, [item.id for _, item in rows])
     in_set = labeling.item_states(db, label_set, [item.id for _, item in rows]) if label_set else {}
     found_each: dict[str, dict[int, dict[str, Any]]] = {}  # several checks: what each found, by image
     for kind, key in chosen:
@@ -1941,6 +2037,8 @@ def list_items(
             if picked:  # only the labels of the chosen classes are marked
                 mine = qa.of_classes(db, release.id, key, picked, at)
                 marks = {i: {**m, "boxes": mine.get(i, [])} for i, m in marks.items() if i in mine}
+        elif run is not None:
+            marks = findings.flagged(db, release, run.id, key, ids, floor.get(key, 0.0), picked)
         elif key == fit.CHECK:
             marks = fit.flagged(db, fit.ask(db, release, suspect, counting), ids, picked)
         else:
@@ -1950,6 +2048,9 @@ def list_items(
         found = {}
     elif check:
         found = qa.flagged(db, release.id, check, [item.id for _, item in rows], at)
+    elif run is not None and mistake:
+        shown_items = [item.id for _, item in rows]
+        found = findings.flagged(db, release, run.id, mistake, shown_items, floor.get(mistake, 0.0), picked)
     elif suspect and mistake == fit.CHECK:
         found = fit.flagged(db, fit.ask(db, release, suspect, counting), [item.id for _, item in rows], picked)
     elif suspect and mistake in checks.MISTAKES:  # the labels a model check is on, framed as a rule check's
@@ -2023,11 +2124,11 @@ def list_items(
 
 def parse_picks(picks: list[str]) -> list[tuple[str, str]]:
     """검수's checks picked together: ``rule:<check>`` (a label check) or ``model:<mistake>`` (extra, reclass, missed,
-    shifted, fit)."""
+    shifted, fit; of an 오토라벨 run also boxes, fresh, unsure)."""
     out: list[tuple[str, str]] = []
     for text in picks:
         kind, _, key = text.strip().partition(":")
-        if (kind == "rule" and key in qa.CHECKS) or (kind == "model" and key in checks.FOUND):
+        if (kind == "rule" and key in qa.CHECKS) or (kind == "model" and key in (*findings.CHECKS, fit.CHECK)):
             if (kind, key) not in out:
                 out.append((kind, key))
         elif text.strip():
@@ -2044,12 +2145,19 @@ def picks_condition(
     at: dict[str, float] | None,
     classes: set[int],
     let_be: bool = False,
+    run: findings.Run | None = None,
+    least: dict[str, float] | None = None,
 ) -> tuple[Any, Any]:
     """SQL over ``ReleaseItem``: an image any of these checks found (what someone judged right for that check left
     out, or with ``let_be`` only that), and how many of them found it (to list those first). A model's check is the
-    evaluation ``suspect``'s at ``counting``; a box check at ``at``; ``classes``: only findings of these classes."""
+    evaluation ``suspect``'s at ``counting``, or the 오토라벨 ``run``'s at ``least``; a box check at ``at``; ``classes``:
+    only findings of these classes."""
     counting = counting or checks.rule()
-    op = checks.check_of(db, release, suspect) if any(kind == "model" for kind, _ in chosen) else None
+    by_model = any(kind == "model" for kind, _ in chosen)
+    op = checks.check_of(db, release, suspect) if by_model and run is None else None
+    own = [key for kind, key in chosen if kind == "model" and key not in (*checks.MISTAKES, fit.CHECK)]
+    if own and run is None:
+        raise ServiceError(400, f"{', '.join(own)}은(는) 오토라벨을 기준으로 볼 때만 있습니다.")
     if any(kind == "rule" for kind, _ in chosen):
         qa.run(db, release)
     each = []
@@ -2063,6 +2171,12 @@ def picks_condition(
                 )
             if classes:
                 found = and_(found, ReleaseItem.item_id.in_(list(qa.of_classes(db, release.id, key, classes, at))))
+        elif run is not None:
+            floor = (least or {}).get(key, 0.0)
+            found = findings.over(run.id, key, floor)
+            if classes:
+                mine = findings.of_classes(db, release, run.id, key, classes, floor)
+                found = and_(found, ReleaseItem.item_id.in_(mine))
         elif key == fit.CHECK:
             found = ReleaseItem.item_id.in_(
                 select(fit.found_in(fit.ask(db, release, suspect, counting), classes).c.item_id)
@@ -2102,12 +2216,15 @@ def _revision_view(rev: LabelRevision, spaces: dict[str, LabelSpace], with_boxes
     return data
 
 
-def item_detail(db: Session, settings: HubSettings, release_id: str, item_id: int) -> dict[str, Any]:
+def item_detail(
+    db: Session, settings: HubSettings, release_id: str, item_id: int, versus: str = ""
+) -> dict[str, Any]:
+    """``versus``: another version, whose labels of the image come along to be laid beside this one's."""
     release = get_release(db, release_id)
     member = db.get(ReleaseItem, (release_id, item_id))
     item = db.get(Item, item_id)
     if member is None or item is None:
-        raise ServiceError(404, "이 버전에 없는 항목입니다.")
+        raise ServiceError(404, "이 버전에 없는 이미지입니다.")
     spaces = {s.id: s for s in db.scalars(select(LabelSpace).where(LabelSpace.project_id == item.project_id))}
     revisions = db.scalars(select(LabelRevision).where(LabelRevision.item_id == item_id).order_by(LabelRevision.rev)).all()
     rev_numbers = {r.id: r.rev for r in revisions}
@@ -2144,6 +2261,7 @@ def item_detail(db: Session, settings: HubSettings, release_id: str, item_id: in
         "image_url": media_url(settings, "item", str(item.id)) if item.location_id else None,
         "image_local": item_file(db, item) is not None,
         "edit": drafts.item_edit_view(db, release, item.id),
+        **({"versus": version_diff.of_item(db, get_release(db, versus), release, item.id)} if versus else {}),
         "revisions": [_revision_view(r, spaces, with_boxes=True) for r in revisions],
         "releases": [
             {
@@ -2192,20 +2310,7 @@ def compare(db: Session, release_id: str, other_id: str) -> dict[str, Any]:
         for name in sorted(set(boxes_a) | set(boxes_b))
     ]
     stats_a, stats_b = current.stats or {}, other.stats or {}
-    # places to hide: how many came and went on the images in both whose labels differ
-    ra, rb = LabelRevision.__table__.alias("ra"), LabelRevision.__table__.alias("rb")
-    pairs = db.execute(
-        select(ra.c.hidden, rb.c.hidden)
-        .select_from(a.join(b, both).join(ra, ra.c.id == a.c.revision_id).join(rb, rb.c.id == b.c.revision_id))
-        .where(a.c.revision_id != b.c.revision_id, (ra.c.hidden_count > 0) | (rb.c.hidden_count > 0))
-        .execution_options(yield_per=5000)
-    )
-    hiding = {"added": 0, "removed": 0, "images": 0}
-    for mine_now, theirs_then in pairs:
-        change = label_diff.places(theirs_then or [], mine_now or [])
-        hiding["added"] += change["added"]
-        hiding["removed"] += change["removed"]
-        hiding["images"] += 1 if change["added"] or change["removed"] else 0
+    changes = version_diff.between(db, other, current)  # as the work in progress's: labels, images, classes
     return {
         "release": {
             "id": current.id,
@@ -2221,7 +2326,8 @@ def compare(db: Session, release_id: str, other_id: str) -> dict[str, Any]:
             "boxes": stats_b.get("boxes", 0),
             "hidden": hidden_images(other),
         },
-        "hidden": hiding,
+        "changes": changes,
+        "hidden": changes["hidden"],
         "added": added,
         "removed": removed,
         "relabelled": relabelled,
@@ -2237,71 +2343,9 @@ def compare(db: Session, release_id: str, other_id: str) -> dict[str, Any]:
 # pick items of one or more releases (all, those matching a filter, or all but those), and
 # keep their splits or deal them out again. Nothing on the nodes changes; the images stay put.
 
-SPLIT_GROUPS = ("", "site", "camera")
-
-
-def _share(seed: str) -> float:
-    return int(hashlib.sha256(seed.encode()).hexdigest()[:8], 16) / 0x100000000
-
-
-def _split_of(item: Item, ratios: list[tuple[str, float]], group_by: str) -> str:
-    """Train, val or test for an item, decided by a hash: the same item (or group) always lands in the same split.
-
-    So a later release that adds items keeps the earlier ones where they were, and with
-    ``group_by`` every image of one camera (or site) lands together, keeping near-identical
-    frames out of both train and val.
-    """
-    group = getattr(item, group_by, "") if group_by else ""
-    point = _share(f"{group_by}:{group}") if group else _share(item.sha256)
-    edge = 0.0
-    for name, ratio in ratios:
-        edge += ratio
-        if point < edge:
-            return name
-    return ratios[-1][0]
-
-
-def _deal(items: dict[int, Item], ratios: list[tuple[str, float]], group_by: str) -> dict[int, str]:
-    """``_split_of`` for each item. Whole groups by their hash alone can leave a split without any when there are few
-    (three videos all in train): such a split gets the smallest group of the split with the most, as long as that one
-    keeps another."""
-    out = {i: _split_of(item, ratios, group_by) for i, item in items.items()}
-    if not group_by:
-        return out
-    groups: dict[str, list[int]] = {}
-    for i, item in items.items():
-        if name := getattr(item, group_by, ""):
-            groups.setdefault(name, []).append(i)
-    where = {name: out[ids[0]] for name, ids in groups.items()}
-    for wanted in ("train", "val", "test"):
-        if wanted not in dict(ratios) or wanted in out.values():
-            continue
-        held = Counter(where.values())
-        fullest = max(held, key=lambda s: (held[s], s), default="")
-        if not fullest or held[fullest] < 2:
-            break
-        name = min((n for n, s in where.items() if s == fullest), key=lambda n: (len(groups[n]), n))
-        where[name] = wanted
-        out.update(dict.fromkeys(groups[name], wanted))
-    return out
-
-
 def from_videos(release: Release | None) -> int:
     """How many of a version's images were taken from videos."""
     return int((((release.stats if release else None) or {}).get("frames") or {}).get("items") or 0)
-
-
-def _ratios(split: dict[str, Any] | None) -> list[tuple[str, float]] | None:
-    if not split:
-        return None
-    try:
-        values = [(name, float(split.get(name) or 0)) for name in ("train", "val", "test")]
-    except (TypeError, ValueError) as e:
-        raise ServiceError(400, "split 비율은 숫자여야 합니다.") from e
-    if any(v < 0 for _, v in values) or sum(v for _, v in values) <= 0:
-        raise ServiceError(400, "split 비율은 0 이상이고, 합이 0보다 커야 합니다.")
-    total = sum(v for _, v in values)
-    return [(name, v / total) for name, v in values if v > 0]
 
 
 def _class_plan(space: LabelSpace, wanted: dict[str, Any] | None) -> tuple[list[dict[str, Any]], dict[int, int]] | None:
@@ -2478,6 +2522,8 @@ def put_together(
     note: str,
     rows: list[tuple[int, str, int, str, int]],
     recipe: dict[str, Any] | None = None,
+    made: dict[str, Any] | None = None,
+    divided: dict[str, Any] | None = None,
 ) -> Release:
     """A finished version of images there already: ``rows`` are (image, split, label revision, state, labels). In the
     dataset of that name (``free_place`` said it can go in), or a new one."""
@@ -2494,6 +2540,8 @@ def put_together(
         note=note.strip(),
         status="building",
         recipe=recipe or {},
+        made=made or {},
+        division=divided or {},
         created_by=user.id,
     )
     db.add(release)
@@ -2524,15 +2572,18 @@ def new_release(
     classes: dict[str, Any] | None = None,
     dry_run: bool = False,
     via: str = "api",
+    divide: dict[str, Any] | None = None,
+    restart: bool = False,
 ) -> dict[str, Any]:
     """Make a release from the items of existing ones; ``dry_run`` only counts what it would hold.
 
     ``match`` takes the release screen's filters (split, state, class_id: one or several, site, camera, q): only
     the items matching it, or with ``exclude`` all but those. With several sources an item that is
-    in more than one keeps the split and labels of the first. ``split``: ratios such as
-    {"train": 80, "val": 10, "test": 10} to deal the items out again (otherwise they keep theirs).
-    ``group_by``: "camera" or "site" keeps each camera's (video's) or site's images in one split, "" goes image by
-    image. Not said: by video for images taken from videos, else image by image.
+    in more than one keeps the split and labels of the first. ``divide``: into train · val · test by a ratio, by hand
+    or both (``division.clean``); with ``dry_run`` the answer's ``division`` says where every group would go ({}: where
+    they are now). ``split`` and ``group_by`` are its short form: ratios such as {"train": 80, "val": 10, "test": 10}
+    to deal the items out again, "camera", "site" or "folder" to keep each of those in one split, "" image by image.
+    Not said: by video for images taken from videos, else image by image. ``restart``: ``going_on`` asks for it.
     ``classes``: {old class id: new name} to rename classes, merge them (the same new name) or
     drop them (""); the labels are rewritten as new revisions, the old versions stay as they were.
     """
@@ -2548,16 +2599,16 @@ def new_release(
         if db.get(Dataset, other.dataset_id).project_id != project_id:
             raise ServiceError(400, "다른 프로젝트의 버전은 합칠 수 없습니다.")
         if other.label_space_id != first.label_space_id:
-            raise ServiceError(400, "클래스 목록(라벨 공간)이 다른 버전은 합칠 수 없습니다.")
+            raise ServiceError(400, "클래스 목록이 다른 버전은 합칠 수 없습니다.")
         if not task_names.same(release_task(db, other), dataset_task(first_dataset)):
             raise ServiceError(400, "태스크가 다른 버전은 합칠 수 없습니다.")
-    if group_by is None:
-        group_by = "camera" if any(from_videos(r) for r in releases) else ""
-    if group_by not in SPLIT_GROUPS:
-        raise ServiceError(400, "split을 묶는 기준은 site 또는 camera입니다.")
+    if group_by not in (None, "", *division.BY):
+        raise ServiceError(400, "split을 묶는 기준은 site, camera 또는 folder입니다.")
+    if divide is None and split:
+        divide = {"ratios": split, "by": group_by}
+    wanted_split = division.clean(divide)
     old_space = db.get(LabelSpace, first.label_space_id)
     plan = _class_plan(old_space, classes)
-    ratios = _ratios(split)
     wanted = match or {}
 
     members: dict[int, ReleaseItem] = {}
@@ -2571,22 +2622,29 @@ def new_release(
             members.setdefault(row.item_id, row)
     if plan and dataset_task(first_dataset) == "classify":
         members = _without_dropped(db, members, list(plan[1]))
-    items = {}
-    if ratios:
-        ids = list(members)
-        for start in range(0, len(ids), 5000):
-            for item in db.scalars(select(Item).where(Item.id.in_(ids[start : start + 5000]))):
-                items[item.id] = item
-
-    splits = _deal(items, ratios, group_by) if ratios else {item_id: row.split for item_id, row in members.items()}
+    divided = None
+    if divide is not None:
+        held = {i: division.Member(row.split or "", row.state == "labelled") for i, row in members.items()}
+        divided = division.work_out(
+            db, project_id, held, wanted_split,
+            films=any(from_videos(r) for r in releases), last=first.division or {}, groups=dry_run,
+            look=divide.get("by"),
+        )  # fmt: skip
+    splits = divided.splits if divided is not None else {item_id: row.split for item_id, row in members.items()}
     counts: dict[str, int] = {}
     for value in splits.values():
         counts[value] = counts.get(value, 0) + 1
     summary = {"items": len(members), "splits": counts, "classes": len(plan[0] if plan else old_space.classes)}
     if dry_run:
-        return summary
+        return {**summary, **({"division": divided.view} if divided is not None else {})}
     if not members:
-        raise ServiceError(400, "고른 조건에 맞는 항목이 없어 버전을 만들 수 없습니다.")
+        raise ServiceError(400, "고른 조건에 맞는 이미지가 없어 버전을 만들 수 없습니다.")
+    how = ["restart"] if restart else []
+    how += ["join"] if len(releases) > 1 else ["part"] if match else []
+    how += ["classes"] if plan else []
+    how += ["split"] if wanted_split is not None else []
+    made = {"how": how or ["copy"], "from": [r.id for r in releases]}
+    kept = divided.record if divided is not None and wanted_split is not None else dict(first.division or {})
 
     version, name = version.strip(), (dataset.strip() or first_dataset.name)
     task = dataset_task(first_dataset)
@@ -2601,7 +2659,7 @@ def new_release(
     rows = [(item_id, splits[item_id], *labels[item_id]) for item_id in members]
     release = put_together(
         db, user, project_id=project_id, name=name, version=version, task=task, space=space, base_id=first.id, note=note,
-        rows=rows,
+        rows=rows, made=made, divided=kept,
     )  # fmt: skip
     mixes.join_in(db, release, renamed=bool(plan))
     services.audit(
@@ -2614,7 +2672,7 @@ def new_release(
         version=version,
         sources=[r.id for r in releases],
         items=len(members),
-        resplit=bool(ratios),
+        resplit=wanted_split is not None,
         classes=summary["classes"] if plan else None,
     )
     return {**summary, "release_id": release.id, "dataset": name, "version": version}

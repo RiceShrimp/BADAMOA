@@ -273,7 +273,7 @@ def take_over_user_node(home: Path, user: str | None = None) -> str:
             continue
     if working:
         raise RuntimeError(
-            f"{user} 계정의 노드가 작업을 하고 있어 지금은 이어받지 않았습니다. "
+            f"{user} 계정의 서버가 작업을 하고 있어 지금은 이어받지 않았습니다. "
             "작업이 끝난 뒤 이 설치 명령을 다시 실행하세요."
         )
     home.mkdir(parents=True, exist_ok=True)
@@ -281,7 +281,7 @@ def take_over_user_node(home: Path, user: str | None = None) -> str:
     (home / "node.json").chmod(0o600)
     why = _crontab([], user)
     stopped = stop(entry.pw_uid)
-    done = f"{user} 계정으로 돌던 노드를 root가 이어받습니다(같은 노드 · 같은 등록): 그 계정의 노드 {stopped}개를 멈추고"
+    done = f"{user} 계정으로 돌던 서버를 root가 이어받습니다(같은 서버 · 같은 등록): 그 계정의 서버 {stopped}개를 멈추고"
     return done + (f" crontab에서 빼지 못했습니다({why})." if why else " crontab에서 뺐습니다.")
 
 

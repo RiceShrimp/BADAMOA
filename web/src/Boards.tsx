@@ -233,7 +233,7 @@ export function TrainingBoard() {
                         </span>
                         <span>{r.stage === "train" || r.epoch > 0 ? about(r.eta_s) : `${duration(r.duration_s)} 지남`}</span>
                         <span className="muted">
-                          {r.node_name ?? "노드 ?"}
+                          {r.node_name ?? "서버 ?"}
                           {r.gpu_indices.length > 0 ? ` · GPU ${r.gpu_indices.join(", ")}` : " · CPU"}
                         </span>
                         {r.value != null && (
@@ -367,7 +367,7 @@ export function ModelsBoard() {
           </button>
         }
       >
-        프로젝트별로 SOTA · production 같은 별칭이 붙은 모델과 가장 좋은 모델을 봅니다. 프로젝트를 누르면 모델 목록에서 비교 · 평가 ·
+        프로젝트별로 별칭(SOTA: 지금 가장 좋은 모델, production: 서비스에 쓰는 모델)이 붙은 모델과 점수가 가장 높은 모델을 봅니다. 프로젝트를 누르면 모델 목록에서 비교 · 평가 ·
         내보내기를 합니다. 밖에서 학습한 가중치는 "모델 올리기"로 클래스 yaml과 함께 올립니다. 프로젝트 카드는 끌어서 순서를 바꿀 수
         있습니다.
       </BoardHead>

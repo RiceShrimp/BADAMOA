@@ -23,7 +23,7 @@ const KIND_LABEL: Record<LineageNode["kind"], string> = {
   model: "모델",
   eval: "평가",
   export: "내보내기",
-  predict: "테스트",
+  predict: "추론",
   sweep: "탐색",
   upload: "올린 가중치",
 };

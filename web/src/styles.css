@@ -112,7 +112,7 @@ a {
   flex: 1;
 }
 
-/* Small uppercase label used above values and next to icons. */
+/* Small label used above values and next to icons (as written: names people gave stand in it too). */
 .eyebrow {
   display: flex;
   align-items: center;
@@ -121,7 +121,6 @@ a {
   font-weight: 600;
   line-height: 1.4;
   letter-spacing: 0.02em;
-  text-transform: uppercase;
   color: var(--muted);
 }
 
@@ -520,10 +519,36 @@ button.danger {
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
+textarea:focus-visible,
 a:focus-visible,
-summary:focus-visible {
+summary:focus-visible,
+tr:focus-visible,
+[tabindex="0"]:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+tr:focus-visible,
+th:focus-visible,
+.nav-item:focus-visible {
+  outline-offset: -2px; /* inside: a table and the menu cut off what sticks out */
+}
+/* the dialog itself, the page's content: they only hold the focus until Tab goes on */
+[tabindex="-1"]:focus {
+  outline: 0;
+}
+/* the first stop of Tab, seen only then: past the menu to the content */
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 70;
+}
+.skip-link:not(:focus) {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 label,

@@ -162,7 +162,7 @@ def check(
     """What moving would do, or why it cannot: nothing is changed here. ``extra``: room the new disk must still
     have after the copy (an image about to be pulled there)."""
     if not sys.platform.startswith("linux") or not hasattr(os, "geteuid") or os.geteuid() != 0:
-        raise RuntimeError("Docker 이미지 위치는 sudo로 설치한 Linux 노드에서만 옮길 수 있습니다.")
+        raise RuntimeError("Docker 이미지 위치는 sudo로 설치한 Linux 서버에서만 옮길 수 있습니다.")
     if not shutil.which("docker") or not shutil.which("systemctl"):
         raise RuntimeError("이 서버에 Docker나 systemctl이 없습니다.")
     if running_jobs:

@@ -66,7 +66,7 @@ def test_jobs_by_name(hub_db):
         ("model.run", '{"action": "export", "model_id": "m1", "params": {"format": "onnx"}}'): (
             "convert", "모델 내보내기", "small v3 · onnx", "shapes",
         ),
-        ("model.run", '{"action": "predict", "model_id": "gone"}'): ("test", "모델 테스트", "지워진 모델", ""),
+        ("model.run", '{"action": "predict", "model_id": "gone"}'): ("test", "모델 추론", "지워진 모델", ""),
         ("model.serve", '{"model_id": "m1"}'): ("infer", "추론", "small v3", "shapes"),
         ("model.draw", '{"task_id": 1, "input": {"name": "a.mp4"}}'): ("infer", "결과를 그린 영상", "a.mp4", ""),
         ("data.import", '{"project_id": "p1", "dataset": "boxes", "version": "v3"}'): (

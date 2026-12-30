@@ -126,7 +126,7 @@ export const KIND: Record<Kind, { name: string; about: string; empty: string }> 
   },
   uv: {
     name: "uv 캐시",
-    about: "가상환경을 만들 때 받은 패키지(이 노드의 것). 정리는 쓰지 않는 것만 지우고, 노드를 지우면 함께 지워집니다",
+    about: "가상환경을 만들 때 받은 패키지(이 서버의 것). 정리는 쓰지 않는 것만 지우고, 서버를 지우면 함께 지워집니다",
     empty: "에서 쓰지 않는 것을 정리할까요? 가상환경은 그대로입니다.",
   },
 };
@@ -179,9 +179,9 @@ function itemNote(kind: Kind, item: StorageItem): string {
 
 /** Who decided where a kind is kept, and the disk it is on with its room. */
 function placeNote(k: StorageKind): string {
-  const work = k.auto ? "작업 폴더: 노드가 고른 곳(남은 공간이 가장 많은 디스크, 노드 설정에서 바꿈)" : "작업 폴더: 관리자가 정한 곳 (노드 설정)";
+  const work = k.auto ? "작업 폴더: 서버가 고른 곳(남은 공간이 가장 많은 디스크, 서버 설정에서 바꿈)" : "작업 폴더: 관리자가 정한 곳 (서버 설정)";
   const who: Record<Kind, string> = {
-    images: k.auto ? "노드가 고른 곳: 남은 공간이 가장 많은 디스크 (노드 설정에서 바꿈)" : "관리자가 정한 곳 (노드 설정)",
+    images: k.auto ? "서버가 고른 곳: 남은 공간이 가장 많은 디스크 (서버 설정에서 바꿈)" : "관리자가 정한 곳 (서버 설정)",
     envs: k.work ? work : "MOA 폴더 안",
     containers: k.desktop ? "Docker Desktop의 가상 디스크 안 (Docker Desktop 설정 → Resources)" : "Docker가 정한 곳 (Docker의 data-root)",
     models: k.work ? work : "MOA 폴더 안",
@@ -189,7 +189,7 @@ function placeNote(k: StorageKind): string {
     template_data: k.work ? work : "MOA 폴더 안",
     runs: k.work ? work : "MOA 폴더 안",
     painted: "작업 폴더 안",
-    frames: k.auto ? "노드가 고른 곳: 남은 공간이 가장 많은 디스크 (노드 설정에서 바꿈)" : "관리자가 정한 곳 (노드 설정)",
+    frames: k.auto ? "서버가 고른 곳: 남은 공간이 가장 많은 디스크 (서버 설정에서 바꿈)" : "관리자가 정한 곳 (서버 설정)",
     uv: k.work ? "작업 폴더 안 (uv의 기본 캐시가 다른 디스크라 가상환경과 같은 디스크에 둠)" : "uv가 정한 곳 (이 계정의 uv 캐시)",
   };
   const parts = [who[k.kind]];
@@ -208,7 +208,7 @@ function itemPath(k: StorageKind, item: StorageItem): string {
 
 /** Why "비우기" is off, said on hover: what uses the kind now, or what has to happen first. */
 function whyNotEmpty(k: StorageKind, notUsed: number, canClean: boolean, cleaning: boolean): string | undefined {
-  if (!canClean) return "이 서버의 MOA가 오래되어 비울 수 없습니다. 노드를 업데이트하세요";
+  if (!canClean) return "이 서버의 MOA가 오래되어 비울 수 없습니다. 서버의 MOA를 업데이트하세요";
   if (cleaning) return "지우는 중입니다. 끝난 뒤에 다시 하세요";
   if (k.in_use || (k.items && k.items.length > 0 && notUsed === 0)) {
     const what = k.kind === "containers" ? "Docker 이미지" : KIND[k.kind].name;
