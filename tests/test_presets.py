@@ -150,6 +150,13 @@ def test_agents_use_presets_and_several_datasets(hub, tmp_path):  # noqa: F811
         return result["structuredContent"]
 
     both = call("combine_for_training", project_id=project, picks=picks)["release_id"]
+    some = [{**p, "share": 0.5, "pick": "random"} for p in picks]
+    half = call("combine_for_training", project_id=project, picks=some, seed=3)
+    assert half["release_id"] != both and sum(source["taken"]["train"] for source in half["sources"]) == 6
+    assert call("combine_for_training", project_id=project, picks=some, seed=3)["release_id"] == half["release_id"]
+    assert call("combine_for_training", project_id=project, picks=some, seed=4)["again"] is False
+    over = call("combine_for_training", project_id=project, picks=[{**picks[0], "images": 900}], dry_run=True)
+    assert "900장을 적었지만" in over["notes"][0]
     call("save_training_preset", template="yolo", name="짧게", params={"epochs": 2})
     assert call("list_training_presets", template="yolo")["result"][0]["name"] == "짧게"
     run = call("start_training", release_id=both, template="yolo", preset="짧게", gpus=0)

@@ -1,4 +1,4 @@
-/* 학습 재료 · 이름 거르기 · 이미지 정보 넣기 */
+/* 학습 데이터 고르기 · 이름 거르기 · 이미지 정보 넣기 */
 .name-filter .class-filter-panel {
   width: 320px;
 }
@@ -13,51 +13,272 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.mix-card {
-  padding: 0;
+.pick-result {
+  margin-top: 12px;
+  padding: 11px 14px;
+  border-radius: 8px;
+  background: var(--accent-soft);
 }
-.mix-table td {
-  vertical-align: top;
+/* the seed, the datasets with how much of each, and what will come of it (``PickData``: also in 새 학습) */
+.pick-seed {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  align-items: center;
+  margin-bottom: 12px;
 }
-.mix-table th,
-.mix-table td {
-  padding: 8px 10px;
+.pick-seed .inline-select > span {
+  flex: none;
+  color: var(--text);
+  font-weight: 600;
 }
-.mix-table input[type="number"] {
-  display: block;
-  width: 104px;
-  min-width: 104px;
+.pick-seed .inline-select input[type="number"] {
+  width: 96px;
   margin: 0;
-  height: 34px;
+  padding: 5px 9px;
 }
-.mix-table input[type="checkbox"] {
-  margin: 9px 0 0;
+.pick-seed button,
+.pick-every button.small {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
 }
-.mix-table td:nth-child(2) > .small {
-  min-width: 70px;
+.pick-seed > .muted {
+  flex: 1 1 260px;
 }
-.mix-table select {
-  max-width: 150px;
+.pick-data {
+  container-type: inline-size;
 }
-.mix-table tr.off strong {
+.pick-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  min-height: 34px;
+  margin-bottom: 8px;
+  padding: 0 13px;
+}
+.pick-head .check,
+.pick-name {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  margin: 0;
+}
+.pick-data .pick-head input[type="search"] {
+  width: 200px;
+  margin: 0;
+  padding: 5px 9px;
+}
+.pick-every-open {
+  margin-left: auto;
+}
+.pick-every {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: center;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.pick-label {
+  flex: 0 0 auto;
+  min-width: 74px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.pick-list {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.pick-row {
+  padding: 8px 12px;
+}
+.pick-row + .pick-row {
+  border-top: 1px solid var(--border);
+}
+.pick-row.off .pick-name {
+  opacity: 0.55;
+}
+.pick-line {
+  display: grid;
+  grid-template-columns: minmax(130px, 1.3fr) 132px 184px minmax(110px, 1fr) 88px;
+  gap: 6px 14px;
+  align-items: center;
+  min-height: 34px;
+}
+.pick-name {
+  min-width: 0;
+}
+.pick-head .check input,
+.pick-name input {
+  flex: none;
+  margin: 0;
+}
+.pick-every .pick-unit {
+  background: var(--surface);
+}
+.pick-name strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pick-row:not(.on) .pick-name strong {
   font-weight: 500;
 }
-.mix-table .mix-got {
-  min-width: 220px;
+.pick-line > select.pick-version {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 5px 8px;
+  text-overflow: ellipsis;
 }
-.mix-table .mix-every td {
+.pick-rest {
+  grid-column: 3 / -1;
+}
+.pick-rest .link {
+  margin-left: 8px;
+}
+.pick-none {
+  grid-column: 3 / 5;
+}
+.pick-more-open {
+  grid-column: -2 / -1;
+  justify-self: end;
+  white-space: nowrap;
+}
+.pick-amount {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: center;
+}
+.pick-data .pick-amount > input[type="number"],
+.pick-data .pick-most > input[type="number"] {
+  width: 96px;
+  margin: 0;
+  padding: 5px 8px;
+  font-variant-numeric: tabular-nums;
+}
+.pick-unit {
+  flex-wrap: nowrap;
+  gap: 0;
+  padding: 2px;
+  border-radius: 8px;
   background: var(--surface-2);
-  border-bottom: 1px solid var(--border);
 }
-/* the list of names drops down over the table: it must not be cut off at the table's edge */
-.mix-card .table-wrap:has(.class-filter-panel) {
-  overflow: visible;
+.pick-unit button {
+  min-width: 32px;
+  padding: 3px 8px;
+}
+.pick-said {
+  color: var(--warn);
+}
+.pick-amount > .pick-said {
+  flex: 1 0 100%;
+}
+.pick-count {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pick-share {
+  height: 6px;
+  margin-top: 4px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--border);
+}
+.pick-share i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.pick-got,
+.pick-row > .pick-said {
+  margin: 2px 0 0 22px;
+}
+.pick-nothing {
+  padding: 12px;
+}
+.pick-most {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: center;
+}
+/* in a dialog, or on a narrow screen: the name and version first, the amount under them */
+@container (max-width: 760px) {
+  .pick-line {
+    grid-template-columns: minmax(0, 1fr) 132px 88px;
+  }
+  .pick-more-open {
+    grid-row: 1;
+    grid-column: 3;
+  }
+  .pick-amount {
+    grid-row: 2;
+    grid-column: 1;
+    padding-left: 22px;
+  }
+  .pick-count {
+    grid-row: 2;
+    grid-column: 2 / -1;
+  }
+  .pick-rest,
+  .pick-none {
+    grid-column: 1 / -1;
+    padding-left: 22px;
+  }
+  .pick-line:has(> .pick-rest) {
+    min-height: 0;
+  }
+}
+.pick-summary ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+.pick-sample {
+  margin: 10px 0 0;
+}
+.pick-sample > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 5px;
+}
+.pick-sample img {
+  width: 84px;
+  height: 60px;
+  border-radius: 6px;
+  background: var(--border);
+  object-fit: cover;
 }
 .mix-details {
   display: grid;
   gap: 10px;
+  margin: 10px 0 4px 22px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
 }
-.mix-takes {
+.mix-details select {
+  margin: 0;
+  padding: 5px 8px;
+}
+.mix-takes > select {
+  width: auto;
+  max-width: 100%;
+}
+.mix-takes[hidden],
+.pick-result[hidden] {
+  display: none;
+}
+.mix-takes:not([hidden]) {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 14px;

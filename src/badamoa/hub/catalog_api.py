@@ -592,7 +592,10 @@ class NewMix(BaseModel):
     # {"seed": 0, "sources": [{"dataset": id, "release": "" (its newest version) or a version's id,
     #   "filter": the version screen's filters, "takes": {its split: the split it goes to} ({"train": "train",
     #   "val": "val", "": ""} when left out: test images stay behind),
-    #   "limits": {"train": {"images": at most, "per_camera": at most of one camera}, "val": …},
+    #   "limits": {"train": {"images": at most, or "share": of those there are (0..1), "per_group": at most of one group
+    #   ("per_camera": of one camera)}, "val": …},
+    #   "pick": "random", or evenly over the groups "camera", "site", "folder" or "label_source" (left out: over
+    #   cameras, as rules were before there was a choice),
     #   "background": at most this share of train with nothing in them (0..1)}]}
     recipe: dict[str, Any]
     dataset: str = ""  # the dataset the version goes into (made when there is none)
@@ -609,31 +612,64 @@ class NewMix(BaseModel):
 
 @router.post("/projects/{project_id}/mixes")
 def new_mix(
-    project_id: str, body: NewMix, user: User = Depends(current_user), db: Session = Depends(db_session)
+    project_id: str,
+    body: NewMix,
+    user: User = Depends(current_user),
+    db: Session = Depends(db_session),
+    hub: Hub = Depends(get_hub),
 ) -> dict[str, Any]:
-    """학습 재료: a version picked from several datasets by a rule, which is kept with it. With ``dry_run`` how many
-    images it would take of each and what to know of them."""
+    """학습 데이터 고르기: a version picked from several datasets by a rule, which is kept with it. With ``dry_run`` how
+    many images it would take of each, some of them to look at (``sample``) and what to know of them (``notes``: also
+    where there were fewer images than asked for)."""
     result = mixes.make(
         db, user, project_id, body.recipe, dataset=body.dataset, version=body.version, note=body.note,
         edits=body.edits, overlaps=body.overlaps, based_on=body.based_on, dry_run=body.dry_run, via="ui",
+        settings=hub.settings,
     )  # fmt: skip
     if not body.dry_run:
         db.commit()
     return result
 
 
+@router.get("/projects/{project_id}/pick-from")
+def pick_from(
+    project_id: str, _: User = Depends(current_user), db: Session = Depends(db_session)
+) -> list[dict[str, Any]]:
+    """The datasets there are to pick from: how many images each finished version has by split, and whether all of the
+    newest one's are in the others (``copy``)."""
+    return mixes.offered(db, project_id)
+
+
+@router.get("/releases/{release_id}/pick-groups")
+def pick_groups(
+    release_id: str, _: User = Depends(current_user), db: Session = Depends(db_session)
+) -> dict[str, Any]:
+    """What a version's images can be picked evenly over (cameras, sites, folders, label sources), those with more
+    than one group and more images than groups, with how many groups there are."""
+    return mixes.groups(db, release_id)
+
+
 class Together(BaseModel):
-    picks: list[dict[str, Any]]  # [{"release": a version's id, "images": at most this many of its train (none: all)}]
+    # [{"release": a version's id, "images": at most this many of its train or "share": of it (0..1; neither: all),
+    #   and what else a rule says of a dataset (``NewMix``): "pick", "per_group", "limits", "background", "filter", "takes"}]
+    picks: list[dict[str, Any]]
+    seed: int = 0  # the same picks and the same seed are the same version; another seed picks other images
     dry_run: bool = False
 
 
 @router.post("/projects/{project_id}/training-data")
 def training_data(
-    project_id: str, body: Together, user: User = Depends(current_user), db: Session = Depends(db_session)
+    project_id: str,
+    body: Together,
+    user: User = Depends(current_user),
+    db: Session = Depends(db_session),
+    hub: Hub = Depends(get_hub),
 ) -> dict[str, Any]:
     """Several versions to train on at once, as the one version a training takes (``release_id``): made by a rule, or
     the one there is when the same were picked before. With ``dry_run`` what it would be."""
-    result = mixes.together(db, user, project_id, body.picks, dry_run=body.dry_run)
+    result = mixes.together(
+        db, user, project_id, body.picks, seed=body.seed, dry_run=body.dry_run, settings=hub.settings
+    )
     if not body.dry_run:
         db.commit()
     return result

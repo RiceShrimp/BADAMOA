@@ -1,6 +1,6 @@
 import { LineageGraph } from "./Lineage";
 import { type Preset, PresetBar, usePresets } from "./Presets";
-import { type DataPick, TrainData, combine, isCombined, usePickedData } from "./TrainData";
+import { type DataPick, TrainData, combine, isCombined, usePickedData, wholeVersion } from "./TrainData";
 import { DataAfterChoice, GpuChips, ImagesNote, PlaceGrid, PlaceRow, type PlaceServer, spaceShort } from "./ServerPlace";
 import { MediaPanel } from "./Media";
 import { SweepFields, SweepList, type SweepMethod, type SweepSpec, SweepView, type Trial, parseTrial } from "./Sweeps";
@@ -1444,7 +1444,8 @@ export function NewRun({
   const [templates, setTemplates] = useState<Template[] | null>(null);
   const [environments, setEnvironments] = useState<Environment[]>([]);
   const [picks, setPicks] = useState<DataPick[]>([]); // what it learns from (a pipeline step: nothing picked)
-  const picked = usePickedData(projectId, picks);
+  const [pickSeed, setPickSeed] = useState("0"); // which images, where only some of them are picked
+  const picked = usePickedData(projectId, picks, pickSeed);
   // What the rest of the form goes by: the version picked; of several the one they were put together into before, else
   // the first (their classes are the same) until the Hub puts them together at the start.
   const release = (isCombined(picks) ? picked.found?.release_id : undefined) ?? picks[0]?.release ?? "";
@@ -1505,7 +1506,7 @@ export function NewRun({
   useEffect(() => {
     void api<TreeDataset[]>(`/projects/${projectId}/datasets`).then((data) => {
       setTree(data);
-      const ready = data.flatMap((d) => d.releases.filter((r) => r.status === "ready" && !r.deleted_at).map((r) => ({ dataset: d.id, release: r.id, images: "" })));
+      const ready = data.flatMap((d) => d.releases.filter((r) => r.status === "ready" && !r.deleted_at).map((r) => wholeVersion(d.id, r.id)));
       // a pipeline step: the pipeline's dataset only (none yet: no classes to pick, the task's model kinds)
       const wanted = ready.find((r) => r.release === releaseId) ?? (settingsFor ? undefined : ready[0]);
       setPicks((current) => (current.length ? current : wanted ? [wanted] : []));
@@ -1722,7 +1723,7 @@ export function NewRun({
     }
     try {
       // several datasets: put together into one version now, unless they were before
-      const trainOn = isCombined(picks) ? (await combine(projectId, picks)).release_id : release;
+      const trainOn = isCombined(picks) ? (await combine(projectId, picks, pickSeed)).release_id : release;
       if (trials.length > 0) {
         const sweep = await api<{ id: string }>("/sweeps", {
           body: {
@@ -1801,7 +1802,7 @@ export function NewRun({
               {releaseInfo ? ` 클래스와 설정은 지금 최신 ${releaseInfo.dataset.name} ${releaseInfo.version} 기준으로 보여 줍니다.` : ""}
             </p>
           ) : (
-            tree && picks.length + tree.length > 0 && <TrainData tree={tree} picks={picks} onChange={setPicks} data={picked} />
+            tree && picks.length + tree.length > 0 && <TrainData {...{ projectId, tree, picks }} onChange={setPicks} seed={pickSeed} onSeed={setPickSeed} data={picked} />
           )}
           {templates && templates.length === 0 && (
             <div className="notice">

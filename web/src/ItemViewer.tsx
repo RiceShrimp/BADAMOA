@@ -1909,8 +1909,8 @@ export function ItemViewer({
             </p>
             {item.edit.home && (
               <p className="notice small mix-notice">
-                학습 재료로 고른 버전입니다{item.edit.home.name ? ` (이 이미지는 ${item.edit.home.name}의 것)` : ""}. 여기서 고친 라벨은 "같은 규칙으로 다시"를 할 때
-                재료에도 넣습니다.
+                여러 데이터셋에서 골라 만든 버전입니다{item.edit.home.name ? ` (이 이미지는 ${item.edit.home.name}의 것)` : ""}. 여기서 고친 라벨은 "같은 규칙으로 다시"를 할 때
+                원래 데이터셋에도 넣습니다.
               </p>
             )}
             {shapes && (

@@ -52,20 +52,17 @@ def admin(client) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 @pytest.fixture
 def live_hub(settings) -> Iterator[str]:
     """A real Hub on a local port (for the Node Agent and MCP-over-HTTP tests)."""
-    settings.port = _free_port()
+    # its socket is held from here on: a port only looked up could be another process's by the time the Hub takes it
+    held = socket.socket()
+    held.bind(("127.0.0.1", 0))
+    settings.port = held.getsockname()[1]
     server = uvicorn.Server(
         uvicorn.Config(create_app(settings), host="127.0.0.1", port=settings.port, log_level="warning")
     )
-    thread = threading.Thread(target=server.run, daemon=True)
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [held]}, daemon=True)
     thread.start()
     url = f"http://127.0.0.1:{settings.port}"
     for _ in range(100):
