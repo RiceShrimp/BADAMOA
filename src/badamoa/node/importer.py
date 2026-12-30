@@ -317,8 +317,8 @@ def _read_yolo_label(
             else:
                 cls = int(value)
                 outline = not as_is and not kpt_shape and len(raw) >= 6 and len(raw) % 2 == 0
-                placed = raw if outline else raw[:4]
-                if max(placed) > 2 or min(placed) < -1:  # (a little past the edge is an object cut off there)
+                # (a little past the edge is an object cut off there; of an outline, its first two points tell)
+                if max(raw[:4]) > 2 or min(raw[:4]) < -1:
                     why = "0~1이 아닌 좌표"
         if why:
             bad += 1

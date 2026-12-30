@@ -75,6 +75,7 @@ def test_yolo_labels_nobody_can_read_are_not_background(tmp_path):
         ("0 nan 0.5 0.2 0.2\n", "unlabelled", 0),
         ("inf 0.5 0.5 0.2 0.2\n", "unlabelled", 0),
         ("0 0.1 0.1 0.4 0.1 0.4 0.4\n", "labelled", 1),  # an outline
+        ("0 10 10 400 10 400 400\n", "unlabelled", 0),  # one in pixels
     ],
 )
 def test_one_label_file(tmp_path, text, state, boxes):
