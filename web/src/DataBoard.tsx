@@ -1220,7 +1220,7 @@ export function ProjectPage({ projectId, onImport, isAdmin }: { projectId: strin
           <LayoutSwitch value={layout} onChange={setLayout} />
           {page.dataset_cards.length > 0 && (
             <a className="btn" href={`#/datasets/mix/${page.id}`} title="여러 데이터셋에서 정한 만큼 골라 학습할 버전을 만듭니다">
-              학습 재료 고르기
+              학습 데이터 고르기
             </a>
           )}
           <a className="btn" href={`#/training/project/${page.id}`} onClick={() => rememberProject(page.id)}>

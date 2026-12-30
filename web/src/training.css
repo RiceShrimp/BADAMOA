@@ -1700,66 +1700,13 @@ label.check {
   font-size: 13px;
   font-weight: 600;
 }
-.train-data-title .muted {
-  font-weight: 400;
-}
-.train-data-head input[type="search"] {
-  flex: 0 1 180px;
-  width: 180px;
-  min-width: 0;
-  margin: 0;
-  padding: 5px 9px;
-}
 .train-data-head .link {
   flex: none;
 }
-.train-data-list {
-  max-height: 228px;
+/* of many datasets the list scrolls, not the whole form (but for one's finer settings, which need the room) */
+.train-data .pick-list:not(:has(.mix-details)) {
+  max-height: 400px;
   overflow-y: auto;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
-.train-data-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 190px) 92px;
-  align-items: center;
-  gap: 8px;
-  min-height: 38px;
-  padding: 3px 10px;
-}
-.train-data-row + .train-data-row {
-  border-top: 1px solid var(--border);
-}
-.train-data-row.on {
-  background: var(--surface-2);
-}
-.train-data-row.off {
-  opacity: 0.55;
-}
-.train-data-row .check {
-  min-width: 0;
-  margin: 0;
-}
-.train-data-row .check span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.train-data-row > select,
-.train-data-row > input[type="number"] {
-  width: 100%;
-  margin: 0;
-  padding: 4px 8px;
-}
-.train-data-row > .small {
-  grid-column: 2 / -1;
-}
-.train-data-none {
-  padding: 12px;
-}
-.train-data-sum {
-  margin-top: 6px;
 }
 .err-text {
   color: var(--bad);

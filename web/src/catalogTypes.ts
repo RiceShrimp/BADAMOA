@@ -18,7 +18,7 @@ export interface TreeRelease {
   label_space: string;
   created_at: string;
   deleted_at: string | null;
-  mixed?: boolean; // 학습 재료: picked from other datasets by a rule
+  mixed?: boolean; // 학습 데이터 고르기: picked from other datasets by a rule
   edited?: number; // the work in progress: how many images it changed
   review?: { recorded: boolean; open: number | null } | null; // 검수: a record kept on confirming, flagged images left
 }
@@ -72,7 +72,10 @@ export interface InfoListed {
   not_read?: string; // the node's version, too old to read a list
 }
 
-/** What a mix (학습 재료) took of one dataset. */
+/** How images are picked: any of them, or evenly over the groups they are in. */
+export type PickBy = "random" | "camera" | "site" | "folder" | "label_source";
+
+/** What a mix (학습 데이터 고르기) took of one dataset. */
 export interface MixSource {
   dataset: string;
   name: string;
@@ -83,8 +86,21 @@ export interface MixSource {
   taken: Record<string, number>;
   background?: number; // of those for training, with nothing to find in them
   cameras: number;
+  films?: boolean; // its cameras are the videos the images were taken from
+  pick?: PickBy; // how they were picked (versions of before: not said, evenly over cameras)
+  groups?: number; // over how many groups
   no_camera?: number; // of no camera known: not held to the limit of a camera
+  no_group?: number; // the same of another group
+  asked?: Record<string, number>; // by split, where fewer could be taken than asked for: how many were
   left: Record<string, number>;
+}
+
+/** At most so many images or a share (0..1) of them, and at most so many of one group (or camera). */
+export interface MixLimit {
+  images?: number;
+  share?: number;
+  per_group?: number;
+  per_camera?: number;
 }
 
 /** The rule of one dataset, as the Hub takes it. */
@@ -93,7 +109,8 @@ export interface MixRule {
   release?: string; // "" the newest version
   filter?: Record<string, string | string[]>;
   takes?: Record<string, string>; // its split → the split it goes to
-  limits?: Record<string, { images?: number; per_camera?: number }>;
+  pick?: PickBy; // none: a rule of before there was a choice, evenly over cameras
+  limits?: Record<string, MixLimit>;
   background?: number;
 }
 
@@ -128,8 +145,31 @@ export interface MixOutcome {
   splits: Record<string, number>;
   sources: MixSource[];
   notes?: string[];
+  capped?: string[]; // of the notes, those the row of a dataset says already
+  sample?: PickedImage[]; // some of the images it would take
   against?: MixAgainst;
   release_id?: string;
+}
+
+export interface PickedImage {
+  id: number;
+  dataset: string;
+  file_name: string;
+  thumb_url: string;
+}
+
+/** What a dataset has to pick from: by split, the images of each finished version someone looked at. */
+export interface PickFrom {
+  dataset: string;
+  copy: boolean; // all of its images are in the other datasets
+  releases: { id: string; splits: Record<string, number> }[];
+}
+
+/** What a version's images can be picked evenly over. */
+export interface PickGroups {
+  images: number;
+  films: boolean;
+  groups: { by: Exclude<PickBy, "random">; groups: number; images: number }[];
 }
 
 /** On a version made by a rule: the rule, and what came of it. */
@@ -194,7 +234,7 @@ export interface ReleaseInfo {
   task: string; // the dataset's
   label_space: { id: string; name: string; classes: LabelClass[] };
   base: { id: string; version: string } | null;
-  recipe?: MixRecipe | null; // 학습 재료: made by a rule from several datasets
+  recipe?: MixRecipe | null; // 학습 데이터 고르기: made by a rule from several datasets
   stats: ReleaseStats;
   siblings: { id: string; version: string }[];
   draft: DraftInfo | null; // the dataset's work in progress, whichever version is open
