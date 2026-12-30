@@ -92,6 +92,7 @@ interface Saved {
 
 /** Where a label revision came from, in words: "import:coco v1" → "가져오기 · coco v1". */
 function sourceLabel(source: string): string {
+  if (source.startsWith("tidy:")) return `겹친 박스 한 번에 정리 · ${source.slice(5, source.lastIndexOf(":"))}`;
   const [kind, ...rest] = source.split(":");
   const what = rest.join(":");
   const words: Record<string, string> = {
@@ -963,6 +964,10 @@ export function ItemViewer({
   };
 
   const font = Math.max(w, h) / 70 / zoom; // names stay the same size on screen when zoomed in
+  // So do the lines: a screen pixel in the image's own. (``vector-effect: non-scaling-stroke`` does not know of the
+  // zoom, a CSS transform around the drawing: at 8 times, a line of 3 pixels was 24 wide and hid small objects.)
+  const px = fitWidth > 0 ? w / (fitWidth * zoom) : 0;
+  const dashes = (pattern: string) => pattern.split(" ").map((v) => Number(v) * px).join(" ");
 
   const drawBoxes = (r: Revision) => {
     const names = namesOf(r);
@@ -999,8 +1004,7 @@ export function ItemViewer({
                   height={bh * h}
                   fill="none"
                   stroke="#fff"
-                  strokeWidth="6"
-                  vectorEffect="non-scaling-stroke"
+                  strokeWidth={5 * px}
                 />
               )}
               {outline.length >= 6 && (
@@ -1009,8 +1013,7 @@ export function ItemViewer({
                   fill={color}
                   fillOpacity={fill ? 0.4 : 0.18}
                   stroke={color}
-                  strokeWidth="2"
-                  vectorEffect="non-scaling-stroke"
+                  strokeWidth={2 * px}
                 />
               )}
               <rect
@@ -1018,12 +1021,11 @@ export function ItemViewer({
                 y={y}
                 width={bw * w}
                 height={bh * h}
-                strokeDasharray={thin && !lit ? "4 3" : undefined}
+                strokeDasharray={thin && !lit ? dashes("4 3") : undefined}
                 fill={(fill || lit) && !thin ? color : "none"}
                 fillOpacity={lit ? 0.18 : 0.25}
                 stroke={color}
-                strokeWidth={lit ? 3 : 2}
-                vectorEffect="non-scaling-stroke"
+                strokeWidth={(lit ? 3 : 2) * px}
               />
               {(kindOf?.skeleton ?? []).map(([a, c], n) =>
                 keypoints[a] && keypoints[c] && keypoints[a][2] > 0 && keypoints[c][2] > 0 ? (
@@ -1034,8 +1036,7 @@ export function ItemViewer({
                     x2={keypoints[c][0] * w}
                     y2={keypoints[c][1] * h}
                     stroke={color}
-                    strokeWidth="2.5"
-                    vectorEffect="non-scaling-stroke"
+                    strokeWidth={2.5 * px}
                   />
                 ) : null,
               )}
@@ -1048,8 +1049,7 @@ export function ItemViewer({
                     r={dot}
                     fill={seen === 2 ? color : "#0008"}
                     stroke={seen === 2 ? "#fff" : color}
-                    strokeWidth="1.5"
-                    vectorEffect="non-scaling-stroke"
+                    strokeWidth={1.5 * px}
                   >
                     <title>{`${kindOf?.keypoints?.[n] ?? n + 1}${seen === 1 ? " (가려짐)" : ""}`}</title>
                   </circle>
@@ -1228,7 +1228,8 @@ export function ItemViewer({
       </button>
     );
   };
-  /** Thick yellow frames, each with its tag ([class, cx, cy, w, h] boxes); the one ``lit`` stands out. */
+  /** Yellow frames, each with its tag ([class, cx, cy, w, h] boxes); the one ``lit`` stands out. They go round the
+   * outside of the label's own line, so a small object stays in sight. */
   const drawFrames = (frames: { key: string; box: number[]; tag: string; model?: boolean }[], litKey: string | null) => {
     // Flagged labels often lie on each other (that is what some checks find): their tags go side by side.
     const placed: { x: number; y: number; width: number }[] = [];
@@ -1239,9 +1240,20 @@ export function ItemViewer({
         const lit = litKey === i;
         const ink = model ? "#35d6ff" : "#ffd400"; // beside a label, the model's box of the same object: dashed blue
         const box = { x: (b[1] - b[3] / 2) * w, y: (b[2] - b[4] / 2) * h, width: b[3] * w, height: b[4] * h };
+        // outside the label's line, but not off the image
+        const out = 2.5 * px;
+        const x1 = Math.max(px, box.x - out);
+        const y1 = Math.max(px, box.y - out);
+        const frame = {
+          x: x1,
+          y: y1,
+          width: Math.max(0, Math.min(w - px, box.x + box.width + out) - x1),
+          height: Math.max(0, Math.min(h - px, box.y + box.height + out) - y1),
+        };
         const width = text.length * font * 0.6 + font * 0.7;
         // under the box (the label's own name is on its top edge); inside it at the image's bottom edge
-        let top = box.y + box.height + tall <= h ? box.y + box.height : box.y + box.height - tall;
+        const under = frame.y + frame.height;
+        let top = under + tall <= h ? under : under - tall;
         let left = Math.min(Math.max(0, box.x), Math.max(0, w - width));
         const row = (top + tall * 3 <= h ? 1 : -1) * (tall + font * 0.1); // more rows go down, or up near the bottom
         const hits = () => placed.find((p) => Math.abs(p.y - top) < tall && left < p.x + p.width && p.x < left + width);
@@ -1256,16 +1268,9 @@ export function ItemViewer({
         // the one pointed at in the list stands out, the others step back
         return (
           <g key={model ? `${i}:model` : i} opacity={litKey != null && !lit ? 0.3 : 1}>
-            <rect {...box} fill="none" stroke="rgb(0 0 0 / 0.6)" strokeWidth={lit ? 9 : 6} vectorEffect="non-scaling-stroke" />
-            <rect
-              {...box}
-              fill="none"
-              stroke={ink}
-              strokeWidth={lit ? 5 : 3}
-              strokeDasharray={model ? "9 5" : undefined}
-              vectorEffect="non-scaling-stroke"
-            />
-            <rect x={left} y={top} width={width} height={tall} fill={ink} stroke="rgb(0 0 0 / 0.6)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+            <rect {...frame} fill="none" stroke="rgb(0 0 0 / 0.55)" strokeWidth={(lit ? 4.5 : 3) * px} />
+            <rect {...frame} fill="none" stroke={ink} strokeWidth={(lit ? 3 : 1.75) * px} strokeDasharray={model ? dashes("7 4") : undefined} />
+            <rect x={left} y={top} width={width} height={tall} fill={ink} stroke="rgb(0 0 0 / 0.6)" strokeWidth={px} />
             <text x={left + font * 0.35} y={top + font * 0.95} fontSize={font * 0.85} fill="#111" fontWeight="700">
               {text}
             </text>
@@ -1313,8 +1318,8 @@ export function ItemViewer({
     const frame = (b: number[], color: string, dashed: boolean, key: string) =>
       b.length >= 5 ? (
         <g key={key}>
-          <rect {...rect(b)} fill="none" stroke="rgb(0 0 0 / 0.55)" strokeWidth="5" vectorEffect="non-scaling-stroke" />
-          <rect {...rect(b)} fill="none" stroke={color} strokeWidth="3" strokeDasharray={dashed ? "7 5" : undefined} vectorEffect="non-scaling-stroke" />
+          <rect {...rect(b)} fill="none" stroke="rgb(0 0 0 / 0.55)" strokeWidth={3.5 * px} />
+          <rect {...rect(b)} fill="none" stroke={color} strokeWidth={2 * px} strokeDasharray={dashed ? dashes("7 5") : undefined} />
         </g>
       ) : null;
     return (
@@ -1345,8 +1350,8 @@ export function ItemViewer({
           <g key={i}>
             {outline.length >= 6 &&
               [
-                { stroke: "rgb(0 0 0 / 0.6)", width: 4, dash: undefined },
-                { stroke: "#fff", width: 2, dash: style.dash },
+                { stroke: "rgb(0 0 0 / 0.6)", width: 3.5 * px, dash: undefined },
+                { stroke: "#fff", width: 2 * px, dash: dashes(style.dash) },
               ].map((s, n) => (
                 <polygon
                   key={n}
@@ -1355,11 +1360,10 @@ export function ItemViewer({
                   stroke={s.stroke}
                   strokeWidth={s.width}
                   strokeDasharray={s.dash}
-                  vectorEffect="non-scaling-stroke"
                 />
               ))}
-            <rect {...box} fill="none" stroke="rgb(0 0 0 / 0.6)" strokeWidth="4" vectorEffect="non-scaling-stroke" />
-            <rect {...box} fill="none" stroke="#fff" strokeWidth="2" strokeDasharray={style.dash} vectorEffect="non-scaling-stroke" />
+            <rect {...box} fill="none" stroke="rgb(0 0 0 / 0.6)" strokeWidth={3.5 * px} />
+            <rect {...box} fill="none" stroke="#fff" strokeWidth={2 * px} strokeDasharray={dashes(style.dash)} />
             <rect x={box.x} y={tagTop(box.y + box.height)} width={tag.length * font * 0.5 + font * 0.5} height={font * 1.2} fill="rgb(20 26 34 / 0.85)" />
             <rect x={box.x} y={tagTop(box.y + box.height)} width={font * 0.25} height={font * 1.2} fill={color} />
             <text x={box.x + font * 0.4} y={tagTop(box.y + box.height) + font * 0.9} fontSize={font * 0.8} fill="#fff" fontWeight="600">

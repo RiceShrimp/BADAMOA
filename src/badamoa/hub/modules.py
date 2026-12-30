@@ -1375,7 +1375,8 @@ def _draft_batch(
             boxes, looked = current.boxes or [], looked | before
         source, by = origins.of(member, labels, named, every <= looked)
         ours = member.applied_id is not None and current.id == member.applied_id
-        a_persons = current.source.startswith("human:") and member.decision is None
+        whose = current.origin or "" if current.source.startswith("tidy:") else current.source
+        a_persons = whose.startswith("human:") and member.decision is None
         theirs = not ours and (current.id != member.revision_id or a_persons)
         as_hidden = _alike(hidden, current.hidden or [])
         if same and as_hidden and looked == before and (theirs or source == current.source):

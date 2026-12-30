@@ -133,7 +133,7 @@ class LabelRevision(Base):
     item_id: Mapped[int] = mapped_column(ForeignKey("items.id", ondelete="CASCADE"), index=True)
     rev: Mapped[int] = mapped_column(Integer)
     label_space_id: Mapped[str] = mapped_column(String(32))
-    # import:<batch> | human:<name> (fixed on screen) | classes:<version> | autolabel:<model>
+    # import:<batch> | human:<name> (fixed on screen) | classes:<version> | autolabel:<model> | tidy:<name>:<when>
     source: Mapped[str] = mapped_column(String(255), default="")
     # where imported labels came from before that, in the words of whoever made the list (``image_info``)
     origin: Mapped[str] = mapped_column(String(255), default="")

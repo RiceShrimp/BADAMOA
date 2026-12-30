@@ -31,6 +31,7 @@ import {
 import { LogTail } from "./Training";
 import { METRIC_LABEL, metric } from "./trainTypes";
 import { ListDownload } from "./ListDownload";
+import { TidyDialog, TidyRuns } from "./Tidy";
 import { Badge, Icon, Modal, STATUS_LABEL, Stat, duration, timeAgo, usePolling } from "./ui";
 
 /** One label check (rules on the labels) as the Hub counts it. */
@@ -645,6 +646,8 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
   const listTop = useRef<HTMLDivElement>(null); // the pager above the images: the one under them brings it back
   const [viewing, setViewing] = useState<number | null>(null);
   const [making, setMaking] = useState(false);
+  const [tidying, setTidying] = useState(false); // 한 번에 정리: the dialog
+  const [tidied, setTidied] = useState(0); // runs done here: what is listed of them is read again
   useEffect(() => {
     if (summary?.evaluations.length && !summary.evaluations.some((e) => e.id === op)) setOp(summary.evaluations[0].id);
   }, [summary, op]);
@@ -941,12 +944,28 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
                 name={`${release.dataset.name}-${release.status === "draft" ? "작업중" : release.version}-검수-${title}${showLetBe ? "-문제없음" : ""}`}
               />
             )}
+            {release.fixable && total > 0 && !showLetBe && rule?.id === "duplicate" && (
+              <button onClick={() => setTidying(true)} title="겹친 박스 중 하나만 남기고 나머지를 모두 지웁니다. 먼저 미리 보여 줍니다">
+                <Icon name="wand" size={13} /> 한 번에 정리
+              </button>
+            )}
             {release.fixable && total > 0 && !showLetBe && (
               <button onClick={() => setMaking(true)} title="찾은 이미지를 일감으로 나눠 사람에게 맡깁니다">
                 <Icon name="edit" size={13} /> 라벨링 묶음으로 만들기
               </button>
             )}
           </div>
+          {rule?.id === "duplicate" && (release.fixable || release.status === "draft") && (
+            <TidyRuns
+              releaseId={releaseId}
+              inDraft={release.status === "draft"}
+              nudge={tidied}
+              onUndone={() => {
+                void refresh();
+                void refreshItems();
+              }}
+            />
+          )}
           <div className="review-grid-bar">
             <ReviewFilters release={release} filter={filter} onChange={setOne} onClear={() => setFilter({})} />
             {task !== "classify" && (
@@ -1087,6 +1106,20 @@ function ReviewRelease({ releaseId }: { releaseId: string }) {
             setFailed(null);
             setStarted(started);
             void refresh();
+          }}
+        />
+      )}
+      {tidying && rule?.id === "duplicate" && (
+        <TidyDialog
+          releaseId={releaseId}
+          query={query}
+          inDraft={release.status === "draft"}
+          onClose={() => setTidying(false)}
+          onDone={() => {
+            setTidying(false);
+            setTidied((n) => n + 1);
+            void refresh();
+            void refreshItems();
           }}
         />
       )}

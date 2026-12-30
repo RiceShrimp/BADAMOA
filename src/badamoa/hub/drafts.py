@@ -414,6 +414,7 @@ class Fix:
     by: str | None = None
     parent_id: int | None = None
     hidden: list[list[float]] = field(default_factory=list)  # places to hide (``clean_hidden``' form)
+    origin: str = ""  # whose the labels were before, when the fix leaves them theirs (``tidy``)
 
 
 def revise(db: Session, space: LabelSpace, fixes: list[Fix], by_source: bool = False) -> dict[int, LabelRevision]:
@@ -449,6 +450,7 @@ def revise(db: Session, space: LabelSpace, fixes: list[Fix], by_source: bool = F
                 rev=max((r.rev for r in past), default=0) + 1,
                 label_space_id=space.id,
                 source=source,
+                origin=fix.origin[:255],
                 state=state,
                 box_count=len(fix.labels),
                 boxes=fix.labels,
@@ -499,6 +501,14 @@ def take_in(
     if why:
         raise ServiceError(409, why)
     draft = draft or _new_draft(db, user, latest)
+    put(db, draft, labels)
+    services.audit(db, user.id, via, "label.take_in", draft.id, images=len(labels))
+    db.flush()
+    return draft
+
+
+def put(db: Session, draft: Release, labels: dict[int, tuple[int, str, int]]) -> None:
+    """Point images of the work in progress at label revisions there are already (image → revision, state, how many)."""
     db.flush()  # (what is not written yet would be forgotten below)
     table = ReleaseItem.__table__
     change = (
@@ -513,9 +523,7 @@ def take_in(
     if added_classes(db, draft):
         _note_what_was_looked_for(db, draft, _base_space(db, draft))
     draft.stats = {**(draft.stats or {}), "stale": True}
-    services.audit(db, user.id, via, "label.take_in", draft.id, images=len(labels))
     db.flush()
-    return draft
 
 
 def save_labels(

@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
@@ -29,6 +29,7 @@ from . import (
     qa,
     review,
     services,
+    tidy,
 )
 from . import trash as trash_box
 from .catalog_models import Dataset, Item
@@ -766,6 +767,57 @@ def take_back(
 ) -> dict[str, Any]:
     """Count it again."""
     result = qa.let_be(db, user, catalog.get_release(db, release_id), item_id, check, undo=True)
+    db.commit()
+    return result
+
+
+class Tidy(BaseModel):
+    keep: str = "large"  # which of the boxes on one object stays: large | small
+    skip: list[int] = Field(default_factory=list)  # images to leave as they are
+
+
+@router.get("/releases/{release_id}/tidy")
+def preview_tidy(
+    release_id: str,
+    keep: str = "large",
+    filters: dict[str, Any] = Depends(item_filters),
+    _: User = Depends(current_user),
+    db: Session = Depends(db_session),
+    hub: Hub = Depends(get_hub),
+) -> dict[str, Any]:
+    """검수's 한 번에 정리, before it is done: of the boxes on one object (the check ``duplicate`` at the threshold and
+    filters of the list) all but one deleted: how many, and the images to look at first."""
+    return tidy.preview(db, hub.settings, release_id, filters, keep)
+
+
+@router.post("/releases/{release_id}/tidy")
+def run_tidy(
+    release_id: str,
+    body: Tidy,
+    filters: dict[str, Any] = Depends(item_filters),
+    user: User = Depends(current_user),
+    db: Session = Depends(db_session),
+    hub: Hub = Depends(get_hub),
+) -> dict[str, Any]:
+    """Delete them, into the dataset's work in progress."""
+    return tidy.run(db, hub.settings, user, release_id, filters, body.keep, body.skip)
+
+
+@router.get("/releases/{release_id}/tidied")
+def tidied(release_id: str, _: User = Depends(current_user), db: Session = Depends(db_session)) -> list[dict[str, Any]]:
+    """What was put right at once in the work in progress, each run to be put back as a whole."""
+    return tidy.runs(db, release_id)
+
+
+class TidyUndo(BaseModel):
+    run: str
+
+
+@router.post("/releases/{release_id}/tidied/undo")
+def undo_tidy(
+    release_id: str, body: TidyUndo, user: User = Depends(current_user), db: Session = Depends(db_session)
+) -> dict[str, Any]:
+    result = tidy.undo(db, user, release_id, body.run)
     db.commit()
     return result
 

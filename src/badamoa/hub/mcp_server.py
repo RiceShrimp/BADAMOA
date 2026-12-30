@@ -44,6 +44,7 @@ from . import (
     review,
     services,
     sweeps,
+    tidy,
     training,
 )
 from .deps import Hub
@@ -632,6 +633,31 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         user = user_of(ctx)
         with hub.db.session() as db:
             return qa.let_be(db, user, catalog.get_release(db, release_id), item_id, check, note, undo=undo)
+
+    @mcp.tool(title="검수: 겹친 박스 한 번에 정리", annotations=WRITE)
+    @guarded
+    def tidy_duplicate_boxes(
+        release_id: str,
+        ctx: Context,
+        overlap: float = 0.95,
+        keep: str = "large",
+        skip: list[int] | None = None,
+        dry_run: bool = True,
+        undo: str = "",
+    ) -> dict[str, Any]:
+        """같은 물체에 겹친 같은 클래스 박스(검사 duplicate)를 하나만 남기고 지웁니다. 결과는 데이터셋의 작업 중에 들어가고
+        버전은 그대로입니다. overlap: 이만큼(IoU, 0.5~0.99) 넘게 겹친 것만. 0.9 아래로 낮추면 붙어 있는 다른 물체가 섞일 수
+        있습니다. keep: large(큰 박스를 남김) | small. skip: 건드리지 않을 이미지 id들. 기본은 dry_run=true: 바꾸지 않고
+        이미지 · 박스 수와 덜 겹친 것부터의 예(samples)만 보여 줍니다. 사용자에게 보여 준 뒤 dry_run=false로 하세요.
+        undo: 결과의 run을 주면 그때 정리한 이미지를 정리 전으로 되돌립니다(그 뒤에 고친 이미지는 그대로)."""
+        user = user_of(ctx)
+        with hub.db.session() as db:
+            if undo:
+                return tidy.undo(db, user, release_id, undo, via="mcp")
+            filters = {"at": qa.limits(f"duplicate:{overlap}")}
+            if dry_run:
+                return tidy.preview(db, hub.settings, release_id, filters, keep)
+            return tidy.run(db, hub.settings, user, release_id, filters, keep, skip, via="mcp")
 
     @mcp.tool(title="검수 기록", annotations=READ_ONLY)
     @guarded

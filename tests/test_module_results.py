@@ -256,6 +256,20 @@ def test_an_images_own_word_on_unsure_boxes_comes_first():
     }  # fmt: skip
 
 
+def test_a_persons_labels_stay_theirs_once_tidied(hub, release):  # noqa: F811
+    install(hub)
+    items = sorted(hub.get(f"/api/releases/{release['id']}/items").json()["items"], key=lambda i: i["id"])
+    path = f"/api/releases/{release['id']}/items/{items[0]['id']}/labels"
+    draft = hub.put(path, json={"boxes": [[0, 0.3, 0.3, 0.2, 0.2], [0, 0.301, 0.3, 0.2, 0.2]]}).json()["release_id"]
+    assert hub.post(f"/api/releases/{draft}/tidy", json={}).json()["boxes"] == 1  # one object boxed twice
+    run_id = start(hub, draft, compare=None)
+    ended(hub, run_id)
+    done = call(hub, "runs.apply", id=run_id, **{"as": "draft"})
+    assert done["skipped"] == 1  # as when nothing had been tidied
+    kept = {i["id"]: i for i in hub.get(f"/api/releases/{draft}/items").json()["items"]}[items[0]["id"]]
+    assert kept["box_count"] == 1 and kept["boxes"][0][:2] == [0, 0.3]
+
+
 def test_only_what_a_person_decided_counts_as_their_review(hub, release):  # noqa: F811
     install(hub)
     items = sorted(hub.get(f"/api/releases/{release['id']}/items").json()["items"], key=lambda i: i["id"])

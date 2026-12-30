@@ -1954,3 +1954,101 @@ select.active-select {
   flex: none;
   margin-top: 2px;
 }
+
+/* 검수: 한 번에 정리 (of the boxes on one object one stays) */
+.tidy-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+}
+.tidy-options .segmented {
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.tidy-warn {
+  display: flex;
+  gap: 6px;
+  color: var(--warn);
+}
+.tidy-warn svg {
+  flex: none;
+  margin-top: 2px;
+}
+.tidy-key {
+  display: inline-block;
+  margin: 0 4px 0 2px;
+  padding: 0 6px;
+  border: 2px solid #1fbf75;
+  border-radius: 4px;
+  color: var(--text);
+}
+.tidy-key.gone {
+  border: 2px dashed #ff4d4f;
+}
+.tidy-samples {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 8px;
+  max-height: 46vh;
+  overflow: auto;
+  margin: 8px 0;
+}
+.tidy-sample {
+  display: block;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  text-align: left;
+}
+.tidy-sample > span {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 6px;
+}
+.tidy-sample .ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tidy-sample.skipped {
+  border-style: dashed;
+}
+.tidy-sample.skipped .tidy-shot {
+  opacity: 0.35;
+}
+.tidy-shot {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  background: #000;
+}
+.tidy-shot rect {
+  fill: none;
+}
+.tidy-shot .kept {
+  stroke: #1fbf75;
+}
+.tidy-shot .gone {
+  stroke: #ff4d4f;
+}
+.tidy-runs {
+  display: grid;
+  gap: 4px;
+  margin: 2px 0 10px;
+}
+.tidy-runs > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.tidy-runs svg {
+  color: var(--ok);
+}

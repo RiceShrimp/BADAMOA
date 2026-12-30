@@ -601,14 +601,20 @@ def test_a_version_checked_twice_at_once_is_checked_once(hub, tmp_path, settings
     project = hub.post("/api/projects", json={"name": "동시에"}).json()
     v1 = _import(hub, project["id"], root, "v1")
     assert hub.get(f"/api/releases/{v1}/qa").status_code == 200  # checked once as it is
-    calls = []
-    measure = qa._measure
+    # which version each image is measured for: the Hubs of the tests before live on for up to 20 seconds, and the
+    # background loop of one may check a version of its own meanwhile
+    calls, at, measure, run_one = [], threading.local(), qa._measure, qa._run
+
+    def noted(db, release, mine):
+        at.release = release.id
+        return run_one(db, release, mine)
 
     def slow(*args, **kwargs):
-        calls.append(1)
+        calls.append((at.release, threading.current_thread().name))
         time.sleep(0.05)
         return measure(*args, **kwargs)
 
+    monkeypatch.setattr(qa, "_run", noted)
     monkeypatch.setattr(qa, "_measure", slow)
     monkeypatch.setattr(qa, "_fingerprint", lambda db, release: "labels changed")
     database = Database(settings.database_url)
@@ -630,7 +636,8 @@ def test_a_version_checked_twice_at_once_is_checked_once(hub, tmp_path, settings
     first.join(30)
     second.join(30)
     database.engine.dispose()
-    assert ended == ["labels changed", "labels changed"] and len(calls) == 6  # its 6 images with labels, once
+    assert ended == ["labels changed", "labels changed"]
+    assert len([1 for release, _ in calls if release == v1]) == 6, calls  # its 6 images with labels, once
 
 
 def test_several_checks_at_once(hub, tmp_path):  # noqa: F811
