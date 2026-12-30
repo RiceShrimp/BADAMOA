@@ -25,13 +25,13 @@ const RESTORE: Record<Kind, (id: string) => string> = {
 
 // What removing for good takes along, said before it happens.
 const GOES: Record<Kind, string> = {
-  projects: "데이터셋 · 버전 · 라벨 기록, 학습 기록 · 모델과 그 파일이 Hub에서 지워집니다. 노드에 등록한 이미지 파일은 그대로 남습니다.",
-  releases: "버전과 그 라벨 기록이 Hub에서 지워집니다. 노드에 등록한 이미지 파일은 그대로 남습니다.",
+  projects: "데이터셋 · 버전 · 라벨 기록, 학습 기록 · 모델과 그 파일이 Hub에서 지워집니다. 서버에 등록한 이미지 파일은 그대로 남습니다.",
+  releases: "버전과 그 라벨 기록이 Hub에서 지워집니다. 서버에 등록한 이미지 파일은 그대로 남습니다.",
   runs: "지표 · 로그 · 파일 · 체크포인트가 Hub에서 지워집니다.",
-  models: "가중치 파일과 평가 · 내보내기 · 테스트 기록이 Hub에서 지워집니다.",
+  models: "가중치 파일과 평가 · 내보내기 · 추론 기록이 Hub에서 지워집니다.",
   templates: "등록한 코드(모든 버전)가 Hub에서 지워집니다. 이것으로 한 학습 기록은 남지만 다시 실행할 수는 없습니다.",
 };
-const GOES_ALL = "기록과 Hub의 파일이 지워집니다. 노드에 등록한 이미지 파일은 그대로 남습니다.";
+const GOES_ALL = "기록과 Hub의 파일이 지워집니다. 서버에 등록한 이미지 파일은 그대로 남습니다.";
 
 type Purged = Partial<Record<Kind, string[]>>;
 
@@ -60,7 +60,7 @@ function FramesDialog({
   return (
     <Modal title="완전히 지우기" onClose={onClose} plain>
       <p>{question}</p>
-      <p className="muted small">{too ? goes.replace(" 노드에 등록한 이미지 파일은 그대로 남습니다.", "") : goes} 되돌릴 수 없습니다.</p>
+      <p className="muted small">{too ? goes.replace(" 서버에 등록한 이미지 파일은 그대로 남습니다.", "") : goes} 되돌릴 수 없습니다.</p>
       <label className="check">
         <input type="checkbox" checked={too} onChange={(e) => setToo(e.target.checked)} />
         영상에서 뽑은 이미지 파일도 서버에서 지우기{" "}
@@ -71,7 +71,7 @@ function FramesDialog({
       <p className="muted small">
         {too
           ? "다른 데이터셋이나 버전이 쓰는 이미지는 남깁니다. 원본 영상은 건드리지 않습니다."
-          : "이미지 파일은 서버에 그대로 남습니다. 같은 영상 폴더를 다시 가져오면 그 파일을 다시 쓰고, 나중에 노드의 저장 공간에서 지울 수도 있습니다."}
+          : "이미지 파일은 서버에 그대로 남습니다. 같은 영상 폴더를 다시 가져오면 그 파일을 다시 쓰고, 나중에 서버의 저장 공간에서 지울 수도 있습니다."}
       </p>
       <div className="modal-actions">
         <button type="button" onClick={onClose}>
@@ -262,7 +262,7 @@ export function TrashPage({ isAdmin }: { isAdmin: boolean }) {
         )}
       </div>
       {chosen.length > 0 && trash && (
-        <div className="pick-bar" role="toolbar" aria-label="고른 항목">
+        <div className="pick-bar" role="toolbar" aria-label="고른 것">
           <strong>{chosen.length}개 고름</strong>
           <button className="link small" onClick={() => setPicked([])}>
             모두 풀기
@@ -452,7 +452,7 @@ export function TrashPage({ isAdmin }: { isAdmin: boolean }) {
       )}
 
       {trash && trash.models.length > 0 && (
-        <Section title="모델" hint="관리자가 되살릴 수 있습니다. alias는 지울 때 떼었으니 필요하면 다시 붙이세요">
+        <Section title="모델" hint="관리자가 되살릴 수 있습니다. 별칭은 지울 때 떼었으니 필요하면 다시 붙이세요">
           <thead>
             <tr>
               {pickAll("models")}

@@ -360,7 +360,7 @@ function Shell({
               title={resting > 0 ? `쉬는 중 ${resting}대: 새 작업을 받지 않습니다` : undefined}
             >
               <i />
-              {away ? "노드 확인 못 함" : `노드 ${online}/${nodes?.length ?? 0} 온라인${resting > 0 ? ` · 쉬는 중 ${resting}` : ""}`}
+              {away ? "서버 확인 못 함" : `서버 ${online}/${nodes?.length ?? 0} 온라인${resting > 0 ? ` · 쉬는 중 ${resting}` : ""}`}
             </a>
             <a className="pill plain" href="#/guides/manual" aria-label="설명서" title="사용 설명서 · 템플릿 가이드">
               <Icon name="book" size={13} />

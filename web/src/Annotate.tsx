@@ -224,7 +224,7 @@ export function AliasEditor({
             value={text}
             onChange={(e) => setText(e.target.value)}
             list="alias-suggestions"
-            placeholder="alias"
+            placeholder="별칭"
             maxLength={32}
             onKeyDown={(e) => e.key === "Escape" && setAdding(false)}
           />
@@ -236,8 +236,8 @@ export function AliasEditor({
           <button className="primary small">붙이기</button>
         </form>
       ) : (
-        <button className="link small" onClick={() => setAdding(true)} title="SOTA, production처럼 이 버전을 가리키는 이름">
-          + alias
+        <button className="link small" onClick={() => setAdding(true)} title="이 버전을 가리키는 이름: SOTA(지금 가장 좋은 모델), production(서비스에 쓰는 모델) …">
+          + 별칭
         </button>
       )}
     </span>

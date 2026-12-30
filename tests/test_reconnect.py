@@ -464,7 +464,7 @@ def test_a_server_switched_off_hands_in_its_training_first(quick, live_hub, tmp_
             proc.wait()
         stopped = _see(client, run)
         assert stopped["status"] == "failed" and stopped["can_resume"] and stopped["checkpoint_epoch"] >= 3
-        assert "노드 프로그램이 다시 켜지면서" in stopped["error"] and stopped["interrupted"]
+        assert "MOA 프로그램이 다시 켜지면서" in stopped["error"] and stopped["interrupted"]
         # one that fails by itself points at its log, not at a checkpoint it never had
         by_itself = Job(error="프로세스가 종료 코드 1로 끝났습니다.")
         assert training._next_step(None, None, by_itself, "failed", True, False) == ""

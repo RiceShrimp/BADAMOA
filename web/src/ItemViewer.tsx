@@ -401,7 +401,7 @@ export function ItemViewer({
       try {
         const page = await api<ItemPage>(`/releases/${releaseId}/items?${filterQuery}&offset=${index}&limit=1`);
         if (!alive) return;
-        if (page.items.length === 0) return setError("항목을 찾을 수 없습니다.");
+        if (page.items.length === 0) return setError("이미지를 찾을 수 없습니다.");
         const detail = await api<ItemDetail>(`/releases/${releaseId}/items/${page.items[0].id}`);
         if (!alive) return;
         setItem(detail);
@@ -1569,7 +1569,7 @@ export function ItemViewer({
   })();
 
   return (
-    <div className={`viewer ${editing ? "editing" : ""}`} ref={frame} tabIndex={-1} role="dialog" aria-modal="true" aria-label="항목 보기">
+    <div className={`viewer ${editing ? "editing" : ""}`} ref={frame} tabIndex={-1} role="dialog" aria-modal="true" aria-label="이미지 보기">
       <div className="viewer-stage" ref={stageRef}>
         {error && <div className="error">{error}</div>}
         {item && (
@@ -1669,7 +1669,7 @@ export function ItemViewer({
                 {pair && r && (
                   <figcaption>
                     <strong>{revisionName(r)}</strong> · {r.state === "labelled" ? `박스 ${visible(r).length}개` : STATE_LABEL[r.state]} ·{" "}
-                    {r.label_space.name}
+                    클래스 {r.label_space.classes}개
                     {n === 1 && (
                       <button className="link" onClick={() => setCompareId(null)}>
                         닫기
@@ -1682,10 +1682,10 @@ export function ItemViewer({
           </div>
         )}
         {item && full === "loading" && item.image_local === false && (
-          <div className="viewer-note">원본을 이미지가 있는 노드에서 받는 중… (받은 뒤에는 바로 열림)</div>
+          <div className="viewer-note">원본을 이미지가 있는 서버에서 받는 중… (받은 뒤에는 바로 열림)</div>
         )}
         {item && full === "error" && (
-          <div className="viewer-note">원본을 받지 못해 썸네일로 보여 줍니다 (노드가 꺼져 있거나 파일이 바뀌었을 수 있음).</div>
+          <div className="viewer-note">원본을 받지 못해 썸네일로 보여 줍니다 (서버가 꺼져 있거나 파일이 바뀌었을 수 있음).</div>
         )}
         <div className="viewer-nav">
           <button className="icon-btn" onClick={() => void go(index - 1)} disabled={index === 0 || saving} aria-label="이전">
@@ -2528,7 +2528,7 @@ export function ItemViewer({
                   <div className="revision-body" onClick={() => !editing && setRevisionId(r.id)}>
                     <div>
                       <strong title={`라벨 개정 ${r.rev}`}>{revisionName(r)}</strong> ·{r.state === "labelled" ? `박스 ${r.box_count}개` : STATE_LABEL[r.state]}
-                      {(r.hidden?.length ?? 0) > 0 && ` · 가릴 곳 ${r.hidden.length}개`} · {r.label_space.name}
+                      {(r.hidden?.length ?? 0) > 0 && ` · 가릴 곳 ${r.hidden.length}개`} · 클래스 {r.label_space.classes}개
                       {r.id === item.revision_id && <span className="tag accent">이 버전</span>}
                     </div>
                     <div className="muted small">

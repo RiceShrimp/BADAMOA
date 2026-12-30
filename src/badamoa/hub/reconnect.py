@@ -35,13 +35,13 @@ from .models import Job, Node
 AWAY, TURNED_DOWN, LEFT = "away", "turned_down", "left"
 HANDS_IN_SINCE = (0, 126, 0)  # nodes from here on hand in what a training left
 LOST = "서버와 연결이 끊겼습니다. 서버에서 학습이 계속되고 있으면, 다시 이어질 때 이어받습니다."
-GONE = f"{words.AWAY} 학습이 멈췄습니다 (서버나 노드 프로그램이 다시 켜졌을 수 있음)."
+GONE = f"{words.AWAY} 학습이 멈췄습니다 (서버나 MOA 프로그램이 다시 켜졌을 수 있음)."
 
 
 def give_up(job: Job, node: Node | None) -> None:
     """A running job whose server is not heard from any more."""
     job.status, job.finished_at = "failed", utcnow()
-    job.error = "노드 연결이 끊겨 작업을 잃었습니다."
+    job.error = "서버 연결이 끊겨 작업을 잃었습니다."
     if job.type == "train.run" and node is not None:
         job.lost, job.error = AWAY, LOST
         job.lost_since = node.last_seen_at or job.finished_at

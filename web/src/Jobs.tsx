@@ -42,7 +42,7 @@ export function Jobs() {
       <div className="page-head">
         <div>
           <h1>작업</h1>
-          <p className="muted">노드에서 실행되는 모든 작업입니다. 행을 누르면 실시간 로그를 볼 수 있습니다.</p>
+          <p className="muted">서버에서 실행되는 모든 작업입니다. 행을 누르면 실시간 로그를 볼 수 있습니다.</p>
         </div>
         <button className="primary" onClick={() => setCreating(true)}>
           <Icon name="plus" />
@@ -51,8 +51,8 @@ export function Jobs() {
       </div>
 
       <div className="stats">
-        <Stat icon="activity" label="실행 중" value={count("all", "running")} sub="지금 노드에서 도는 작업" />
-        <Stat icon="clock" label="대기" value={count("all", "queued")} sub="노드 배정을 기다리는 작업" />
+        <Stat icon="activity" label="실행 중" value={count("all", "running")} sub="지금 서버에서 도는 작업" />
+        <Stat icon="clock" label="대기" value={count("all", "queued")} sub="서버 배정을 기다리는 작업" />
         <Stat icon="check" label="성공" value={count("all", "succeeded")} sub={`전체 ${count("all")}개 가운데`} />
         <Stat icon="alert" label="실패" value={count("all", "failed")} sub={`전체 ${count("all")}개 가운데`} />
       </div>
@@ -89,7 +89,7 @@ export function Jobs() {
             <tr>
               <th>작업</th>
               <th>상태</th>
-              <th>노드</th>
+              <th>서버</th>
               <th>요청</th>
               <th>소요</th>
               <th className="right">생성</th>
@@ -185,7 +185,7 @@ function JobDetail({ jobId, onClose }: { jobId: string; onClose: () => void }) {
               <Badge kind={job.status}>{STATUS_LABEL[job.status]}</Badge>
             </div>
             <div>
-              <div className="eyebrow">노드</div>
+              <div className="eyebrow">서버</div>
               {job.node_name ?? "배정 대기"}
             </div>
             <div>
@@ -316,9 +316,9 @@ function NewJob({ onClose, onCreated }: { onClose: () => void; onCreated: (id: s
       </label>
       {spec && <p className="muted small">{spec.description}</p>}
       <label>
-        실행할 노드
+        실행할 서버
         <select value={nodeId} onChange={(e) => setNodeId(e.target.value)}>
-          <option value="">자동 (조건에 맞는 아무 노드)</option>
+          <option value="">자동 (조건에 맞는 아무 서버)</option>
           {nodes
             .filter((n) => n.enabled)
             .map((n) => (

@@ -229,7 +229,7 @@ def test_versions_from_before_trials_stay_offered_and_admins_try_them_by_hand(cl
         job.status, job.node_id, job.error = "failed", reg["node_id"], "노드가 더 이상 이 작업을 실행하고 있지 않습니다"
         template_checks.on_job_finished(db, job)
     check = client.get(f"/api/templates/{up.json()['id']}", headers=admin).json()["check"]
-    assert check["state"] == "legacy" and "노드" in check["reason"] and check["offered"]
+    assert check["state"] == "legacy" and "서버" in check["reason"] and check["offered"]
 
     # a real training no longer changes a version's state by itself
     with database.session() as db:

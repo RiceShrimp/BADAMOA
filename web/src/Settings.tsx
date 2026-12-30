@@ -11,12 +11,12 @@ import type { Environment, EnvironmentNode, Template, TemplateCheck, TemplateVer
 import { InferSettings } from "./InferSettings";
 import { Badge, CopyBlock, Icon, Modal, timeAgo, useHubUrl, usePolling } from "./ui";
 
-const ENTRY_LABEL: Record<string, string> = { train: "학습", eval: "평가", predict: "테스트", serve: "켜 두기", export: "내보내기" };
+const ENTRY_LABEL: Record<string, string> = { train: "학습", eval: "평가", predict: "추론", serve: "켜 두기", export: "내보내기" };
 const STEP_LABEL: Record<string, string> = {
   data: "시험 데이터",
   env: "환경",
   train: "학습",
-  predict: "테스트",
+  predict: "추론",
   autolabel: "오토라벨",
   serve: "켜 두기",
   eval: "평가",
@@ -251,7 +251,7 @@ function ExternalMonitoring() {
         </h3>
       </div>
       <p className="muted small">
-        Hub의 <code>/metrics</code>가 노드 · GPU · 디스크 · 작업 대기열을 Prometheus 형식으로 내줍니다. 가져갈 때만 계산하고 따로
+        Hub의 <code>/metrics</code>가 서버 · GPU · 디스크 · 작업 대기열을 Prometheus 형식으로 내줍니다. 가져갈 때만 계산하고 따로
         저장하지 않으므로 MOA 쪽 부담은 거의 없습니다. 토큰은 <a href="#/agents">에이전트 연결</a>에서 만듭니다.
       </p>
       <CopyBlock label="prometheus.yml" text={config} />
@@ -319,9 +319,9 @@ interface CleanupReport {
 }
 
 const PART_LABEL: [keyof Usage["parts"], string, string][] = [
-  ["datasets", "데이터셋", "이미지마다 256px 썸네일 하나(WebP). 원본은 노드의 폴더에 그대로 있습니다"],
+  ["datasets", "데이터셋", "이미지마다 256px 썸네일 하나(WebP). 원본은 서버의 폴더에 그대로 있습니다"],
   ["models", "모델", "등록된 모델의 가중치"],
-  ["outputs", "산출물", "학습 · 평가 · 내보내기 · 테스트가 남긴 파일"],
+  ["outputs", "결과 파일", "학습 · 평가 · 내보내기 · 추론이 남긴 파일"],
   ["checkpoints", "체크포인트", "끝나지 않은 실행을 이어 가기 위한 것"],
   ["trash", "휴지통", "지운 학습 · 모델 · 프로젝트의 파일. 휴지통을 비우면 지워집니다"],
   ["database", "기록(DB)", "이미지 · 라벨 · 버전 · 학습의 기록"],
@@ -433,7 +433,7 @@ function StorageUsage({ isAdmin }: { isAdmin: boolean }) {
                   <th className="right">이미지</th>
                   <th className="right">데이터셋</th>
                   <th className="right">모델</th>
-                  <th className="right">산출물</th>
+                  <th className="right">결과 파일</th>
                   <th className="right">체크포인트</th>
                   <th className="right">합계</th>
                 </tr>
@@ -518,7 +518,7 @@ function Retention({ policy, onChanged }: { policy: Policy; onChanged: () => Pro
       <div className="eyebrow">보관 기간</div>
       <div className="form-row">
         <label>
-          실행 · 평가의 산출물 <span className="muted small">{days(draft.outputs)}</span>
+          실행 · 평가의 결과 파일 <span className="muted small">{days(draft.outputs)}</span>
           <input type="number" min={0} max={3650} value={draft.outputs} onChange={(e) => setDraft({ ...draft, outputs: e.target.value })} />
         </label>
         <label>
@@ -538,7 +538,7 @@ function Retention({ policy, onChanged }: { policy: Policy; onChanged: () => Pro
           <input type="number" min={0} max={3650} value={draft.trash} onChange={(e) => setDraft({ ...draft, trash: e.target.value })} />
         </label>
         <label>
-          노드의 작업 폴더 <span className="muted small">{days(draft.workdirs)}</span>
+          서버의 작업 폴더 <span className="muted small">{days(draft.workdirs)}</span>
           <input
             type="number"
             min={0}
@@ -549,9 +549,9 @@ function Retention({ policy, onChanged }: { policy: Policy; onChanged: () => Pro
         </label>
       </div>
       <p className="muted small">
-        0이면 계속 보관합니다. 모델(가중치), 지표, 로그는 기간과 상관없이 남습니다. alias가 붙은 모델의 실행과 "보관" 태그를 붙인
-        실행의 산출물도 남습니다. 지운 실행 · 모델의 파일은 하루가 지나면 정리됩니다. 노드의 작업 폴더는 실패하거나 멈춘 학습이 남긴
-        것으로, 이어서 실행할 체크포인트는 Hub에도 있어 지워도 이어 갈 수 있습니다. 노드는 작업이 없을 때 한 시간에 한 번 정리합니다.
+        0이면 계속 보관합니다. 모델(가중치), 지표, 로그는 기간과 상관없이 남습니다. 별칭이 붙은 모델의 실행과 "보관" 태그를 붙인
+        실행의 결과 파일도 남습니다. 지운 실행 · 모델의 파일은 하루가 지나면 정리됩니다. 서버의 작업 폴더는 실패하거나 멈춘 학습이 남긴
+        것으로, 이어서 실행할 체크포인트는 Hub에도 있어 지워도 이어 갈 수 있습니다. 서버는 작업이 없을 때 한 시간에 한 번 정리합니다.
       </p>
       <div className="head-actions">
         <button onClick={save} disabled={busy || !changed}>
@@ -567,7 +567,7 @@ function Retention({ policy, onChanged }: { policy: Policy; onChanged: () => Pro
       {preview && preview.removed.files + preview.outputs.files + preview.checkpoints.runs > 0 && (
         <div className="notice cleanup-preview">
           <div>
-            지금 정리하면 <strong>{fileSize(preview.removed.bytes)}</strong>가 비워집니다: 오래된 산출물 기록{" "}
+            지금 정리하면 <strong>{fileSize(preview.removed.bytes)}</strong>가 비워집니다: 오래된 결과 파일 기록{" "}
             {preview.outputs.files.toLocaleString()}개, 체크포인트 {preview.checkpoints.runs}개, 쓰이지 않는 파일 포함 저장소 파일{" "}
             {preview.removed.files.toLocaleString()}개. 되돌릴 수 없습니다.
           </div>
@@ -653,7 +653,7 @@ function PrepareDialog({
         <p className="error">
           {servers.some((s) => s.trains)
             ? "Docker가 있는 학습 서버가 없습니다."
-            : "학습용 · 오토라벨용 서버가 없습니다. 노드의 설정에서 \u201c학습용\u201d이나 \u201c오토라벨용\u201d을 켜세요."}
+            : "학습용 · 오토라벨용 서버가 없습니다. 서버의 설정에서 \u201c학습용\u201d이나 \u201c오토라벨용\u201d을 켜세요."}
         </p>
       )}
       <div className="modal-actions">
@@ -710,7 +710,7 @@ function TemplateKit() {
         </p>
       )}
       <CopyBlock label="2. 뼈대 만들기 — 만들어진 학습 코드 파일을 내 코드로 고칩니다" text={kit.init} />
-      <CopyBlock label="3. 내 PC에서 시험 실행 — 학습 · 테스트 · 평가 · 내보내기를 해 보고 보고서를 남깁니다" text={kit.check} />
+      <CopyBlock label="3. 내 PC에서 시험 실행 — 학습 · 추론 · 평가 · 내보내기를 해 보고 보고서를 남깁니다" text={kit.check} />
       <div className="eyebrow">4. 올릴 때 쓸 API 토큰</div>
       {token ? (
         <>
@@ -1096,7 +1096,7 @@ function Templates({ isAdmin, user }: { isAdmin: boolean; user: User }) {
                       <button
                         className={t.check.state === "pending" ? "mini primary" : "mini"}
                         onClick={() => void trial(t)}
-                        title="학습 서버 한 대에서 작은 합성 데이터로 학습 → 테스트 · 평가 · 내보내기를 짧게 돌려 봅니다"
+                        title="학습 서버 한 대에서 작은 합성 데이터로 학습 → 추론 · 평가 · 내보내기를 짧게 돌려 봅니다"
                       >
                         시험 실행
                       </button>

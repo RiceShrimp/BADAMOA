@@ -210,7 +210,7 @@ def test_a_session_ends_with_its_agent():
     with httpx.Client(base_url="http://127.0.0.1:9") as client:
         session = serving.Session(client, "/x")
         session._agent = Gone()
-        with pytest.raises(serving.Stop, match="노드 프로그램"):
+        with pytest.raises(serving.Stop, match="MOA 프로그램"):
             session.watch()
 
 

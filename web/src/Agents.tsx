@@ -96,7 +96,7 @@ export function Agents() {
               )}
             />
           </details>
-          <p className="muted small">연결한 뒤 "MOA 노드 상태 점검해줘"라고 요청해 보세요.</p>
+          <p className="muted small">연결한 뒤 "MOA 서버 상태 점검해줘"라고 요청해 보세요.</p>
         </section>
       </div>
 

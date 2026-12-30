@@ -84,7 +84,7 @@ class NodeConfig:
     def load(cls, home: Path) -> NodeConfig:
         path = cls.path(home)
         if not path.is_file():
-            raise FileNotFoundError(f"노드 설정이 없습니다: {path}. 먼저 `badamoa node join`을 실행하세요.")
+            raise FileNotFoundError(f"서버 설정이 없습니다: {path}. 먼저 `badamoa node join`을 실행하세요.")
         return cls(**json.loads(path.read_text(encoding="utf-8")))
 
     def save(self, home: Path) -> Path:
@@ -250,7 +250,7 @@ class NodeAgent:
             client.close()
             return
         if probe.status_code != 200:
-            log.warning("Hub가 %s로 옮겼다고 하지만 그 Hub가 이 노드를 모릅니다 (%s)", url, probe.status_code)
+            log.warning("Hub가 %s로 옮겼다고 하지만 그 Hub가 이 서버를 모릅니다 (%s)", url, probe.status_code)
             client.close()
             return
         self.config.hub_url = url
@@ -367,7 +367,7 @@ class NodeAgent:
                     if not self._rejected:
                         self._rejected = True
                         log.error(
-                            "Hub가 이 노드를 모릅니다(삭제되었거나 토큰이 바뀜). 다시 쓰려면 노드 추가로 다시 붙이고, "
+                            "Hub가 이 서버를 모릅니다(삭제되었거나 토큰이 바뀜). 다시 쓰려면 서버 추가로 다시 붙이고, "
                             "이 머신에서 지우려면 Hub의 /install/node-remove.sh를 실행하세요. 5분마다 다시 확인합니다."
                         )
                     self.stop_event.wait(300)
@@ -579,7 +579,7 @@ class NodeAgent:
         if updater.layout() is None:
             if not self._told_manual:
                 self._told_manual = True
-                log.warning("Hub는 %s, 이 노드는 %s입니다. 이 노드는 스스로 업데이트할 수 없습니다.", version, __version__)
+                log.warning("Hub는 %s, 이 서버는 %s입니다. 이 서버는 스스로 업데이트할 수 없습니다.", version, __version__)
             return
         with self._lock:
             if self._running or self._updating:
@@ -589,7 +589,7 @@ class NodeAgent:
         threading.Thread(target=self._update, args=(version,), name="update", daemon=True).start()
 
     def _update(self, version: str) -> None:
-        log.info("Hub가 %s입니다. 이 노드(%s)를 업데이트합니다.", version, __version__)
+        log.info("Hub가 %s입니다. 이 서버(%s)의 MOA를 업데이트합니다.", version, __version__)
         moved = updater.update(self.config.hub_url, version)  # Linux: does not return when it worked
         if moved and updater.WINDOWS:
             self.stop()
@@ -642,7 +642,7 @@ class NodeAgent:
         except httpx.HTTPError as e:
             log.debug("answer %s failed: %s", request.get("id"), e)
         if leaving:
-            log.warning("Hub에서 이 노드를 지웠습니다. MOA를 정리하고 끝냅니다: %s", body["result"]["removing"])
+            log.warning("Hub에서 이 서버를 지웠습니다. MOA를 정리하고 끝냅니다: %s", body["result"]["removing"])
             self.stop()
             if hard:
                 os._exit(0)  # the cleanup helper takes it from here
@@ -845,7 +845,7 @@ class NodeAgent:
 
     def _hand_in(self, job_id: str) -> None:
         """What a training left here when this program stopped (or was killed): its last checkpoint and files."""
-        log.info("job %s: 남은 체크포인트와 산출물을 Hub에 보냅니다.", job_id)
+        log.info("job %s: 남은 체크포인트와 결과 파일을 Hub에 보냅니다.", job_id)
         try:
             self._keep_checkpoint(job_id, lambda text, _: log.info("job %s: %s", job_id, text))
         except Exception:  # noqa: BLE001 - asked for again at the next start
@@ -877,7 +877,7 @@ class NodeAgent:
             log.warning("job %s: 체크포인트를 Hub에 보관하지 못했습니다: %s", job_id, e)
         kept, size = trainer.keep_outputs(job_dir, put)
         if kept:
-            emit(f"그때까지의 산출물 {kept:,}개 ({size / 1024**2:.1f} MB)를 Hub에 보관했습니다.", "system")
+            emit(f"그때까지의 결과 파일 {kept:,}개 ({size / 1024**2:.1f} MB)를 Hub에 보관했습니다.", "system")
 
     def _reach_hub(self) -> None:
         """Wait until the Hub answers (or this program is told to stop)."""

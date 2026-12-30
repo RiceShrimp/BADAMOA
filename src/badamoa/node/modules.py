@@ -236,7 +236,7 @@ class _Watch:
     def _loop(self) -> None:
         while not self._ended.wait(WATCH_EVERY_S):
             if os.getppid() != self._parent or (self._node is not None and not self._node.is_running()):
-                return self.end("이 작업을 시작한 노드 프로그램이 꺼져 모듈을 끝냈습니다.")
+                return self.end("이 작업을 시작한 MOA 프로그램이 꺼져 모듈을 끝냈습니다.")
 
     def end(self, why: str) -> None:
         self.why = self.why or why

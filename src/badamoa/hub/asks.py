@@ -46,7 +46,7 @@ def ask(node_id: str, kind: str, params: dict[str, Any], wait: float = WAIT_S) -
         if question in waiting:
             waiting.remove(question)
     if not answered or answer is None:
-        raise ServiceError(504, "노드가 답하지 않습니다. 노드가 켜져 있는지, 노드 프로그램이 0.31.0 이상인지 확인하세요.")
+        raise ServiceError(504, "서버가 답하지 않습니다. 서버가 켜져 있는지, MOA가 0.31.0 이상인지 확인하세요.")
     if answer.get("error"):
         raise ServiceError(400, str(answer["error"]))
     return answer.get("result")

@@ -53,7 +53,7 @@ def admin_user(user: User = Depends(current_user)) -> User:
 def current_node(request: Request, db: Session = Depends(db_session)) -> Node:
     node = services.authenticate_node(db, bearer_token(request))
     if node is None:
-        raise HTTPException(status_code=401, detail="노드 인증 실패")
+        raise HTTPException(status_code=401, detail="서버 인증 실패")
     return node
 
 

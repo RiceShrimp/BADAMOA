@@ -115,7 +115,7 @@ function ModelList({
           icon="check"
           label="SOTA"
           value={sota ? `v${sota.version}` : "–"}
-          sub={sota ? sota.name : "아직 지정하지 않음"}
+          sub={`지금 가장 좋은 모델 · ${sota ? sota.name : "아직 지정하지 않음"}`}
         />
       </div>
 
@@ -448,7 +448,7 @@ function ModelView({ modelId, isAdmin }: { modelId: string; isAdmin: boolean }) 
     }
   };
   const remove = async () => {
-    if (!window.confirm(`${model.name} v${model.version} 모델을 휴지통으로 옮길까요? 휴지통에서 되살릴 수 있습니다. alias는 떼어집니다.`))
+    if (!window.confirm(`${model.name} v${model.version} 모델을 휴지통으로 옮길까요? 휴지통에서 되살릴 수 있습니다. 별칭은 떼어집니다.`))
       return;
     await api(`/models/${model.id}`, { method: "DELETE" });
     announceTrash();

@@ -152,9 +152,9 @@ export function VersionInfo({
       <section className="card version-facts">
         <h3>자세히</h3>
         <dl className="info">
-          <dt>라벨 공간</dt>
+          <dt>클래스 목록</dt>
           <dd>
-            {release.label_space.name} <span className="muted small">— 클래스 목록에 붙은 이름입니다. 클래스가 같은 버전은 같은 것을 씁니다</span>
+            {release.label_space.name} <span className="muted small">— Hub가 붙인 이름입니다. 클래스가 같은 버전은 같은 목록을 씁니다</span>
           </dd>
           {release.digest && (
             <>

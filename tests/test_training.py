@@ -201,7 +201,7 @@ def test_run_reports_metrics_and_registers_a_model_with_lineage(hub, release):
     base = str(hub.base_url).rstrip("/")
     files = {f["name"]: f for f in done["files"]}
     assert sorted(files) == ["epoch.txt", "logs/history.csv"], files
-    assert "나머지 산출물 2개" in _logs(hub, job["id"])
+    assert "나머지 결과 파일 2개" in _logs(hub, job["id"])
     table = httpx.get(base + files["logs/history.csv"]["url"])
     assert table.text.startswith("epoch,map50_95\n5,") and "history.csv" in table.headers["content-disposition"]
     assert "logs" not in table.headers["content-disposition"]
@@ -691,7 +691,7 @@ def test_resume_an_interrupted_run_from_its_checkpoint(hub, release):
     assert "마지막 체크포인트를 Hub에 보관했습니다" in _logs(hub, started["job_id"])
     # What it had written so far is kept with the stopped run as well.
     assert [f["name"] for f in stopped["files"]] == ["epoch.txt"]
-    assert "그때까지의 산출물 1개" in _logs(hub, started["job_id"])
+    assert "그때까지의 결과 파일 1개" in _logs(hub, started["job_id"])
 
     resp = hub.post(f"/api/runs/{started['id']}/resume")
     assert resp.status_code == 200, resp.text

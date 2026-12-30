@@ -120,7 +120,7 @@ def node_problem(node: Node) -> str:
     if not node.enabled:
         return f"{node.name}은(는) 작업을 받지 않도록 되어 있습니다."
     if not registry.has_role(node, registry.EMBEDS):
-        return f"{node.name}은(는) 임베딩용 서버가 아닙니다. 노드 설정에서 역할 '임베딩용'을 켜세요."
+        return f"{node.name}은(는) 임베딩용 서버가 아닙니다. 서버 설정에서 역할 '임베딩용'을 켜세요."
     if not training._version(node.agent_version or "") or training._version(node.agent_version or "") < SINCE:
         need = ".".join(str(n) for n in SINCE)
         return f"{node.name}의 MOA를 {need} 이상으로 업데이트해야 임베딩을 만들 수 있습니다."
@@ -192,7 +192,7 @@ def start(
 def _job(db: Session, node: Node, job_id: str) -> Job:
     job = db.get(Job, job_id)
     if job is None or job.type != "model.embed" or job.node_id != node.id or job.status != "running":
-        raise ServiceError(404, "이 노드에서 도는 임베딩 작업이 아닙니다.")
+        raise ServiceError(404, "이 서버에서 도는 임베딩 작업이 아닙니다.")
     return job
 
 
@@ -225,7 +225,7 @@ def ingest(
     except (ValueError, KeyError, TypeError) as e:
         raise ServiceError(400, "임베딩 파일의 머리말을 읽지 못했습니다.") from e
     if header.get("model") != model or int(header.get("dim") or 0) != dim or len(body) != len(shas) * dim * 2:
-        raise ServiceError(400, f"임베딩 파일이 {model}({dim}차원) 벡터 {len(shas)}개와 맞지 않습니다.")
+        raise ServiceError(400, f"임베딩 파일이 {model}({dim}차원) 임베딩 {len(shas)}개와 맞지 않습니다.")
     if not shas:
         return {"stored": 0}
     import numpy as np  # noqa: PLC0415
@@ -378,11 +378,11 @@ def _install_text(settings: HubSettings, storage: Storage, model: str, state: di
         for phrase in checks["phrases"]:
             ids = _tokens(settings, model, phrase["text"])
             if ids != phrase["ids"]:
-                return f"'{phrase['text']}'을(를) 노드와 다르게 읽습니다 (토큰이 다름)."
+                return f"'{phrase['text']}'을(를) 서버와 다르게 읽습니다 (토큰이 다름)."
             mine = text_vector_on(settings, model, phrase["text"])
             same = sum(a * b for a, b in zip(mine, phrase["vector"], strict=False))
             if same < 0.98:
-                return f"'{phrase['text']}'의 벡터가 노드에서 만든 것과 다릅니다 (코사인 {same:.3f})."
+                return f"'{phrase['text']}'의 임베딩이 서버에서 만든 것과 다릅니다 (코사인 {same:.3f})."
     except Exception as e:  # noqa: BLE001 - say why 글 검색 is not ready, keep the rest working
         return f"글 검색 모델을 읽지 못했습니다: {type(e).__name__}: {e}"
     return ""
@@ -496,7 +496,7 @@ def _install_vision(settings: HubSettings, storage: Storage, model: str, state: 
                 mine = _vision_vector(settings, model, picture)
             same = sum(a * b for a, b in zip(mine, sample["vector"], strict=False))
             if same < 0.98:
-                return f"확인용 그림 {n}의 벡터가 노드에서 만든 것과 다릅니다 (코사인 {same:.3f})."
+                return f"확인용 그림 {n}의 임베딩이 서버에서 만든 것과 다릅니다 (코사인 {same:.3f})."
     except Exception as e:  # noqa: BLE001 - say why 이미지로 찾기 is not ready, keep the rest working
         return f"이미지 검색 모델을 읽지 못했습니다: {type(e).__name__}: {e}"
     return ""
@@ -673,7 +673,7 @@ def search(
     elif like:
         query = vector_store.vector_of_item(db, settings, model, dim, like)
         if query is None:
-            raise ServiceError(404, "이 이미지는 아직 벡터가 없어 비슷한 이미지를 찾을 수 없습니다.")
+            raise ServiceError(404, "이 이미지는 아직 임베딩이 없어 비슷한 이미지를 찾을 수 없습니다.")
     elif image:
         state = vision_state(db, model)
         if not state.get("ready"):
@@ -753,7 +753,7 @@ def _place_why(node: Node) -> list[str]:
         return ["작업을 받지 않음"]
     why = []
     if not registry.has_role(node, registry.EMBEDS):
-        why.append("임베딩용 아님 (노드 설정에서 역할 '임베딩용'을 켭니다)")
+        why.append("임베딩용 아님 (서버 설정에서 역할 '임베딩용'을 켭니다)")
     version = training._version(node.agent_version or "")
     if not version or version < SINCE:
         why.append(f"MOA {'.'.join(str(n) for n in SINCE)} 이상 필요")
@@ -832,11 +832,11 @@ def start_alone(
     catalog.require_ready(release)
     known = coverage(db, release.id)
     if known["going"]:
-        raise ServiceError(409, "이 버전의 벡터를 지금 만들고 있습니다.")
+        raise ServiceError(409, "이 버전의 임베딩을 지금 만들고 있습니다.")
     listed = places(db, settings, release)
     node_id = node_id or listed["default"]
     if not node_id:
-        why = listed.get("problem") or "벡터를 만들 서버가 없습니다. 노드 설정에서 역할 '임베딩용'을 켜세요."
+        why = listed.get("problem") or "임베딩을 만들 서버가 없습니다. 서버 설정에서 역할 '임베딩용'을 켜세요."
         raise ServiceError(400, why)
     place = next((p for p in listed["nodes"] if p["id"] == node_id), None)
     if place is None:
@@ -853,7 +853,7 @@ def start_alone(
         db, user, release, node_id=node.id, after=after, gpus=gpus, gpu_indices=picked, data_after=keep, via=via
     )
     if job is None:
-        raise ServiceError(409, "이 버전의 이미지는 모두 벡터가 있습니다.")
+        raise ServiceError(409, "이 버전의 이미지는 모두 임베딩이 있습니다.")
     return job
 
 

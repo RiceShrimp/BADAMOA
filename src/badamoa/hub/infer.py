@@ -344,7 +344,7 @@ def model_ref(db: Session, model: ModelVersion, project: Project | None) -> dict
         "classes": model.classes or [],
         "dataset": trained_on.dataset_id if trained_on is not None else "",  # what it learned from
         "mode": mode,
-        "why": "" if mode else "이 모델 종류에는 테스트(predict) 코드가 없습니다.",
+        "why": "" if mode else "이 모델 종류에는 추론(predict) 코드가 없습니다.",
         "text": False,
         "deleted": model.deleted_at is not None,
     }
@@ -376,7 +376,7 @@ def _plan(db: Session, model: ModelVersion, node: Node, gpus: int) -> tuple[dict
     """The job's parameters for a model on a server, or why it cannot run there."""
     mode, row = mode_for(db, model)
     if not mode:
-        return {}, "이 모델 종류에는 테스트(predict) 코드가 없습니다."
+        return {}, "이 모델 종류에는 추론(predict) 코드가 없습니다."
     manifest = registry.manifest_of(row, model.task or "")
     run = db.get(Run, model.run_id) if model.run_id else None
     try:
@@ -444,7 +444,7 @@ def _why_not(db: Session, settings: HubSettings, what: str, node: Node) -> str:
         return "응답 없음"
     if not _since(node):
         need = ".".join(str(n) for n in SINCE)
-        return f"노드의 MOA가 {need} 이상이어야 합니다"
+        return f"서버의 MOA가 {need} 이상이어야 합니다"
     if what.startswith("module:"):
         from . import infer_modules
 
@@ -1153,7 +1153,7 @@ def _serving(db: Session, node: Node, job_id: str) -> tuple[Job, InferSession]:
     job = db.get(Job, job_id)
     session = db.scalar(select(InferSession).where(InferSession.job_id == job_id)) if job is not None else None
     if job is None or session is None or job.node_id != node.id or job.status != "running":
-        raise ServiceError(404, "이 노드에서 돌고 있는 추론이 아닙니다.")
+        raise ServiceError(404, "이 서버에서 돌고 있는 추론이 아닙니다.")
     return job, session
 
 

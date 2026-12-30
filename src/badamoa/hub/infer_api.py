@@ -471,7 +471,7 @@ async def next_input(job_id: str, body: Wait, request: Request, hub: Hub = Depen
         with hub.db.session() as db:
             node = services.authenticate_node(db, token)
             if node is None:
-                raise HTTPException(status_code=401, detail="노드 인증 실패")
+                raise HTTPException(status_code=401, detail="서버 인증 실패")
             return infer.next_task(db, hub.settings, node, job_id, look_around, body.together)
 
     while True:
@@ -522,7 +522,7 @@ async def part(
         with hub.db.session() as db:
             node = services.authenticate_node(db, token)
             if node is None:
-                raise HTTPException(status_code=401, detail="노드 인증 실패")
+                raise HTTPException(status_code=401, detail="서버 인증 실패")
             infer_video.take_part(db, hub.settings, node, job_id, task_id, number, samples, content)
 
     await anyio.to_thread.run_sync(keep)
@@ -629,7 +629,7 @@ async def draw_file(job_id: str, request: Request, hub: Hub = Depends(get_hub)) 
             with hub.db.session() as db:
                 node = services.authenticate_node(db, token)
                 if node is None:
-                    raise HTTPException(status_code=401, detail="노드 인증 실패")
+                    raise HTTPException(status_code=401, detail="서버 인증 실패")
                 infer_video.draw_finish(db, hub.settings, node, job_id, Path(temp))
 
         await anyio.to_thread.run_sync(keep)

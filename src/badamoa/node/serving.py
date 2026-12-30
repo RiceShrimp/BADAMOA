@@ -268,7 +268,7 @@ class OneByOne:
             end_tree(proc)
         reader.join(timeout=10)
         if proc.returncode != 0:
-            raise ValueError(f"테스트 코드가 종료 코드 {proc.returncode}로 끝났습니다. {said[-1] if said else ''}"[:500])
+            raise ValueError(f"추론 코드가 종료 코드 {proc.returncode}로 끝났습니다. {said[-1] if said else ''}"[:500])
         return found
 
     def _rows(self, events: dict[str, Any], names: list[str]) -> list[dict[str, Any]]:
@@ -307,7 +307,7 @@ class Session:
     def watch(self) -> None:
         """Called while waiting for a model: the agent that would stop this job is still there."""
         if self._agent is not None and not self._agent.is_running():
-            raise Stop("노드 프로그램이 꺼져 모델도 껐습니다.")
+            raise Stop("MOA 프로그램이 꺼져 모델도 껐습니다.")
 
     def call(self, path: str, body: dict[str, Any], timeout: float = 60) -> dict[str, Any]:
         """One question to the Hub, asked again while it restarts; after a minute of silence there is no point."""

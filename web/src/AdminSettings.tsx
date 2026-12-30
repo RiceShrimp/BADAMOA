@@ -59,7 +59,7 @@ export function UsersPanel({ me }: { me: User }) {
       `${user.username} 계정을 지울까요? 되돌릴 수 없습니다.\n` +
       "· 바로 로그아웃되고 API 토큰도 지워집니다. 같은 아이디로 새 계정을 만들 수 있게 됩니다.\n" +
       "· 그 사람이 만든 데이터셋 · 라벨 · 학습 · 모델은 그대로 남습니다(만든 사람만 비어 보임).\n" +
-      "· 라벨링 세트에서 맡은 부분은 담당자가 비워져 다른 사람이 맡을 수 있습니다.\n\n" +
+      "· 라벨링 묶음에서 맡은 부분은 담당자가 비워져 다른 사람이 맡을 수 있습니다.\n\n" +
       "잠시 막기만 하려면 '중지'를 쓰세요.";
     if (!window.confirm(text)) return;
     try {
@@ -76,7 +76,7 @@ export function UsersPanel({ me }: { me: User }) {
       <div className="card-head">
         <div>
           <h3>사용자</h3>
-          <div className="muted small">관리자는 설정 · 노드 · 사용자 · 삭제까지 다루고, 멤버는 데이터를 올리고 학습 · 평가를 합니다.</div>
+          <div className="muted small">관리자는 설정 · 서버 · 사용자 · 삭제까지 다루고, 멤버는 데이터를 올리고 학습 · 평가를 합니다.</div>
         </div>
         <button className="primary" onClick={() => setAdding(true)}>
           <Icon name="plus" />
@@ -221,7 +221,7 @@ function NewAccount({ onClose }: { onClose: (made: boolean) => void }) {
           역할
           <select value={role} onChange={(e) => setRole(e.target.value)}>
             <option value="member">멤버 — 데이터 · 학습 · 모델</option>
-            <option value="admin">관리자 — 설정 · 노드 · 사용자까지</option>
+            <option value="admin">관리자 — 설정 · 서버 · 사용자까지</option>
           </select>
         </label>
         {error && <div className="error">{error}</div>}
@@ -475,7 +475,7 @@ export function GpuBusyPanel({ isAdmin }: { isAdmin: boolean }) {
         </form>
       )}
       {data.gpus.length === 0 ? (
-        <p className="muted small">온라인 노드에 GPU가 없습니다.</p>
+        <p className="muted small">온라인 서버에 GPU가 없습니다.</p>
       ) : (
         <div className="table-wrap">
           <table className="plain">
@@ -577,7 +577,7 @@ export function HubAutostartPanel() {
         <div>
           <h3>재부팅 시 자동 실행</h3>
           <div className="muted small">
-            Hub가 도는 컴퓨터(Windows · Ubuntu)가 다시 켜지면 Hub를 지금과 같은 설정(데이터 폴더 · 포트 · 주소)으로 실행합니다. 노드는 Hub가
+            Hub가 도는 컴퓨터(Windows · Ubuntu)가 다시 켜지면 Hub를 지금과 같은 설정(데이터 폴더 · 포트 · 주소)으로 실행합니다. 서버는 Hub가
             켜지면 알아서 다시 붙습니다.
           </div>
         </div>

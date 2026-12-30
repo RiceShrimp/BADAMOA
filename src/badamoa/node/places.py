@@ -132,7 +132,7 @@ def root(home: Path, setting: str = "") -> tuple[Path, str]:
         if writable(wanted):
             _remember(home, wanted)
             return wanted, ""
-        error = f"관리자가 정한 작업 폴더 {wanted}을(를) 만들거나 쓸 수 없어 노드가 고른 곳을 씁니다."
+        error = f"관리자가 정한 작업 폴더 {wanted}을(를) 만들거나 쓸 수 없어 서버가 고른 곳을 씁니다."
     picked = _saved(home)
     if picked is None or not (picked.is_dir() or same(picked, home)):
         picked = choose(home)

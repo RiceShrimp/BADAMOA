@@ -295,7 +295,7 @@ def main(argv: list[str]) -> int:
     job_type, params_path, result_path = argv
     handler = HANDLERS.get(job_type)
     if handler is None:
-        print(f"이 노드는 작업 유형 {job_type!r} 을 지원하지 않습니다.", file=sys.stderr)
+        print(f"이 서버는 작업 유형 {job_type!r} 을 지원하지 않습니다.", file=sys.stderr)
         return 2
     params = json.loads(Path(params_path).read_text(encoding="utf-8"))
     try:

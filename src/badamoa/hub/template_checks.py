@@ -101,7 +101,7 @@ def _servers(db: Session, settings: HubSettings, manifest: Any, gpu: bool) -> tu
     first, then the one already holding its environment; or why none can."""
     found: list[tuple[int, int, str, Node, dict[str, Any], bool]] = []
     assigned = resources.assignments(db)
-    why = "켜져 있는 학습 서버가 없습니다 (노드 설정에서 '학습용' 역할)."
+    why = "켜져 있는 학습 서버가 없습니다 (서버 설정에서 '학습용' 역할)."
     for node in db.scalars(select(Node).order_by(Node.name)):
         if not registry.trains(node):
             continue

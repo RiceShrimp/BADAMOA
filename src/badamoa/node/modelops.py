@@ -88,7 +88,7 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
             roots = [root for root in locations.values() if root]
             build = exporter.BUILDERS.get(template.get("data_format", "yolo"))
             if build is None:
-                raise RuntimeError("이 노드의 MOA는 이 데이터 형식을 지원하지 않습니다. 노드를 업데이트하세요.")
+                raise RuntimeError("이 서버의 MOA는 이 데이터 형식을 지원하지 않습니다. 서버의 MOA를 업데이트하세요.")
             options = exporter.ExportOptions(
                 classes=[int(c) for c in params.get("class_ids") or []],
                 ordered=True,  # numbered as the model numbers them
@@ -218,7 +218,7 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
 
         kept, size = trainer.keep_outputs(work, put)  # plots and tables the code wrote without recording them
         if kept:
-            print(f"나머지 산출물 {kept:,}개 ({size / 1024**2:.1f} MB)를 Hub에 보관했습니다.", flush=True)
+            print(f"나머지 결과 파일 {kept:,}개 ({size / 1024**2:.1f} MB)를 Hub에 보관했습니다.", flush=True)
         resp = trainer.send(client.post, f"{base}/finish", json=outcome)
         if resp.status_code != 200:
             raise RuntimeError(f"Hub가 결과를 받지 않았습니다 ({resp.status_code}): {resp.text[:200]}")

@@ -112,7 +112,7 @@ a {
   flex: 1;
 }
 
-/* Small uppercase label used above values and next to icons. */
+/* Small label used above values and next to icons (as written: names people gave stand in it too). */
 .eyebrow {
   display: flex;
   align-items: center;
@@ -121,7 +121,6 @@ a {
   font-weight: 600;
   line-height: 1.4;
   letter-spacing: 0.02em;
-  text-transform: uppercase;
   color: var(--muted);
 }
 

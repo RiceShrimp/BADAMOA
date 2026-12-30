@@ -138,7 +138,7 @@ export function NodeDetail({ nodeId, isAdmin }: { nodeId: string; isAdmin: boole
   return (
     <>
       <a className="link back" href="#/nodes">
-        ← 노드 목록
+        ← 노드
       </a>
       <div className="page-head">
         <div>
@@ -522,7 +522,7 @@ export function NodeDetail({ nodeId, isAdmin }: { nodeId: string; isAdmin: boole
 
       <section className="card table-wrap">
         <div className="card-head">
-          <h3>이 노드에서 실행한 작업</h3>
+          <h3>이 서버에서 실행한 작업</h3>
           <a className="link" href="#/jobs">
             전체 보기 <Icon name="arrow" size={14} />
           </a>

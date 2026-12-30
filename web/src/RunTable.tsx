@@ -95,7 +95,7 @@ function columnsFor(runs: Run[], task: string): Column[] {
     { key: "i:template", label: "모델 종류", group: "정보", value: (r) => r.template.variant || r.template.title },
     {
       key: "i:node",
-      label: "노드",
+      label: "서버",
       group: "정보",
       value: (r) => r.node_name,
       cell: (r) => r.node_name ?? <span className="muted">배정 대기</span>,

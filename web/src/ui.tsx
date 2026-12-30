@@ -671,4 +671,4 @@ export const STATUS_LABEL: Record<string, string> = {
   canceled: "취소됨",
 };
 
-export const VIA_LABEL: Record<string, string> = { ui: "웹", mcp: "에이전트", api: "API", agent: "노드", pipeline: "파이프라인", setup: "처음 설정" };
+export const VIA_LABEL: Record<string, string> = { ui: "웹", mcp: "에이전트", api: "API", agent: "서버", pipeline: "파이프라인", setup: "처음 설정" };

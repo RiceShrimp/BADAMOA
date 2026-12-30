@@ -57,7 +57,7 @@ def _hub(client: httpx.Client, job_id: str, after: int) -> dict[str, Any]:
 def _reach(source: dict[str, Any]) -> str:
     """The first address of the holding node that answers."""
     port = int(source.get("port") or 0)
-    name = source.get("name") or "데이터 노드"
+    name = source.get("name") or "데이터 서버"
     if not port:
         raise RuntimeError(
             f"{name}에 있는 데이터셋을 받을 수 없습니다. "
@@ -179,7 +179,7 @@ def receive(client: httpx.Client, job_id: str, root: Path, log: Callable[[str], 
     need = sum(it["bytes"] for it in missing)
     all_bytes = sum(it["bytes"] for it in items)
     source = first.get("source") or {}
-    holder = source.get("name", "데이터 노드")
+    holder = source.get("name", "데이터 서버")
     if missing:
         log(
             f"{holder}에 있는 데이터셋을 이 서버로 받습니다: 전체 {len(items):,}장 ({_size(all_bytes)}) 중 "
@@ -208,7 +208,7 @@ def receive(client: httpx.Client, job_id: str, root: Path, log: Callable[[str], 
     if free < need + MARGIN:
         raise RuntimeError(
             f"디스크 공간이 모자랍니다: 받을 양 {_size(need)}, 남은 공간 {_size(free)} ({root}). "
-            "노드 설정에서 받은 이미지 보관 위치를 여유 있는 디스크로 바꾸세요."
+            "서버 설정에서 받은 이미지 보관 위치를 여유 있는 디스크로 바꾸세요."
         )
     base = _reach(source)
     grant = first["grant"]
@@ -307,7 +307,7 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
     with httpx.Client(base_url=hub, headers={"Authorization": f"Bearer {token}"}, timeout=120) as client:
         result = receive(client, job_id, Path(folder))
     if result.get("local"):
-        print("이 노드에 등록된 이미지입니다. 받을 것이 없습니다.")
+        print("이 서버에 등록된 이미지입니다. 받을 것이 없습니다.")
     return result
 
 

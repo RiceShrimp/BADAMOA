@@ -139,7 +139,7 @@ def lines(told: dict[str, Any]) -> list[dict[str, Any]]:
     if told.get("not_told"):
         say(
             "not_told",
-            f"서버의 노드({told['not_told']})가 읽지 못한 라벨이나 라벨 파일이 없는 이미지를 알려 주지 못합니다."
-            " 노드를 업데이트하고 다시 가져오면 나옵니다.",
+            f"서버의 MOA({told['not_told']})가 읽지 못한 라벨이나 라벨 파일이 없는 이미지를 알려 주지 못합니다."
+            " 서버의 MOA를 업데이트하고 다시 가져오면 나옵니다.",
         )
     return out

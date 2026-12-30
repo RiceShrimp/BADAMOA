@@ -30,7 +30,7 @@ KINDS: dict[str, str] = {
     "autolabel": "오토라벨",
     "infer": "추론",
     "convert": "모델 내보내기",
-    "test": "모델 테스트",
+    "test": "모델 추론",
     "import": "가져오기",
     "export": "내려받기 파일",
     "images": "이미지 받기 · 정리",

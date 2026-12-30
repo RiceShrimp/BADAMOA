@@ -58,8 +58,8 @@ export function Home({ user, nodes }: { user: User; nodes: NodeInfo[] | null }) 
 
   // Shown until everything is done, then out of the way.
   const steps = [
-    { done: (nodes?.length ?? 0) > 1, title: "원격 서버를 노드로 추가", text: "학습·데이터 서버에서 한 줄 명령을 실행하면 연결됩니다.", href: "#/nodes" },
-    { done: (totals?.datasets ?? 0) > 0, title: "첫 데이터셋 가져오기", text: "노드에 있는 YOLO · COCO · 클래스별 폴더 · 영상을 복사 없이 등록합니다.", href: "#/datasets" },
+    { done: (nodes?.length ?? 0) > 1, title: "원격 서버 추가", text: "학습·데이터 서버에서 한 줄 명령을 실행하면 연결됩니다.", href: "#/nodes" },
+    { done: (totals?.datasets ?? 0) > 0, title: "첫 데이터셋 가져오기", text: "서버에 있는 YOLO · COCO · 클래스별 폴더 · 영상을 복사 없이 등록합니다.", href: "#/datasets" },
     { done: (totals?.runs ?? 0) > 0, title: "첫 학습", text: "데이터셋 버전과 모델 종류를 골라 학습하고 모델을 남깁니다.", href: "#/training" },
     { done: (tokens?.length ?? 0) > 0, title: "에이전트 연결", text: "Claude Code 같은 에이전트가 MCP로 Hub를 조작할 수 있습니다.", href: "#/agents" },
   ];
@@ -91,7 +91,7 @@ export function Home({ user, nodes }: { user: User; nodes: NodeInfo[] | null }) 
         <Stat icon="box" label="모델" value={n(totals?.models)} sub={`학습 ${n(totals?.runs)}회`} />
         <Stat
           icon="server"
-          label="온라인 노드"
+          label="온라인 서버"
           value={
             <>
               {online.length}

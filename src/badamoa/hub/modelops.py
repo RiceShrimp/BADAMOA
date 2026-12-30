@@ -28,7 +28,7 @@ from .models import Job, Node, User
 from .services import ServiceError
 from .train_models import ModelJob, ModelVersion, Run, Template
 
-ACTIONS = {"eval": "평가", "export": "내보내기", "predict": "테스트"}
+ACTIONS = {"eval": "평가", "export": "내보내기", "predict": "추론"}
 # 오토라벨 runs the template's predict code in autolabel mode (see ``autolabel``)
 ENTRY = {"autolabel": "predict"}
 EXPORT_FORMATS = ("onnx", "torchscript")
@@ -573,7 +573,7 @@ def start_predict(
 def _running(db: Session, node: Node, job_id: str) -> tuple[ModelJob, ModelVersion]:
     job = db.get(Job, job_id)
     if job is None or job.node_id != node.id or job.type != "model.run" or job.status != "running":
-        raise ServiceError(404, "이 노드에서 실행 중인 모델 작업이 아닙니다.")
+        raise ServiceError(404, "이 서버에서 실행 중인 모델 작업이 아닙니다.")
     op = db.scalar(select(ModelJob).where(ModelJob.job_id == job.id))
     model = db.get(ModelVersion, op.model_id) if op else None
     if op is None or model is None:

@@ -376,6 +376,9 @@ export const METRIC_LABEL: Record<string, string> = {
   train_loss: "loss (train)",
   val_loss: "loss (val)",
   lr: "학습률",
+  lr_pg0: "학습률 (묶음 1)", // some libraries keep one for each group of weights
+  lr_pg1: "학습률 (묶음 2)",
+  lr_pg2: "학습률 (묶음 3)",
   mask_map50_95: "mask mAP50-95",
   mask_map50: "mask mAP50",
   pose_map50_95: "pose mAP50-95",

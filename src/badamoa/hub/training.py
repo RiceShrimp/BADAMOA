@@ -109,12 +109,12 @@ def data_node(db: Session, release_id: str) -> Node:
         .distinct()
     ).all()
     if not node_ids:
-        raise ServiceError(400, "이 버전의 이미지가 어느 노드에 있는지 알 수 없습니다.")
+        raise ServiceError(400, "이 버전의 이미지가 어느 서버에 있는지 알 수 없습니다.")
     if len(node_ids) > 1:
-        raise ServiceError(400, "이 버전의 이미지가 여러 노드에 흩어져 있습니다. 한 노드에 모인 버전만 학습할 수 있습니다.")  # noqa: E501
+        raise ServiceError(400, "이 버전의 이미지가 여러 서버에 흩어져 있습니다. 한 서버에 모인 버전만 학습할 수 있습니다.")  # noqa: E501
     node = db.get(Node, node_ids[0])
     if node is None:
-        raise ServiceError(400, "이 버전의 이미지가 있던 노드가 삭제되었습니다.")
+        raise ServiceError(400, "이 버전의 이미지가 있던 서버가 삭제되었습니다.")
     return node
 
 
@@ -313,10 +313,10 @@ def fitting(
         found = why.setdefault(node.id, [])
         if not registry.has_role(node, role):
             if autolabel:
-                hint = "오토라벨은 이미지가 있는 서버에서 돕니다. 노드 설정에서 '오토라벨용'을 켜세요"
+                hint = "오토라벨은 이미지가 있는 서버에서 돕니다. 서버 설정에서 '오토라벨용'을 켜세요"
                 found.append(f"{node.name}은(는) 오토라벨용 서버가 아닙니다. {hint}.")
             else:
-                hint = "학습할 노드를 고르거나 노드 설정에서 '학습용'을 켜세요"
+                hint = "학습할 서버를 고르거나 서버 설정에서 '학습용'을 켜세요"
                 found.append(f"{node.name}은(는) 학습용 서버가 아닙니다. {hint}.")
         if env.get("kind") == "docker":
             docker = (node.info or {}).get("docker")
@@ -327,7 +327,7 @@ def fitting(
             elif wants_gpu and not docker.get("gpu"):
                 found.append(
                     f"{node.name}의 Docker는 GPU를 넘기지 못합니다(NVIDIA Container Toolkit 필요). "
-                    "GPU 0개로 학습하거나 다른 노드를 고르세요."
+                    "GPU 0개로 학습하거나 다른 서버를 고르세요."
                 )
     usable = [n for n in nodes if not why[n.id]]
     if usable:
@@ -342,12 +342,12 @@ def pick_gpus(node: Node, candidates: list[Node], wanted: list[int] | None) -> l
         return []
     if len(candidates) != 1:
         names = ", ".join(n.name for n in candidates)
-        raise ServiceError(400, f"GPU를 고르려면 학습할 노드가 하나여야 합니다 (지금 {names}). 노드를 하나만 고르세요.")
+        raise ServiceError(400, f"GPU를 고르려면 학습할 서버가 하나여야 합니다 (지금 {names}). 서버를 하나만 고르세요.")
     known = {g.get("index") for g in (node.info or {}).get("gpus") or []}
     if missing := [i for i in picked if i not in known]:
         raise ServiceError(400, f"{node.name}에 GPU {', '.join(map(str, missing))}번이 없습니다.")
     if kept := [i for i in picked if i in (node.reserved_gpus or [])]:
-        raise ServiceError(400, f"{node.name}의 GPU {', '.join(map(str, kept))}번은 사람 전용입니다 (노드 설정).")
+        raise ServiceError(400, f"{node.name}의 GPU {', '.join(map(str, kept))}번은 사람 전용입니다 (서버 설정).")
     return picked
 
 
@@ -427,7 +427,7 @@ def start_run(
     known = {int(c["id"]) for c in space.classes}
     chosen = sorted({int(c) for c in classes or []})
     if not set(chosen) <= known:
-        raise ServiceError(400, f"라벨 공간 {space.name}에 없는 클래스 id가 있습니다: {sorted(set(chosen) - known)}")
+        raise ServiceError(400, f"클래스 목록 {space.name}에 없는 클래스 id가 있습니다: {sorted(set(chosen) - known)}")
     candidates, receiver = placement(db, release, nodes)
     problems, _ = data_checks(db, release, manifest, chosen, candidates, val_fraction)
     env = registry.environment_for_run(db, manifest, environment, candidates[0], row)
@@ -663,7 +663,7 @@ def _running(db: Session, node: Node, job_id: str, keeping: bool = False) -> tup
     if mine and job.lost == reconnect.AWAY:
         raise ServiceError(503, "서버와 연결이 다시 이어지는 중입니다. 잠시 뒤에 다시 보내세요.")
     if not mine or (job.status != "running" and not (keeping and job.lost in (reconnect.TURNED_DOWN, reconnect.LEFT))):
-        raise ServiceError(404, "이 노드에서 실행 중인 학습 작업이 아닙니다.")
+        raise ServiceError(404, "이 서버에서 실행 중인 학습 작업이 아닙니다.")
     run = db.scalar(select(Run).where(Run.job_id == job.id))
     if run is None:
         raise ServiceError(404, "이 작업에 연결된 학습 실행이 없습니다.")
@@ -701,7 +701,7 @@ def cannot_hide(release: Release, node: Node) -> str:
     need = ".".join(str(n) for n in HIDES_SINCE)
     return (
         f"이 버전에는 가릴 곳이 있는 이미지가 {images:,}장 있는데, {node.name}의 MOA({node.agent_version})는 "
-        f"그곳을 칠할 줄 모릅니다. 노드를 {need} 이상으로 업데이트하세요."
+        f"그곳을 칠할 줄 모릅니다. 서버의 MOA를 {need} 이상으로 업데이트하세요."
     )
 
 
@@ -714,7 +714,7 @@ def require_painting(db: Session, release: Release | None, paints: bool) -> None
     found = select(ReleaseItem.item_id).where(ReleaseItem.release_id == release.id, ReleaseItem.revision_id.in_(hiding))
     if db.scalar(found.limit(1)) is not None:
         need = ".".join(str(n) for n in HIDES_SINCE)
-        why = "이 버전에는 가릴 곳이 있는 이미지가 있는데 이 노드는 그곳을 칠할 줄 모릅니다"
+        why = "이 버전에는 가릴 곳이 있는 이미지가 있는데 이 서버는 그곳을 칠할 줄 모릅니다"
         raise ServiceError(409, f"{why}. {need} 이상으로 업데이트하세요.")
 
 
@@ -1574,7 +1574,7 @@ def set_alias(db: Session, user: User, model_id: str, alias: str, via: str = "ap
     else:
         if not ALIAS_RE.match(alias) or alias.lower() == "latest" or re.fullmatch(r"[vV]\d+", alias):
             raise ServiceError(
-                400, "alias는 32자 이내의 글자·숫자·._- 로 짓고, latest나 v1 같은 버전 표기는 쓸 수 없습니다."
+                400, "별칭은 32자 이내의 글자·숫자·._- 로 짓고, latest나 v1 같은 버전 표기는 쓸 수 없습니다."
             )
         family = db.scalars(
             select(ModelVersion).where(
@@ -1589,7 +1589,7 @@ def set_alias(db: Session, user: User, model_id: str, alias: str, via: str = "ap
                 _put_aliases(other, [a for a in _aliases(other) if a != alias])
         if alias not in _aliases(model):
             if len(_aliases(model)) >= MAX_ALIASES:
-                raise ServiceError(400, f"한 버전에 alias는 {MAX_ALIASES}개까지입니다.")
+                raise ServiceError(400, f"한 버전에 별칭은 {MAX_ALIASES}개까지입니다.")
             _put_aliases(model, [*_aliases(model), alias])
     services.audit(
         db, user.id, via, "model.alias", model.id, name=model.name, version=model.version, alias=alias, removed=remove

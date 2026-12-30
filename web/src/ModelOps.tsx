@@ -7,7 +7,7 @@ import { type ReleaseInfo, type TreeDataset, sameTask, taskLabel } from "./catal
 import { METRIC_LABEL, type ModelDetail, type ModelOp, keyMetrics, metric } from "./trainTypes";
 import { Badge, Icon, Modal, STATUS_LABEL, timeAgo, usePolling } from "./ui";
 
-const ACTION_LABEL: Record<string, string> = { eval: "평가", export: "내보내기", predict: "테스트" };
+const ACTION_LABEL: Record<string, string> = { eval: "평가", export: "내보내기", predict: "추론" };
 
 /** " · 1.1.0 코드로" when a newer template version that reads this model's weights did the job. */
 function codeNote(op: ModelOp): string {
@@ -69,7 +69,7 @@ export function ModelOps({ model }: { model: ModelDetail }) {
           </div>
         </div>
 
-        {ops && ops.length === 0 && <p className="muted">아직 평가하거나 내보내거나 테스트한 기록이 없습니다.</p>}
+        {ops && ops.length === 0 && <p className="muted">아직 평가하거나 내보내거나 추론한 기록이 없습니다.</p>}
 
         {evals.length > 0 && (
           <>
@@ -85,7 +85,7 @@ export function ModelOps({ model }: { model: ModelDetail }) {
                       </th>
                     ))}
                     <th>상태</th>
-                    <th>산출물</th>
+                    <th>결과 파일</th>
                     <th className="right">언제</th>
                   </tr>
                 </thead>
@@ -195,7 +195,7 @@ export function ModelOps({ model }: { model: ModelDetail }) {
 
         {tests.length > 0 && (
           <>
-            <div className="eyebrow op-head">테스트 결과</div>
+            <div className="eyebrow op-head">추론 결과</div>
             {tests.slice(0, 3).map((op) => (
               <TestResult key={op.id} op={op} classes={model.classes} />
             ))}
@@ -410,7 +410,7 @@ export function PlacePicker({
       </select>
       {chosen?.transfer && (
         <span className="muted small">
-          이 서버에는 이 버전의 이미지가 없어 평가 전에 먼저 받습니다. 받은 이미지는 그 서버에 남고, 노드 상세의 받아 둔 버전에서 지울 수
+          이 서버에는 이 버전의 이미지가 없어 평가 전에 먼저 받습니다. 받은 이미지는 그 서버에 남고, 서버 화면의 받아 둔 버전에서 지울 수
           있습니다.
         </span>
       )}

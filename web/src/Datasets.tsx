@@ -348,7 +348,7 @@ function ReleaseView({
         ) : (
         <div className="head-actions">
           {release.status === "ready" && (
-            <button onClick={() => setMaking("items")} title="이 버전의 항목을 골라 새 버전을 만들거나 split을 다시 나눕니다">
+            <button onClick={() => setMaking("items")} title="이 버전의 이미지를 골라 새 버전을 만들거나 split을 다시 나눕니다">
               새 버전
             </button>
           )}
@@ -362,8 +362,8 @@ function ReleaseView({
               onClick={() => setEmbedding(true)}
               title={
                 vectors && vectors.total > 0 && vectors.done >= vectors.total
-                  ? "이 버전의 이미지는 모두 벡터가 있습니다 (이미지 탐색에서 찾을 수 있음)"
-                  : "이미지 탐색에서 글 · 비슷한 이미지로 찾을 수 있게 이 버전 이미지의 벡터를 만듭니다"
+                  ? "이 버전의 이미지는 모두 임베딩이 있습니다 (이미지 탐색에서 찾을 수 있음)"
+                  : "이미지 탐색에서 글 · 비슷한 이미지로 찾을 수 있게 이 버전 이미지의 임베딩을 만듭니다"
               }
             >
               임베딩
@@ -590,7 +590,7 @@ function ReleaseView({
 
       <Pager page={page} pages={pages} onGo={setPage} pageSize={pageSize} onPageSize={setPageSize} innerRef={listTop} />
 
-      {items && items.items.length === 0 && <div className="card empty">조건에 맞는 항목이 없습니다.</div>}
+      {items && items.items.length === 0 && <div className="card empty">조건에 맞는 이미지가 없습니다.</div>}
       {view === "list" ? (
         <div className="card table-wrap">
           <table className="plain item-list">
@@ -872,10 +872,10 @@ function CompareCard({ releaseId, otherId, onClose }: { releaseId: string; other
       {diff && (
         <>
           <div className="stats">
-            <Stat icon="plus" label="추가된 항목" value={diff.added.toLocaleString()} sub={`전체 ${signed(diff.release.items - diff.other.items)}`} />
-            <Stat icon="x" label="제거된 항목" value={diff.removed.toLocaleString()} />
-            <Stat icon="review" label="라벨이 바뀐 항목" value={diff.relabelled.toLocaleString()} sub="가리키는 개정이 다름" />
-            <Stat icon="flow" label="split이 바뀐 항목" value={diff.moved_split.toLocaleString()} />
+            <Stat icon="plus" label="추가된 이미지" value={diff.added.toLocaleString()} sub={`전체 ${signed(diff.release.items - diff.other.items)}`} />
+            <Stat icon="x" label="빠진 이미지" value={diff.removed.toLocaleString()} />
+            <Stat icon="review" label="라벨이 바뀐 이미지" value={diff.relabelled.toLocaleString()} sub="두 버전에서 라벨이 다름" />
+            <Stat icon="flow" label="split이 바뀐 이미지" value={diff.moved_split.toLocaleString()} />
             {(diff.release.hidden > 0 || diff.other.hidden > 0) && (
               <Stat
                 icon="eye"
@@ -885,7 +885,7 @@ function CompareCard({ releaseId, otherId, onClose }: { releaseId: string; other
               />
             )}
           </div>
-          {diff.label_space_changed && <div className="notice">두 버전의 라벨 공간이 다릅니다. 클래스는 이름으로 맞춰 비교했습니다.</div>}
+          {diff.label_space_changed && <div className="notice">두 버전의 클래스 목록이 다릅니다. 클래스는 이름으로 맞춰 비교했습니다.</div>}
           <div className="table-wrap">
             <table>
               <thead>
@@ -1165,13 +1165,13 @@ function ImportDialog({ projectId, onClose }: { projectId: string; onClose: () =
       ) : !job ? (
         <form onSubmit={submit}>
           <p className="muted">
-            노드에 있는 폴더를 그대로 등록합니다. 이미지는 복사하지 않고, 해시·크기·라벨·썸네일만 Hub에 저장합니다. 영상 폴더면 화면을 뽑아
+            서버에 있는 폴더를 그대로 등록합니다. 이미지는 복사하지 않고, 해시·크기·라벨·썸네일만 Hub에 저장합니다. 영상 폴더면 화면을 뽑아
             이미지로 등록합니다.
           </p>
           <label>
-            데이터가 있는 노드
+            데이터가 있는 서버
             <select value={form.node_id} onChange={set("node_id")} required>
-              {!nodes.some(isDataServer) && <option value="">데이터 서버용 노드가 없습니다</option>}
+              {!nodes.some(isDataServer) && <option value="">역할이 데이터 서버용인 서버가 없습니다</option>}
               {nodes.map((n) => (
                 <option key={n.id} value={n.id} disabled={!isDataServer(n)}>
                   {n.name} {n.status === "online" ? "" : "(오프라인)"}
@@ -1180,11 +1180,11 @@ function ImportDialog({ projectId, onClose }: { projectId: string; onClose: () =
               ))}
             </select>
             {nodes.length > 0 && !nodes.some(isDataServer) && (
-              <span className="muted small field-hint">데이터가 있는 서버의 노드 설정에서 역할 &quot;데이터 서버용&quot;을 켜세요.</span>
+              <span className="muted small field-hint">데이터가 있는 서버의 설정에서 역할 &quot;데이터 서버용&quot;을 켜세요.</span>
             )}
           </label>
           <div className="field-label">
-            폴더 경로 <span className="muted small">(그 노드에서의 경로)</span>
+            폴더 경로 <span className="muted small">(그 서버에서의 경로)</span>
             <div className="input-with-button">
               <input
                 value={form.path}
@@ -1217,7 +1217,7 @@ function ImportDialog({ projectId, onClose }: { projectId: string; onClose: () =
                 </label>
               </div>
             )}
-            {node && node.status !== "online" && <span className="muted small field-hint">노드가 꺼져 있어 폴더를 볼 수 없습니다. 경로를 직접 적으세요.</span>}
+            {node && node.status !== "online" && <span className="muted small field-hint">서버가 꺼져 있어 폴더를 볼 수 없습니다. 경로를 직접 적으세요.</span>}
           </div>
           <div className="field-label">
             데이터셋

@@ -504,7 +504,7 @@ def push(db: Session, user: User, settings: HubSettings, image: str) -> Any:
         raise ServiceError(400, "모델 종류나 환경이 쓰는 이미지만 올립니다.")
     node = db.scalars(select(Node).where(Node.is_local.is_(True))).first()
     if node is None or not node.enabled:
-        raise ServiceError(400, "Hub의 노드가 없어 올릴 수 없습니다.")
+        raise ServiceError(400, "Hub PC가 작업을 받지 않아 올릴 수 없습니다.")
     params = {"image": image, "via": _local_name(db, settings, image)}
     _seen.pop(image, None)
     job = services.create_job(db, user, "env.push", params, node.id, via="ui", gpus=0)

@@ -26,7 +26,7 @@ from .services import ServiceError
 from .train_models import ModelJob, ModelVersion, Run
 
 TIMELINE_RANGES = ("6h", "24h", "7d")
-ACTION_LABEL = {"eval": "평가", "export": "내보내기", "predict": "테스트"}
+ACTION_LABEL = {"eval": "평가", "export": "내보내기", "predict": "추론"}
 QUEUED_SHOWN = 10
 
 

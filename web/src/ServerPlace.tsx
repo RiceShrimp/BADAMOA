@@ -124,7 +124,7 @@ export function ImagesNote({
           <span className={short ? "bad-text" : "muted"}>
             {server.cache.free_gb != null ? ` · 남은 공간 ${server.cache.free_gb.toLocaleString()} GB` : " · 남은 공간 모름"}
           </span>
-          <span className="muted"> · {server.cache.auto ? "처음 받을 때 가장 여유 있는 디스크로 정해진 곳" : "노드 설정에서 정한 곳"}</span>
+          <span className="muted"> · {server.cache.auto ? "처음 받을 때 가장 여유 있는 디스크로 정해진 곳" : "서버 설정에서 정한 곳"}</span>
         </span>
       )}
       {short && (
@@ -186,7 +186,7 @@ export function GpuChips({
               className={`chip gpu ${g.state} ${ticked.includes(g.index) ? "active" : ""}`}
               disabled={g.reserved}
               aria-pressed={ticked.includes(g.index)}
-              title={g.reserved ? "사람 전용으로 빼 둔 GPU입니다 (노드 설정)" : why}
+              title={g.reserved ? "사람 전용으로 빼 둔 GPU입니다 (서버 설정)" : why}
               onClick={() => toggle(g.index)}
             >
               {label} <span>{why}</span>

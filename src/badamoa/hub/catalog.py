@@ -685,14 +685,14 @@ def import_node_problem(node: Node | None) -> None:
     if not node.enabled:
         raise ServiceError(400, f"{node.name}은(는) 작업을 받지 않도록 되어 있습니다.")
     if not registry.has_role(node, registry.STORES):
-        hint = "데이터가 있는 서버의 노드 설정에서 '데이터 서버용'을 켜세요"
+        hint = "데이터가 있는 서버의 설정에서 '데이터 서버용'을 켜세요"
         raise ServiceError(400, f"{node.name}은(는) 데이터 서버용 서버가 아닙니다. {hint}.")
 
 
 def _import_job(db: Session, node: Node, job_id: str) -> Job:
     job = db.get(Job, job_id)
     if job is None or job.node_id != node.id or job.type != "data.import" or job.status != "running":
-        raise ServiceError(404, "이 노드에서 실행 중인 가져오기 작업이 아닙니다.")
+        raise ServiceError(404, "이 서버에서 실행 중인 가져오기 작업이 아닙니다.")
     return job
 
 
@@ -2128,7 +2128,7 @@ def item_detail(db: Session, settings: HubSettings, release_id: str, item_id: in
     member = db.get(ReleaseItem, (release_id, item_id))
     item = db.get(Item, item_id)
     if member is None or item is None:
-        raise ServiceError(404, "이 버전에 없는 항목입니다.")
+        raise ServiceError(404, "이 버전에 없는 이미지입니다.")
     spaces = {s.id: s for s in db.scalars(select(LabelSpace).where(LabelSpace.project_id == item.project_id))}
     revisions = db.scalars(select(LabelRevision).where(LabelRevision.item_id == item_id).order_by(LabelRevision.rev)).all()
     rev_numbers = {r.id: r.rev for r in revisions}
@@ -2569,7 +2569,7 @@ def new_release(
         if db.get(Dataset, other.dataset_id).project_id != project_id:
             raise ServiceError(400, "다른 프로젝트의 버전은 합칠 수 없습니다.")
         if other.label_space_id != first.label_space_id:
-            raise ServiceError(400, "클래스 목록(라벨 공간)이 다른 버전은 합칠 수 없습니다.")
+            raise ServiceError(400, "클래스 목록이 다른 버전은 합칠 수 없습니다.")
         if not task_names.same(release_task(db, other), dataset_task(first_dataset)):
             raise ServiceError(400, "태스크가 다른 버전은 합칠 수 없습니다.")
     if group_by is None:
@@ -2607,7 +2607,7 @@ def new_release(
     if dry_run:
         return summary
     if not members:
-        raise ServiceError(400, "고른 조건에 맞는 항목이 없어 버전을 만들 수 없습니다.")
+        raise ServiceError(400, "고른 조건에 맞는 이미지가 없어 버전을 만들 수 없습니다.")
 
     version, name = version.strip(), (dataset.strip() or first_dataset.name)
     task = dataset_task(first_dataset)

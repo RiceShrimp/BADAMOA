@@ -81,7 +81,7 @@ export function ClassesTab({
         <div>
           <h3>클래스</h3>
           <div className="muted small">
-            {release.label_space.name} · 클래스 {release.label_space.classes.length}개 · {Object.keys(stats).length}개가 이 버전에 나옴
+            클래스 {release.label_space.classes.length}개 · {Object.keys(stats).length}개가 이 버전에 나옴
           </div>
         </div>
         <div className="head-actions">
@@ -431,9 +431,9 @@ export function ReleasesTab({ release, onCompare }: { release: ReleaseInfo; onCo
         <thead>
           <tr>
             <th>버전</th>
-            <th className="right">항목</th>
+            <th className="right">이미지</th>
             <th>검수</th>
-            <th>라벨 공간</th>
+            <th>클래스 목록</th>
             <th className="right">만든 때</th>
             <th />
           </tr>

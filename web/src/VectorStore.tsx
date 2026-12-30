@@ -31,7 +31,7 @@ export function VectorStorePanel({ isAdmin }: { isAdmin: boolean }) {
   const rows = (data?.tables ?? []).reduce((n, t) => n + t.rows, 0);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!window.confirm(`벡터 DB를 ${target}(으)로 옮길까요? 옮기는 동안 이미지 탐색과 임베딩 저장이 잠시 멈춥니다.`)) return;
+    if (!window.confirm(`임베딩 저장소를 ${target}(으)로 옮길까요? 옮기는 동안 이미지 탐색과 임베딩 저장이 잠시 멈춥니다.`)) return;
     setBusy(true);
     setProblem(null);
     try {
@@ -49,14 +49,14 @@ export function VectorStorePanel({ isAdmin }: { isAdmin: boolean }) {
     <section className="card vector-store">
       <div className="card-head">
         <div>
-          <h3>벡터 DB</h3>
+          <h3>임베딩 저장소</h3>
           <div className="muted small">
-            이미지 탐색이 찾는 이미지 벡터를 두는 곳입니다(LanceDB, 따로 띄울 서버 없이 이 폴더에 저장). 이미지가 많아지면 색인으로 찾습니다.
+            이미지 탐색이 찾는 이미지 임베딩을 두는 곳입니다(LanceDB, 따로 띄울 서버 없이 이 폴더에 저장). 이미지가 많아지면 색인으로 찾습니다.
           </div>
         </div>
         <div className="storage-total">
           <strong>{data ? fileSize(data.size) : "–"}</strong>
-          <span className="muted small">벡터 {rows.toLocaleString()}개</span>
+          <span className="muted small">임베딩 {rows.toLocaleString()}개</span>
         </div>
       </div>
       {error && <div className="error">{error}</div>}
@@ -91,7 +91,7 @@ export function VectorStorePanel({ isAdmin }: { isAdmin: boolean }) {
             <button disabled={busy || going || !target.trim()}>옮기기</button>
           </form>
           {problem && <div className="error small">{problem}</div>}
-          <div className="muted small">옮기면 지금 있는 벡터를 새 폴더로 복사한 뒤 그곳을 쓰고, 예전 폴더는 지웁니다.</div>
+          <div className="muted small">옮기면 지금 있는 임베딩을 새 폴더로 복사한 뒤 그곳을 쓰고, 예전 폴더는 지웁니다.</div>
         </>
       )}
     </section>

@@ -73,7 +73,7 @@ export function EvalView({ opId }: { opId: string }) {
   const [failed, setFailed] = useState<string | null>(null);
   const remove = async () => {
     if (!op) return;
-    const what = op.kind === "eval" ? "평가" : op.kind === "export" ? "내보낸 파일" : "테스트";
+    const what = op.kind === "eval" ? "평가" : op.kind === "export" ? "내보낸 파일" : "추론";
     if (!window.confirm(`이 ${what} 기록을 지울까요? 지표 · 결과 파일 · 이미지별 예측(검수의 모델 기준, 이미지 위 예측 표시)이 함께 지워지고 되돌릴 수 없습니다.`)) return;
     try {
       await api(`/model-ops/${op.id}`, { method: "DELETE" });
@@ -86,7 +86,7 @@ export function EvalView({ opId }: { opId: string }) {
   if (!op) return <div className="muted">불러오는 중…</div>;
   const active = ACTIVE.includes(op.status);
   const task = op.model?.task ?? "detect";
-  const what = op.kind === "eval" ? "평가" : op.kind === "export" ? "내보내기" : "테스트";
+  const what = op.kind === "eval" ? "평가" : op.kind === "export" ? "내보내기" : "추론";
   const where = op.release ? `${op.release.dataset} ${op.release.version}` : "삭제된 버전";
   const splits = op.splits.map(splitName).join(" · ");
   // the cards on top: the split first in this person's order (the evaluation's own first split by default)

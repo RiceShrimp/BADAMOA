@@ -288,7 +288,7 @@ def keep_outputs(job_dir: Path, put: Callable[[Path, str], bool]) -> tuple[int, 
             if put(archive, archive.name):
                 kept, size = kept + len(rest), size + archive.stat().st_size
     except (OSError, httpx.HTTPError, HubAway) as e:
-        print(f"산출물 일부를 Hub에 보관하지 못했습니다: {e}", flush=True)
+        print(f"결과 파일 일부를 Hub에 보관하지 못했습니다: {e}", flush=True)
     return kept, size
 
 
@@ -344,7 +344,7 @@ def template_dir(client: httpx.Client, base: str, node_home: Path, template: dic
     if template.get("builtin"):
         folder = shipped.builtin().get(template["name"])
         if folder is None:
-            raise RuntimeError(f"이 노드의 MOA에는 내장 템플릿 {template['name']}이 없습니다. 노드를 업데이트하세요.")
+            raise RuntimeError(f"이 서버의 MOA에는 내장 템플릿 {template['name']}이 없습니다. 서버의 MOA를 업데이트하세요.")
         return folder
     digest = template["sha256"]
     where = places.of(node_home)
@@ -538,7 +538,7 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
         data_format = template.get("data_format", "yolo")
         build = exporter.BUILDERS.get(data_format)
         if build is None:
-            raise RuntimeError(f"이 노드의 MOA는 데이터 형식 {data_format}을 지원하지 않습니다. 노드를 업데이트하세요.")
+            raise RuntimeError(f"이 서버의 MOA는 데이터 형식 {data_format}을 지원하지 않습니다. MOA를 업데이트하세요.")
         summary = build(items, header["classes"], locations, work / "data", options)
         held = header.get("held")
         if held and summary["val_source"] == "release":  # the Hub chose what to validate on: whole videos
@@ -747,7 +747,7 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
         # 6. everything else the code wrote (plots, tables, the last weights): the Hub keeps the whole record
         kept, size = keep_outputs(work, lambda path, name: put_run_file(client, base, path, name, call=until_back))
         if kept:
-            print(f"나머지 산출물 {kept:,}개 ({size / 1024**2:.1f} MB)를 Hub에 보관했습니다.", flush=True)
+            print(f"나머지 결과 파일 {kept:,}개 ({size / 1024**2:.1f} MB)를 Hub에 보관했습니다.", flush=True)
         final = {"metrics": outcome.get("metrics") or {}, "classes": outcome.get("classes") or [], "weights": uploaded}
         result = post("/finish", final)
     shutil.rmtree(work, ignore_errors=True)  # the export is links, and everything the run produced is on the Hub now

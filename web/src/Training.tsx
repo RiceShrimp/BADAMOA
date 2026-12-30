@@ -304,8 +304,8 @@ function SyncProgress({ sync }: { sync: RunSync }) {
   return (
     <div className="notice sync-progress">
       <div>
-        <strong>{sync.node_name || "학습할 노드"}가 이미지를 받는 중</strong>{" "}
-        <span className="muted small">— 이미지가 있는 노드에서 직접 받습니다. 받는 동안 GPU는 잡지 않습니다.</span>
+        <strong>{sync.node_name || "학습할 서버"}가 이미지를 받는 중</strong>{" "}
+        <span className="muted small">— 이미지가 있는 서버에서 직접 받습니다. 받는 동안 GPU는 잡지 않습니다.</span>
       </div>
       <div className="sync-bar">
         <i style={{ width: `${pct}%` }} />
@@ -990,7 +990,7 @@ function RunView({ runId }: { runId: string }) {
           <div className="card-head">
             <div>
               <h3>
-                산출물 <span className="muted">({run.files.length})</span>
+                결과 파일 <span className="muted">({run.files.length})</span>
               </h3>
               <div className="muted small">
                 이 실행이 남긴 파일 전부입니다. 학습한 서버가 아니라 MOA가 보관합니다 ·{" "}
@@ -1374,21 +1374,21 @@ function EmbedField({
     say = (
       <>
         {roleless.map((r) => r.name).join(", ")}에는 &quot;임베딩용&quot; 역할이 없어 고를 수 없습니다. <a href="#/nodes">노드</a> 화면에서 그
-        노드의 설정 → 역할에 &quot;임베딩용&quot;을 켜세요.
+        서버의 설정 → 역할에 &quot;임베딩용&quot;을 켜세요.
       </>
     );
   } else if (later) {
-    say = "파이프라인이 돌 때의 버전에서, 벡터가 없는 이미지만 학습할 서버가 받은 이미지로 만듭니다.";
+    say = "파이프라인이 돌 때의 버전에서, 임베딩이 없는 이미지만 학습할 서버가 받은 이미지로 만듭니다.";
   } else if (!info) {
-    say = "학습할 서버가 이 버전의 이미지를 받는 김에 벡터를 만들어 Hub에 둡니다.";
+    say = "학습할 서버가 이 버전의 이미지를 받는 김에 임베딩을 만들어 Hub에 둡니다.";
   } else if (info.going) {
-    say = "이 버전의 벡터를 지금 만들고 있습니다. 끝나지 않은 것만 이어서 만들려면 끝난 뒤 다시 켜세요.";
+    say = "이 버전의 임베딩을 지금 만들고 있습니다. 끝나지 않은 것만 이어서 만들려면 끝난 뒤 다시 켜세요.";
   } else if (done) {
-    say = `이 버전의 이미지 ${n(info.total)}장은 모두 벡터가 있어(다른 버전 · 데이터셋에서 만든 것 포함) 건너뜁니다.`;
+    say = `이 버전의 이미지 ${n(info.total)}장은 모두 임베딩이 있어(다른 버전 · 데이터셋에서 만든 것 포함) 건너뜁니다.`;
   } else if (info.done > 0) {
-    say = `이미지 ${n(info.total)}장 중 ${n(info.done)}장은 이미 벡터가 있어(같은 이미지는 다른 버전 · 데이터셋에서 만든 것도) 나머지 ${n(info.todo)}장만 만듭니다.`;
+    say = `이미지 ${n(info.total)}장 중 ${n(info.done)}장은 이미 임베딩이 있어(같은 이미지는 다른 버전 · 데이터셋에서 만든 것도) 나머지 ${n(info.todo)}장만 만듭니다.`;
   } else {
-    say = `이미지 ${n(info.total)}장의 벡터를 학습할 서버가 받은 이미지로 만들어 Hub에 둡니다. 따로 옮기지 않습니다.`;
+    say = `이미지 ${n(info.total)}장의 임베딩을 학습할 서버가 받은 이미지로 만들어 Hub에 둡니다. 따로 옮기지 않습니다.`;
   }
   return (
     <div className="embed-field">
@@ -1688,7 +1688,7 @@ export function NewRun({
       return;
     }
     if (nodeMode === "pick" && pickedNodes.length === 0) {
-      setError("학습할 노드를 하나 이상 고르세요.");
+      setError("학습할 서버를 하나 이상 고르세요.");
       setBusy(false);
       return;
     }

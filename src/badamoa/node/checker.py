@@ -39,7 +39,7 @@ STEP_NAMES = {
     "data": "시험 데이터",
     "env": "환경",
     "train": "학습",
-    "predict": "테스트",
+    "predict": "추론",
     "autolabel": "오토라벨",
     "serve": "켜 두기",
     "eval": "평가",

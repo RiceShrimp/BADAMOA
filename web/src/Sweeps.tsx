@@ -229,7 +229,7 @@ export function SweepList({ projectId }: { projectId: string }) {
   return (
     <details className="card fold" open={sweeps.some((s) => s.status === "running")}>
       <summary>
-        하이퍼파라미터 탐색 <span className="muted">({sweeps.length})</span>
+        학습 설정 탐색 <span className="muted">({sweeps.length})</span>
       </summary>
       <div className="table-wrap">
         <table className="plain">

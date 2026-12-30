@@ -531,7 +531,7 @@ def set_class_color(db: Session, release_id: str, class_id: int, color: str) -> 
     classes = [dict(c) for c in space.classes]
     found = next((c for c in classes if int(c["id"]) == class_id), None)
     if found is None:
-        raise ServiceError(404, "그 클래스가 이 버전의 라벨 공간에 없습니다.")
+        raise ServiceError(404, "그 클래스가 이 버전의 클래스 목록에 없습니다.")
     if color:
         found["color"] = color.lower()
     else:

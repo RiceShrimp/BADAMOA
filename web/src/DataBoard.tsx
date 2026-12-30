@@ -644,7 +644,7 @@ export function ProjectBoard({ onNewProject }: { onNewProject: (folder: string) 
         <div className="card empty-state">
           <Icon name="database" size={28} />
           <strong>첫 프로젝트를 만들어 보세요</strong>
-          <p className="muted">프로젝트를 만든 뒤, 노드에 있는 YOLO · COCO 형식 데이터셋을 복사 없이 등록할 수 있습니다.</p>
+          <p className="muted">프로젝트를 만든 뒤, 서버에 있는 YOLO · COCO 형식 데이터셋을 복사 없이 등록할 수 있습니다.</p>
           <button className="primary" onClick={() => onNewProject("")}>
             <Icon name="plus" />
             프로젝트 만들기
@@ -1357,7 +1357,7 @@ export function ProjectPage({ projectId, onImport, isAdmin }: { projectId: strin
             <button className="add-tile" onClick={onImport}>
               <Icon name="plus" size={18} />
               데이터셋 가져오기
-              <span className="muted small">노드의 폴더를 복사 없이 등록 · Det · Seg · Kpt · Cls</span>
+              <span className="muted small">서버의 폴더를 복사 없이 등록 · Det · Seg · Kpt · Cls</span>
             </button>
             )}
           </div>
