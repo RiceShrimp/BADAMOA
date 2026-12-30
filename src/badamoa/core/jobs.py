@@ -321,6 +321,27 @@ BUILTIN_JOB_TYPES: dict[str, JobTypeSpec] = {
             },
         ),
         JobTypeSpec(
+            type="env.push",
+            title="Docker 이미지 올리기",
+            description="모델 종류나 환경이 쓰는 Docker 이미지를 Hub의 PC에서 레지스트리로 올립니다.",
+            hidden=True,
+            params_schema={"type": "object", "properties": {"image": {"type": "string"}, "via": {"type": "string"}}},
+        ),
+        JobTypeSpec(
+            type="node.docker_move",
+            title="Docker 이미지 옮기기",
+            description="서버의 Docker 이미지를 다른 디스크로 옮깁니다. 옮기는 동안 그 서버의 Docker가 멈춥니다.",
+            hidden=True,
+            params_schema={
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string"},
+                    "remove_old": {"type": "boolean", "default": True},
+                    "stop_containers": {"type": "boolean", "default": False},
+                },
+            },
+        ),
+        JobTypeSpec(
             type="debug.sleep",
             title="테스트 대기",
             description="지정한 초 동안 1초마다 로그를 출력합니다. 로그 스트리밍·취소 테스트용.",

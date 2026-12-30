@@ -26,7 +26,7 @@ from badamoa.core.protocol import (
     RegisterRequest,
 )
 
-from . import disk_space, reconnect, resources
+from . import disk_space, job_names, reconnect, resources
 from .config import HubSettings
 from .db import iso, utcnow
 from .models import ApiToken, AuditLog, Job, JobLog, JoinToken, Node, User
@@ -685,6 +685,42 @@ def list_jobs(
     return list(db.scalars(q))
 
 
+def page_jobs(
+    db: Session, status: str | None = None, kind: str | None = None, page: int = 0, page_size: int = 60
+) -> dict[str, Any]:
+    """One page of every job there is, newest first, with how many each state and each kind has. The states are
+    counted within the kind picked and the kinds within the state picked, so a filter says what picking it shows."""
+    if status and status not in job_names.STATUSES:
+        raise ServiceError(400, f"status는 {', '.join(job_names.STATUSES)} 중 하나입니다.")
+    if kind and kind not in job_names.KINDS:
+        raise ServiceError(400, f"kind는 {', '.join(job_names.KINDS)} 중 하나입니다.")
+    counted = job_names.counts(db)
+    total = sum(n for (k, s), n in counted.items() if (not kind or k == kind) and (not status or s == status))
+    size = max(1, min(page_size, 200))
+    page = max(0, min(page, max(0, (total - 1) // size)))  # past the end (jobs were removed): the last page
+    q = select(Job).order_by(Job.created_at.desc(), Job.id).offset(page * size).limit(size)
+    if status:
+        q = q.where(Job.status == status)
+    if kind:
+        q = q.where(job_names.of_kind(kind))
+    return {
+        "total": total,
+        "page": page,
+        "page_size": size,
+        "statuses": {
+            s: sum(n for (k, state), n in counted.items() if state == s and (not kind or k == kind))
+            for s in job_names.STATUSES
+        },
+        "kinds": [
+            {"kind": key, "label": label, "jobs": n}
+            for key, label in job_names.KINDS.items()
+            if (n := sum(n for (k, s), n in counted.items() if k == key and (not status or s == status))) or key == kind
+        ],
+        "all": {s: sum(n for (_, state), n in counted.items() if state == s) for s in job_names.STATUSES},
+        "jobs": list(db.scalars(q)),
+    }
+
+
 def _job_title(job: Job, title: str) -> str:
     """What a job is: for a module's, which module and what it does there."""
     if job.type != "module.run":
@@ -730,6 +766,13 @@ def serialize_job(
 def job_view(db: Session, settings: HubSettings, job: Job, node_names: dict[str, str] | None = None) -> dict[str, Any]:
     reason = explain_wait(db, settings, job) if job.status == "queued" else None
     return serialize_job(job, node_names if node_names is not None else node_name_map(db), reason)
+
+
+def job_views(db: Session, settings: HubSettings, jobs: list[Job]) -> list[dict[str, Any]]:
+    """Jobs as ``job_view`` shows one, each with what it is (``job_names.tell``: kind, label, subject, project)."""
+    nodes = node_name_map(db)
+    told = job_names.tell(db, jobs)
+    return [{**job_view(db, settings, job, nodes), **told[job.id]} for job in jobs]
 
 
 def explain_wait(db: Session, settings: HubSettings, job: Job) -> str:

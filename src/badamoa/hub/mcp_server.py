@@ -274,7 +274,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         """작업의 상태, 실행 노드, 결과 또는 오류를 반환합니다."""
         user_of(ctx)
         with hub.db.session() as db:
-            return services.job_view(db, hub.settings, services.get_job(db, job_id))
+            return services.job_views(db, hub.settings, [services.get_job(db, job_id)])[0]
 
     @mcp.tool(title="작업 완료 대기", annotations=READ_ONLY)
     @guarded
@@ -301,8 +301,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         """최근 작업 목록. status(queued|running|succeeded|failed|canceled)와 node_id로 거를 수 있습니다."""
         user_of(ctx)
         with hub.db.session() as db:
-            names = services.node_name_map(db)
-            return [services.job_view(db, hub.settings, j, names) for j in services.list_jobs(db, status, node_id, limit)]
+            return services.job_views(db, hub.settings, services.list_jobs(db, status, node_id, limit))
 
     @mcp.tool(title="작업 로그", annotations=READ_ONLY)
     @guarded
