@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 
 from test_resources import _beat, _claim, _gpu, _join
 
 from badamoa.hub import resources
 from badamoa.hub.db import Database, utcnow
-from badamoa.hub.models import GpuSpan
+from badamoa.hub.models import GpuSpan, Node
 
 
 def _person(index, used_mb, user, program, util=90):
@@ -36,7 +37,9 @@ def test_board_shows_who_holds_each_gpu_and_why_jobs_wait(client, admin):
     }
     assert ours["state"] == "job" and ours["occupant"]["job_id"] == job["id"]
     assert ours["occupant"]["label"] == "GPU 점검" and ours["occupant"]["href"] == "#/jobs"
-    assert board["counts"] == {"free": 0, "job": 1, "busy": 1, "reserved": 0, "offline": 0, "waiting": 1}
+    assert board["counts"] == {
+        "free": 0, "job": 1, "busy": 1, "reserved": 0, "resting": 0, "offline": 0, "waiting": 1,
+    }  # fmt: skip
     assert board["waiting"][0]["job_id"] == waiting["id"] and "kgu" in board["waiting"][0]["reason"]
 
 
@@ -60,6 +63,35 @@ def test_gpus_kept_for_people_are_never_given_to_jobs(client, admin):
     gpu = client.get("/api/gpu-board", headers=admin).json()["nodes"][0]["gpus"][1]
     assert gpu["state"] == "busy" and gpu["reserved"] and gpu["occupant"]["who"] == "lee"
     assert client.patch(f"/api/nodes/{node_id}", json={"reserved_gpus": []}, headers=admin).json()["reserved_gpus"] == []
+
+
+def test_a_server_switched_off_for_new_jobs_still_shows_what_runs_there(client, admin, settings):
+    node_id, node = _join(client, admin)
+    _beat(client, node, [_gpu(0, 300), _gpu(1, 300)])
+    job = client.post("/api/jobs", json={"type": "system.gpu"}, headers=admin).json()
+    assert _claim(client, node)["gpu_indices"] == [0]
+    patched = client.patch(f"/api/nodes/{node_id}", json={"enabled": False}, headers=admin).json()
+    assert patched["status"] == "disabled" and patched["connected"]  # it answers: resting is not away
+    _beat(client, node, [_gpu(0, 9000), _gpu(1, 300)], running=[job["id"]])
+
+    board = client.get("/api/gpu-board", headers=admin).json()
+    (server,) = board["nodes"]
+    assert server["connected"] and not server["enabled"] and server["running"] == 1
+    ours, idle = server["gpus"]
+    assert ours["state"] == "job" and ours["occupant"]["job_id"] == job["id"] and ours["memory_used_mb"] == 9000
+    assert idle["state"] == "resting"  # nothing is sent to it, so it is no free GPU
+    counts = board["counts"]
+    assert (counts["job"], counts["resting"], counts["free"], counts["offline"]) == (1, 1, 0, 0)
+    metrics = client.get("/metrics", headers=admin).text
+    assert re.search(r'^badamoa_node_up\{node="[^"]+"\} 1$', metrics, re.M) and 'state="resting"} 1' in metrics
+
+    # once it really is out of touch, that is what is said
+    database = Database(settings.database_url)
+    with database.session() as db:
+        db.get(Node, node_id).last_seen_at = utcnow() - timedelta(hours=1)
+        db.commit()
+    board = client.get("/api/gpu-board", headers=admin).json()
+    assert not board["nodes"][0]["connected"] and board["counts"]["offline"] == 2
 
 
 def test_timeline_has_jobs_and_people_on_each_gpu(client, admin, settings):
