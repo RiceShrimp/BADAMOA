@@ -670,7 +670,13 @@ function Composer({ templateId = "", pipelineId = "" }: { templateId?: string; p
           </div>
         </div>
         <section className="card pl-which">
-          <ProjectPicker projects={projects} projectId="" onChange={rememberProject} blank="프로젝트를 고르세요" />
+          {projects.length > 0 ? (
+            <ProjectPicker projects={projects} projectId="" onChange={rememberProject} blank="프로젝트를 고르세요" />
+          ) : (
+            <p className="muted">
+              아직 프로젝트가 없습니다. 먼저 <a href="#/datasets">데이터셋</a>에서 프로젝트를 만들고 데이터셋을 가져오세요.
+            </p>
+          )}
         </section>
       </>
     );
