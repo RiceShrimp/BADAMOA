@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
-from sqlalchemy import delete, false, func, insert, select
+from sqlalchemy import delete, exists, false, func, insert, select
 from sqlalchemy.orm import Session
 
 from . import catalog, checks, drafts, qa, services
@@ -255,8 +255,14 @@ def _without_labels(db: Session, found: LabelSet) -> int:
     return autolabel.unlabelled(db, found)
 
 
+def live_sets() -> Any:
+    """The sets of datasets that are there: one in the trash takes its sets out of sight (they come back with it)."""
+    alive = exists().where(Release.dataset_id == LabelSet.dataset_id, Release.deleted_at.is_(None))
+    return select(LabelSet).where(alive).order_by(LabelSet.created_at.desc())
+
+
 def list_sets(db: Session, user: User, project_id: str = "") -> list[dict[str, Any]]:
-    query = select(LabelSet).order_by(LabelSet.created_at.desc())
+    query = live_sets()
     if project_id:
         query = query.where(LabelSet.project_id == project_id)
     return [set_summary(db, s, user) for s in db.scalars(query)]

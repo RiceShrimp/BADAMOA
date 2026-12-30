@@ -274,7 +274,7 @@ def _counts(db: Session) -> dict[str, dict[str, int]]:
                 .group_by(Dataset.project_id)
             ).all()
         ),
-        "items": dict(db.execute(select(Item.project_id, func.count(Item.id)).group_by(Item.project_id)).all()),
+        "items": catalog.project_images(db),
         "runs": dict(
             db.execute(
                 select(Run.project_id, func.count(Run.id)).where(Run.deleted_at.is_(None)).group_by(Run.project_id)

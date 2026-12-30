@@ -16,7 +16,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from sqlalchemy import and_, case, func, insert, literal, or_, select
+from sqlalchemy import and_, case, exists, func, insert, literal, or_, select
 from sqlalchemy.orm import Session
 
 from badamoa import video as video_import
@@ -252,6 +252,45 @@ def project_tasks(db: Session) -> dict[str, list[str]]:
     return found
 
 
+def live_item() -> Any:
+    """Of an image: some version that is not in the trash (or a work in progress) has it."""
+    alive = select(Release.id).where(Release.deleted_at.is_(None))
+    return exists().where(ReleaseItem.item_id == Item.id, ReleaseItem.release_id.in_(alive))
+
+
+_live_images: dict[str, tuple[Any, int]] = {}  # per project with something in the trash: what it was counted for, how many
+
+
+def project_images(db: Session) -> dict[str, int]:
+    """How many images each project has, without those only versions in the trash have. Asked every few seconds: a
+    project with nothing in the trash is counted by its images alone, any other again once its versions changed."""
+    images = dict(db.execute(select(Item.project_id, func.count(Item.id)).group_by(Item.project_id)).all())
+    binned = (
+        select(Dataset.project_id)
+        .join(Release, Release.dataset_id == Dataset.id)
+        .where(Release.deleted_at.is_not(None))
+    )
+    versions = (
+        select(Dataset.project_id, Release.id, Release.status, Release.base_release_id)
+        .join(Dataset, Dataset.id == Release.dataset_id)
+        .where(Release.deleted_at.is_(None))
+        .order_by(Release.id)
+    )
+    alive: dict[str, list[Any]] = {project_id: [] for project_id in db.scalars(binned.distinct())}
+    for project_id, *version in db.execute(versions):
+        if project_id in alive:
+            alive[project_id].append(tuple(version))
+    for project_id, now in alive.items():
+        if project_id not in images:
+            continue
+        key = (images[project_id], tuple(now))
+        if _live_images.get(project_id, (None, 0))[0] != key:
+            query = select(func.count(Item.id)).where(Item.project_id == project_id, live_item())
+            _live_images[project_id] = (key, db.scalar(query) or 0)
+        images[project_id] = _live_images[project_id][1]
+    return images
+
+
 def list_projects(db: Session) -> list[dict[str, Any]]:
     projects = db.scalars(select(Project).where(Project.deleted_at.is_(None)).order_by(Project.folder, Project.name)).all()
     tasks = project_tasks(db)
@@ -263,7 +302,7 @@ def list_projects(db: Session) -> list[dict[str, Any]]:
             .group_by(Dataset.project_id)
         ).all()
     )
-    items = dict(db.execute(select(Item.project_id, func.count(Item.id)).group_by(Item.project_id)).all())
+    items = project_images(db)
     return [
         {
             "id": p.id,

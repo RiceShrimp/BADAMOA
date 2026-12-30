@@ -619,7 +619,7 @@ def explore_status(db: Session, settings: HubSettings, project_id: str, model: s
     spec = model_of(model)
     catalog.get_project(db, project_id)
     sync_project(db, settings, project_id, model)
-    images = db.scalar(select(func.count()).select_from(Item).where(Item.project_id == project_id)) or 0
+    images = catalog.project_images(db).get(project_id, 0)  # without what only the trash has
     has_vector = exists().where(ImageEmbedding.model == model, ImageEmbedding.sha256 == Item.sha256)
     found = db.scalar(select(func.count()).select_from(Item).where(Item.project_id == project_id, has_vector)) or 0
     text = text_state(db, model)
@@ -628,7 +628,7 @@ def explore_status(db: Session, settings: HubSettings, project_id: str, model: s
         "model": model,
         "title": spec["title"],
         "images": images,
-        "embedded": found,
+        "embedded": min(found, images),
         "text": {"offered": bool(spec.get("text")), "ready": bool(text.get("ready")), "problem": text.get("problem") or ""},
         # 이미지로 찾기: an image put in, read with the image encoder an embedding job sent
         "image": {
@@ -1011,7 +1011,7 @@ def board(db: Session, settings: HubSettings, model: str = "") -> dict[str, Any]
     spec = model_of(model)
     tasks = catalog.project_tasks(db)
     projects = {p.id: p for p in db.scalars(select(Project).where(Project.deleted_at.is_(None)).order_by(Project.name))}
-    images = dict(db.execute(select(Item.project_id, func.count()).group_by(Item.project_id)).all())
+    images = catalog.project_images(db)  # without what only the trash has
     found = dict(db.execute(select(Item.project_id, func.count()).where(_done(model)).group_by(Item.project_id)).all())
     versions = dict(
         db.execute(
@@ -1032,7 +1032,7 @@ def board(db: Session, settings: HubSettings, model: str = "") -> dict[str, Any]
             {
                 "project": {"id": pid, "name": project.name, "folder": project.folder, "tasks": tasks.get(pid, [])},
                 "images": int(images.get(pid) or 0),
-                "embedded": int(found.get(pid) or 0),
+                "embedded": min(int(found.get(pid) or 0), int(images.get(pid) or 0)),
                 "versions": int(versions.get(pid) or 0),
                 "jobs": len(mine),
                 "going": sum(1 for r in mine if r["status"] in GOING),
