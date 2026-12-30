@@ -797,8 +797,9 @@ export function ItemViewer({
     onError: (text) => setNote(text ? { kind: "error", text } : null),
   });
 
-  // The work in progress itself is listed and this image was fixed since it was opened: it may have left the list.
-  const mayHaveLeft = Boolean(item && item.edit.draft_id === releaseId && item.revision_id !== foundOn.revision);
+  // The work in progress itself is listed and this image was fixed since it was opened, or a run's findings on it were
+  // settled by a word: it may have left the list.
+  const mayHaveLeft = Boolean(item && ((item.edit.draft_id === releaseId && item.revision_id !== foundOn.revision) || found.said));
   const go = async (to: number) => {
     const changed = mayHaveLeft || (dirty && item?.edit.draft_id === releaseId);
     if (to < 0 || to === index || (to >= total && !changed)) return;
@@ -1286,7 +1287,7 @@ export function ItemViewer({
     return editing || (fixedRev && revision?.id === fixedRev.id) ? (followed[i]?.at ?? -1) : -1;
   };
   const numbered = (() => {
-    let n = 0;
+    let n = run ? found.panel.rows.length : 0; // (the run's own findings come first)
     return groups.map((group) => {
       const stateOf = (i: number) => foundState(group.check, group.limit, followed[i], nowLabels, w, h);
       if (group.ious) {

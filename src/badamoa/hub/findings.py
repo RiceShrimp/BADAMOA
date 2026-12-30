@@ -767,6 +767,9 @@ def settle(
     keys = list(dict.fromkeys(str(k)[:16] for k in keys if k))
     if not keys:
         raise ServiceError(400, "어느 것인지 고르세요.")
+    table, mine = _members(run)
+    if db.scalar(select(table.item_id).where(mine, table.item_id == item_id)) is None:
+        raise ServiceError(404, "이 오토라벨이 본 이미지가 아닙니다.")
     write_lock(db)
     if undo:
         db.execute(

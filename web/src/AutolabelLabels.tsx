@@ -49,7 +49,7 @@ export function LabelsStep({
     <Step
       n={n}
       title="찾을 라벨"
-      hint="새 버전에서는 이 순서가 클래스 번호가 됩니다"
+      hint="데이터셋에 없는 라벨은 이 순서로 클래스가 추가됩니다"
       actions={
         <>
           <button type="button" className="small" onClick={() => setEarlier(true)}>
@@ -88,8 +88,8 @@ export function LabelsStep({
             const families = familiesOf(l, models);
             return (
               <li key={l.id}>
-                <span className="al-label-n num" title="새 버전에서의 클래스 번호">
-                  {at}
+                <span className="al-label-n num" title="순서">
+                  {at + 1}
                 </span>
                 <div className="al-label-body">
                   <strong>{l.name}</strong>

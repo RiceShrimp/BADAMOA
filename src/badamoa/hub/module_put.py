@@ -74,6 +74,8 @@ def state(db: Session, run: ModuleRun) -> dict[str, Any]:
     told = _putting.get(run.id)
     out: dict[str, Any] = {
         "in_draft": entry,
+        # broken off half-way (the Hub was stopped): how many images hold its labels all the same
+        "partial": 0 if entry or (told and not told["error"]) else _half_in(db, run, draft),
         "putting": {k: told[k] for k in ("done", "total", "error")} if told else None,
         "dropped_at": iso(run.dropped_at) if run.dropped_at else None,
         "only_checked": only_checked(run),
@@ -100,6 +102,14 @@ def state(db: Session, run: ModuleRun) -> dict[str, Any]:
 def _class_count(db: Session, release: Release | None) -> int:
     space = db.get(LabelSpace, release.label_space_id) if release is not None else None
     return len(space.classes) if space is not None else 0
+
+
+def _half_in(db: Session, run: ModuleRun, draft: Release | None) -> int:
+    if draft is None:
+        return 0
+    here = and_(ReleaseItem.item_id == ModuleRunItem.item_id, ReleaseItem.release_id == draft.id)
+    count = select(func.count()).select_from(ModuleRunItem).join(ReleaseItem, here)
+    return db.scalar(count.where(ModuleRunItem.run_id == run.id, ModuleRunItem.applied_id == ReleaseItem.revision_id)) or 0
 
 
 def _versions(db: Session, run: ModuleRun) -> list[dict[str, Any]]:
@@ -216,7 +226,7 @@ def undo(db: Session, user: User, run_id: str, via: str = "ui") -> dict[str, Any
     run = run_of(db, run_id)
     draft = drafts.draft_of(db, run.dataset_id)
     entry = findings.draft_entry(run, draft.id if draft else None)
-    if draft is None or entry is None:
+    if draft is None or (entry is None and not _half_in(db, run, draft)):
         in_version = any(a.get("as") == "draft" and not a.get("undone") for a in run.applied or [])
         raise ServiceError(
             409,
@@ -260,7 +270,7 @@ def undo(db: Session, user: User, run_id: str, via: str = "ui") -> dict[str, Any
     run.applied = [{**a, "undone": taken} if mine_ else a for a, mine_ in zip(run.applied, was_here, strict=True)]
     db.flush()
     findings.judge_again(db, findings._of_module(run), others)
-    classes = _take_classes_back(db, _draft(db, run), list(entry.get("added_classes") or [])) if not kept else []
+    classes = _take_classes_back(db, _draft(db, run), list((entry or {}).get("added_classes") or [])) if not kept else []
     services.audit(db, user.id, via, "module.undo", run.id, module=run.module, images=len(back), kept=kept)
     db.flush()
     draft = _draft(db, run)
@@ -301,7 +311,7 @@ def drop(db: Session, user: User, run_id: str, back: bool = False, via: str = "u
     """버리기: the result is not used, and 검수 does not offer it. ``back``: use it after all."""
     run = _done(db, run_id)
     draft = drafts.draft_of(db, run.dataset_id)
-    if not back and findings.draft_entry(run, draft.id if draft else None) is not None:
+    if not back and (findings.draft_entry(run, draft.id if draft else None) is not None or _half_in(db, run, draft)):
         raise ServiceError(409, "작업 중에 넣은 오토라벨입니다. 먼저 되돌린 뒤에 버리세요.")
     if not back and (_putting.get(run_id) or {"ended": True})["ended"] is False:
         raise ServiceError(409, "이 결과를 넣는 중입니다. 끝난 뒤에 하세요.")

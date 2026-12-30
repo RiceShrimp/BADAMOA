@@ -238,6 +238,7 @@ export function useRunFound({
 
   return {
     hot,
+    said: said.size > 0, // something was settled by a word here
     out,
     all,
     back,

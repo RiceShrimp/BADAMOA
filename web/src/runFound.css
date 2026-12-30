@@ -1,6 +1,7 @@
 /* 검수: what an 오토라벨 run found on the image in view */
 .run-found {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
 }
@@ -9,6 +10,9 @@
   justify-content: space-between;
   gap: 8px;
   color: var(--muted);
+}
+.run-head > :first-child {
+  min-width: 0;
 }
 .run-head > :last-child {
   flex: none;

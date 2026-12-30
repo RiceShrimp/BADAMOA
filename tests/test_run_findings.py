@@ -381,8 +381,14 @@ def test_putting_goes_on_where_it_was_broken_off(hub, release, monkeypatch):  # 
     monkeypatch.setattr(modules, "_draft_batch", breaks)
     now = put(hub, run_id)
     assert now["in_draft"] is None and "이어서" in now["putting"]["error"]
+    # half in: it can go on, or come back out; not be thrown away as if it were not there
+    assert now["partial"] == 3 and hub.post(f"/api/autolabel/runs/{run_id}/drop", json={}).status_code == 409
+    assert hub.post(f"/api/autolabel/runs/{run_id}/undo").json()["images"] == 3
+    assert stands(hub, run_id)["partial"] == 0
+    calls.clear()
+    assert put(hub, run_id)["partial"] == 3
     now = put(hub, run_id)
-    assert now["in_draft"]["images"] == 5 and now["putting"] is None
+    assert now["in_draft"]["images"] == 5 and now["putting"] is None and now["partial"] == 0
     # all it put in comes back out, the part before the break too
     assert hub.post(f"/api/autolabel/runs/{run_id}/undo").json()["images"] == 8
     assert module_put._putting.get(run_id) is None

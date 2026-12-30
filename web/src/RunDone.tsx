@@ -10,6 +10,7 @@ import { Icon, Stat, duration, timeAgo, usePolling } from "./ui";
 /** Where a finished run stands (the Hub's ``module_put.state``). */
 export interface RunStands {
   in_draft: (Applied & { added_classes?: string[] }) | null; // in the work in progress there is now
+  partial: number; // putting it in was broken off: this many images hold its labels
   putting: { done: number; total: number; error: string } | null;
   dropped_at: string | null;
   only_checked: boolean; // 점검만: it changes no label
@@ -81,7 +82,7 @@ function WhatNow({ run, stands, onChanged }: { run: EngineRunInfo; stands: RunSt
   }, [inDraft]); // eslint-disable-line react-hooks/exhaustive-deps
   const undo = () => {
     const more = inDraft?.added_classes?.length ? ` 함께 추가한 클래스 ${inDraft.added_classes.join(", ")}도 쓰는 라벨이 없으면 뺍니다.` : "";
-    if (window.confirm(`이 오토라벨이 작업 중에 넣은 것을 모두 되돌릴까요?\n이미지 ${count(inDraft?.images)}장이 넣기 전 라벨로 돌아갑니다. 그 뒤에 사람이 고친 이미지는 그대로 둡니다.${more}`)) void act("undo");
+    if (window.confirm(`이 오토라벨이 작업 중에 넣은 것을 모두 되돌릴까요?\n이미지 ${count(inDraft?.images ?? stands.partial)}장이 넣기 전 라벨로 돌아갑니다. 그 뒤에 사람이 고친 이미지는 그대로 둡니다.${more}`)) void act("undo");
   };
   const drop = () => {
     if (window.confirm("이 결과를 버릴까요?\n데이터셋의 라벨은 그대로입니다. 기록은 남고, 나중에 되살릴 수 있습니다.")) void act("drop");
@@ -168,6 +169,19 @@ function WhatNow({ run, stands, onChanged }: { run: EngineRunInfo; stands: RunSt
         )}
         <button className="danger" disabled={busy !== ""} onClick={drop}>
           버리기
+        </button>
+      </>,
+    );
+  if (stands.partial > 0)
+    return box(
+      `넣다가 멈췄습니다: 이미지 ${count(stands.partial)}장까지 들어갔습니다`,
+      line("남은 이미지를 이어서 넣거나, 들어간 것을 모두 되돌리세요."),
+      <>
+        <button className="primary" disabled={busy !== "" || stands.blocked !== ""} title={stands.blocked || undefined} onClick={() => void act("put")}>
+          이어서 넣기
+        </button>
+        <button className="danger" disabled={busy !== ""} onClick={undo}>
+          {busy === "undo" ? "되돌리는 중…" : "이 오토라벨 되돌리기"}
         </button>
       </>,
     );
