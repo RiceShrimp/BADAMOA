@@ -3,6 +3,7 @@ import { useDebounced } from "./Annotate";
 import { type Job, api } from "./api";
 import { type LabelClass, type ReleaseInfo, SPLIT_LABEL, STATE_LABEL, type TreeDataset, bytesLabel, classColor } from "./catalogTypes";
 import { namesLabel } from "./NameFilter";
+import { type DivisionView, NO_SPLIT, type SplitChoice, SplitPicker, splitReady, toDivide } from "./SplitPicker";
 import { Modal, timeAgo, usePolling } from "./ui";
 
 /** The release screen's filters, as the Hub takes them. */
@@ -22,6 +23,7 @@ interface Preview {
   items: number;
   splits: Record<string, number>;
   classes: number;
+  division?: DivisionView; // asked with a way to divide
 }
 
 /** What renaming, merging and dropping classes comes to, in words. */
@@ -106,6 +108,7 @@ export function NewReleaseDialog({
   filter,
   filtered,
   editClasses = false,
+  splitFirst = false,
   onClose,
   onCreated,
 }: {
@@ -115,6 +118,8 @@ export function NewReleaseDialog({
   filtered: number;
   /** Opened from the classes tab: the class section starts open and the filter is not applied. */
   editClasses?: boolean;
+  /** Opened to divide it: which way is asked first. */
+  splitFirst?: boolean;
   onClose: () => void;
   onCreated: (releaseId: string) => void;
 }) {
@@ -129,10 +134,8 @@ export function NewReleaseDialog({
   const [typed, setVersion] = useState<string | null>(null); // null: the next free name
   const taken = useTakenVersions(release, dataset);
   const version = typed ?? freeVersion(release.version, taken);
-  const [resplit, setResplit] = useState(false);
-  const [ratios, setRatios] = useState({ train: 80, val: 10, test: 10 });
-  const films = release.stats.frames?.videos ?? 0; // taken from this many videos: each stays whole by default
-  const [groupBy, setGroupBy] = useState(films > 0 ? "camera" : "");
+  const [split, setSplit] = useState<SplitChoice>(splitFirst ? { ...NO_SPLIT, mode: "" } : NO_SPLIT);
+  const [division, setDivision] = useState<DivisionView | null>(null);
   const [extra, setExtra] = useState<string[]>([]);
   const [note, setNote] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -158,12 +161,11 @@ export function NewReleaseDialog({
       note,
       filter: take === "all" ? null : filter,
       exclude: take === "rest",
-      split: resplit ? ratios : null,
-      group_by: resplit ? groupBy : "",
       classes: plan.body,
     }),
-    [release.id, extra, dataset, version, note, take, filter, resplit, ratios, groupBy, plan.body],
+    [release.id, extra, dataset, version, note, take, filter, plan.body],
   );
+  const divide = toDivide(split, division);
   // What the release would hold, counted by the Hub as the choices change.
   const counted = useDebounced(JSON.stringify({ ...body, version: "", note: "" }), 250);
   useEffect(() => {
@@ -180,7 +182,7 @@ export function NewReleaseDialog({
     e.preventDefault();
     setSaving(true);
     try {
-      const made = await api<{ release_id: string }>("/releases", { body });
+      const made = await api<{ release_id: string }>("/releases", { body: { ...body, divide } });
       onCreated(made.release_id);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -193,10 +195,6 @@ export function NewReleaseDialog({
   const counts = release.stats.classes ?? {};
   const needle = classQ.trim().toLowerCase();
   const listed = classes.filter((c) => !needle || c.name.toLowerCase().includes(needle) || (names[c.id] ?? "").toLowerCase().includes(needle));
-  const groups = [
-    ...((release.stats.cameras?.length ?? 0) > 0 ? [["camera", films > 0 ? "같은 영상끼리 (권장)" : "같은 카메라끼리"]] : []),
-    ...((release.stats.sites?.length ?? 0) > 0 ? [["site", "같은 사이트끼리"]] : []),
-  ];
   return (
     <Modal title="새 버전 만들기" onClose={onClose}>
       <form onSubmit={submit}>
@@ -232,52 +230,16 @@ export function NewReleaseDialog({
         {dataset.trim() !== release.dataset.name && dataset.trim() && (
           <p className="muted small">새 데이터셋 "{dataset.trim()}"으로 만듭니다.</p>
         )}
-        <label>
-          split
-          <select value={resplit ? "again" : "keep"} onChange={(e) => setResplit(e.target.value === "again")}>
-            <option value="keep">지금 split 그대로</option>
-            <option value="again">비율로 다시 나누기</option>
-          </select>
-        </label>
-        {resplit && (
-          <>
-            <div className="form-row">
-              {(["train", "val", "test"] as const).map((name) => (
-                <label key={name}>
-                  {name} %
-                  <input
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={ratios[name]}
-                    onChange={(e) => setRatios({ ...ratios, [name]: Number(e.target.value) })}
-                  />
-                </label>
-              ))}
-              {groups.length > 0 && (
-                <label>
-                  묶어서 나누기
-                  <select value={groupBy} onChange={(e) => setGroupBy(e.target.value)}>
-                    <option value="">이미지마다</option>
-                    {groups.map(([value, label]) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-            </div>
-            <p className="muted small">
-              이미지(또는 카메라 · 사이트)마다 정해진 쪽으로 가므로, 같은 항목은 언제 다시 나눠도 같은 split에 들어갑니다.
-              {groupBy && " 같은 묶음의 이미지는 모두 한 split에 들어가 train과 val에 비슷한 장면이 섞이지 않습니다."}
-              {films > 0 && !groupBy && (
-                <span className="bad-text"> 같은 영상의 거의 같은 화면이 train과 val에 섞여, 점수가 실제보다 높게 나옵니다.</span>
-              )}
-              {films === 1 && groupBy === "camera" && " 영상이 하나뿐이라 모두 한 split에 들어갑니다."}
-            </p>
-          </>
-        )}
+        <div className="field-label">
+          train · val · test
+          <SplitPicker
+            about={JSON.stringify([body.sources, body.filter, body.exclude])}
+            load={(way) => api<Preview>("/releases", { body: { sources: body.sources, filter: body.filter, exclude: body.exclude, divide: way, dry_run: true } }).then((p) => p.division)}
+            choice={split}
+            onChange={setSplit}
+            onView={setDivision}
+          />
+        </div>
         <details className="advanced" open={editClasses || plan.body !== null}>
           <summary>
             클래스 바꾸기 <span className="muted">(이름 바꾸기 · 합치기 · 빼기)</span>
@@ -372,7 +334,7 @@ export function NewReleaseDialog({
         </label>
         <div className="notice">
           {preview
-            ? `새 버전: 항목 ${preview.items.toLocaleString()}개 · ${splitText(preview.splits)}${plan.body ? ` · 클래스 ${preview.classes}개` : ""}`
+            ? `새 버전: 항목 ${preview.items.toLocaleString()}개 · ${splitText(divide && division ? division.splits : preview.splits)}${plan.body ? ` · 클래스 ${preview.classes}개` : ""}`
             : error
               ? null
               : "항목 수를 세는 중…"}
@@ -382,7 +344,7 @@ export function NewReleaseDialog({
           <button type="button" onClick={onClose}>
             취소
           </button>
-          <button className="primary" disabled={saving || !preview || preview.items === 0}>
+          <button className="primary" disabled={saving || !preview || preview.items === 0 || !splitReady(split)}>
             만들기
           </button>
         </div>

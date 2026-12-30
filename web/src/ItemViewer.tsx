@@ -32,6 +32,7 @@ import {
 } from "./LabelEditor";
 import { followLabels, foundState, iou, nowLabelled } from "./foundLabels";
 import { NO_CLASS, PLACE_COLOR, PLACE_NAME, Places, isPlace, labelsOf, placeChanges, placeClass, placesOf, toPlace, together } from "./Hidden";
+import { withWa } from "./josa";
 import { CHANGE_LABEL, diffLabels } from "./labelDiff";
 import { heldBy, keyOf, typingIn } from "./keys";
 import { leaving } from "./leave";
@@ -384,8 +385,11 @@ export function ItemViewer({
     setCompareId(null);
   };
 
+  // opened from two versions side by side: the other one's labels come along
+  const other = new URLSearchParams(filterQuery).get("versus");
+  const against = other ? `?versus=${other}` : "";
   const load = async (itemId: number) => {
-    const detail = await api<ItemDetail>(`/releases/${releaseId}/items/${itemId}`);
+    const detail = await api<ItemDetail>(`/releases/${releaseId}/items/${itemId}${against}`);
     setItem(detail);
     return detail;
   };
@@ -398,7 +402,7 @@ export function ItemViewer({
         const page = await api<ItemPage>(`/releases/${releaseId}/items?${filterQuery}&offset=${index}&limit=1`);
         if (!alive) return;
         if (page.items.length === 0) return setError("항목을 찾을 수 없습니다.");
-        const detail = await api<ItemDetail>(`/releases/${releaseId}/items/${page.items[0].id}`);
+        const detail = await api<ItemDetail>(`/releases/${releaseId}/items/${page.items[0].id}${against}`);
         if (!alive) return;
         setItem(detail);
         setInSet(page.items[0].set ? { state: page.items[0].set.state, note: page.items[0].set.note } : null);
@@ -1200,7 +1204,7 @@ export function ItemViewer({
       setJudging(false);
     }
   };
-  const className = (id: number) => classes.find((c) => c.id === id)?.name ?? String(id);
+  const className = (id: number) => (classes.find((c) => c.id === id) ?? item?.versus?.gone_classes.find((c) => c.id === id))?.name ?? String(id);
   // What the checks found, numbered across the image in the panel's order (the model's boxes first in a group). Each
   // is judged again on the labels as they are now (being fixed, or saved in the work in progress), so what was
   // deleted or changed is no longer pointed at, and no other label takes its number.
@@ -1365,9 +1369,11 @@ export function ItemViewer({
   /** A tag goes under its box; at the image's bottom edge, inside the box instead. */
   const tagTop = (bottom: number) => (bottom + font * 1.2 <= h ? bottom : bottom - font * 1.2);
   // What changed against the base version: the labels shown (or being fixed) next to the base's.
-  const baseFound = item?.edit.base_revision_id != null ? item.revisions.find((r) => r.id === item.edit.base_revision_id) : undefined;
+  const baseFound = item?.versus
+    ? { ...item.versus, id: item.versus.revision_id, label_space: { id: revision?.label_space.id ?? "" } }
+    : item?.edit.base_revision_id != null ? item.revisions.find((r) => r.id === item.edit.base_revision_id) : undefined;
   // An image the base version had no labels for (labelling it from scratch): every label would read "추가".
-  const baseRevision = baseFound && baseFound.boxes.length > 0 ? baseFound : undefined;
+  const baseRevision = baseFound && (item?.versus || baseFound.boxes.length > 0) ? baseFound : undefined;
   const afterLabels = editing ? labels : revision && revision.id !== baseRevision?.id ? revision.boxes : null;
   const changes =
     baseRevision && afterLabels && (editing || revision?.label_space.id === baseRevision.label_space.id)
@@ -2273,9 +2279,9 @@ export function ItemViewer({
 
         {item && baseRevision && afterLabels && (
           <section className="change-panel">
-            <div className="eyebrow">바뀐 것 · 바탕 버전과 비교</div>
+            <div className="eyebrow">바뀐 것 · {withWa(item.versus?.version ?? "바탕 버전")} 비교</div>
             {changeCount === 0 ? (
-              <p className="muted small">바탕 버전의 라벨과 같습니다.</p>
+              <p className="muted small">{item.versus ? item.versus.version : "바탕 버전"}의 라벨과 같습니다.</p>
             ) : (
               <>
                 <div className="small">

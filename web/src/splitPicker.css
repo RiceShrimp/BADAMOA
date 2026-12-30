@@ -1,0 +1,159 @@
+/* Dividing into train · val · test: the picker of 버전으로 확정 and 새 버전. */
+.split-picker {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.split-picker,
+.split-asked {
+  font-weight: 400;
+}
+.split-picker p,
+.split-picker p.muted {
+  max-width: none;
+  margin: 0;
+}
+.split-picker > .segmented {
+  justify-self: start;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.split-ratio {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(64px, 88px)) minmax(130px, 1fr);
+  gap: 8px;
+}
+.split-ratio label,
+.split-by {
+  margin: 0;
+}
+.split-groups {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.split-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+  min-height: 32px;
+}
+.split-tools input[type="search"] {
+  width: 180px;
+  margin: 0;
+}
+.split-send {
+  display: flex;
+  gap: 4px;
+}
+.split-groups ul {
+  max-height: 280px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  list-style: none;
+}
+.split-groups li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto 42px;
+  gap: 10px;
+  align-items: center;
+  padding: 5px 10px;
+}
+.split-groups li + li {
+  border-top: 1px solid var(--border);
+}
+.split-groups li.picked {
+  background: var(--accent-soft, var(--surface-2));
+}
+.split-groups li > label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+  font-weight: 400;
+}
+.split-groups li input[type="checkbox"] {
+  flex: none;
+  width: auto;
+  margin: 0;
+}
+.split-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.split-sides {
+  display: flex;
+  gap: 2px;
+}
+.split-sides button {
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  background: transparent;
+  border-color: transparent;
+}
+.split-sides button:hover {
+  border-color: var(--border-strong, var(--border));
+}
+.split-sides button.on {
+  color: var(--text, inherit);
+  font-weight: 700;
+  border-color: var(--side);
+  background: color-mix(in srgb, var(--side) 16%, transparent);
+}
+.split-picker .train {
+  --side: var(--series-3);
+}
+.split-picker .val {
+  --side: var(--series-1);
+}
+.split-picker .test {
+  --side: var(--series-7);
+}
+.split-picker .none {
+  --side: var(--idle);
+}
+.split-totals {
+  display: grid;
+  gap: 5px;
+}
+.split-bar {
+  display: flex;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+.split-bar i,
+.split-legend-line i {
+  background: var(--side);
+}
+.split-legend-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.split-legend-line i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 5px;
+  border-radius: 50%;
+}
+@media (max-width: 640px) {
+  .split-ratio {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .split-groups li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}

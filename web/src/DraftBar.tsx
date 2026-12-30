@@ -1,9 +1,11 @@
 import { type FormEvent, useState } from "react";
 import { api } from "./api";
 import type { ChangeFilter, ChangeKind, DraftChanges, DraftInfo, ReleaseInfo } from "./catalogTypes";
+import { withWa } from "./josa";
 import { CHANGE_LABEL } from "./labelDiff";
 import { type ReviewRecord, ReviewSummary, unapprovedWords } from "./ReviewRecord";
 import { freeVersion, useTakenVersions } from "./ReleaseMaker";
+import { type DivisionView, NO_SPLIT, type SplitChoice, SplitPicker, UndividedNotice, mostlyUndivided, splitReady, toDivide } from "./SplitPicker";
 import { Icon, Modal, timeAgo, usePolling } from "./ui";
 import "./cameIn.css";
 
@@ -42,6 +44,24 @@ export function ChangeSummary({
             <span className="muted"> · {changes.images_by_kind[kind].toLocaleString()}장</span>
           </button>
         ))}
+        {(
+          [
+            ["in", "들어온 이미지", "+"],
+            ["out", "빠진 이미지", "−"],
+            ["split", "split이 바뀐 이미지", ""],
+          ] as const
+        ).map(
+          ([kind, label, mark]) =>
+            (changes.items?.[kind] ?? 0) > 0 && (
+              <button key={kind} type="button" className={`change-chip ${picked === kind ? "active" : ""}`} disabled={!onPick} onClick={() => onPick?.(picked === kind ? "" : kind)} title={onPick ? `${label}만 보기` : undefined}>
+                <strong>
+                  {mark}
+                  {changes.items?.[kind].toLocaleString()}
+                </strong>{" "}
+                {label}
+              </button>
+            ),
+        )}
         {changes.hidden.images > 0 && (
           <button
             type="button"
@@ -57,6 +77,13 @@ export function ChangeSummary({
           </button>
         )}
       </div>
+      {(changes.classes?.added.length ?? 0) + (changes.classes?.removed.length ?? 0) > 0 && (
+        <div className="small">
+          <span className="muted">클래스 목록: </span>
+          {[...(changes.classes?.added ?? []).slice(0, 8).map((c) => `+${c}`), ...(changes.classes?.removed ?? []).slice(0, 8).map((c) => `−${c}`)].join(" · ")}
+          {(changes.classes?.added.length ?? 0) > 8 || (changes.classes?.removed.length ?? 0) > 8 ? " …" : ""}
+        </div>
+      )}
       {changes.class_changes.length > 0 && (
         <div className="small">
           <span className="muted">클래스 바뀜: </span>
@@ -210,7 +237,9 @@ export function DraftLine({ release }: { release: ReleaseInfo }) {
   );
 }
 
-function ConfirmDraft({ release, onClose, onDone }: { release: ReleaseInfo; onClose: () => void; onDone: () => void }) {
+/** 버전으로 확정: a name, a note, train · val · test, and what is in it. Opened from 작업 중 and from 검수; ``onDone``
+ * gets the version it made. */
+export function ConfirmDraft({ release, onClose, onDone }: { release: ReleaseInfo; onClose: () => void; onDone: (releaseId: string) => void }) {
   const { data: changes } = usePolling(() => api<DraftChanges>(`/releases/${release.id}/changes`), 0, [release.id]);
   const { data: review } = usePolling(() => api<ReviewRecord>(`/releases/${release.id}/review`), 0, [release.id]);
   const draft = release.draft!;
@@ -220,13 +249,24 @@ function ConfirmDraft({ release, onClose, onDone }: { release: ReleaseInfo; onCl
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [split, setSplit] = useState<SplitChoice>(NO_SPLIT);
+  const [division, setDivision] = useState<DivisionView | null>(null);
+  const [asking, setAsking] = useState(false); // most images have no split: said, not passed over
+  const look = (view: DivisionView | null) => {
+    if (!division && view && mostlyUndivided(view) && !view.last.left) {
+      setAsking(true);
+      setSplit({ ...NO_SPLIT, mode: "" });
+    }
+    setDivision(view);
+  };
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setError(null);
     try {
-      await api(`/releases/${release.id}/confirm`, { body: { version, note } });
-      onDone();
+      const divide = toDivide(split, division) ?? (asking ? { left: true } : null);
+      const made = await api<{ release_id: string }>(`/releases/${release.id}/confirm`, { body: { version, note, divide } });
+      onDone(made.release_id);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -262,21 +302,27 @@ function ConfirmDraft({ release, onClose, onDone }: { release: ReleaseInfo; onCl
           <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} placeholder={draft.added_classes?.length ? "비우면 더한 클래스와 고친 이미지 수" : `비우면 "이미지 ${draft.edited.toLocaleString()}장의 라벨을 고침"`} />
         </label>
         <div className="field-label">
-          바뀐 내용 <span className="muted small">({draft.base?.version ?? "바탕"}과 비교)</span>
+          train · val · test
+          {asking && <UndividedNotice view={division} />}
+          <SplitPicker about={release.id} load={(divide) => api<DivisionView>(`/releases/${release.id}/division`, { body: divide })} choice={split} onChange={setSplit} onView={look} />
+        </div>
+        <div className="field-label">
+          바뀐 내용 <span className="muted small">({withWa(draft.base?.version ?? "바탕")} 비교)</span>
           {changes ? <ChangeSummary changes={changes} /> : <span className="muted small">세는 중…</span>}
         </div>
         <div className="field-label">
           검수 기록 <span className="muted small">(버전에 함께 남음 · 걸린 이미지 {draft.base?.version ?? "바탕"} → 이 버전)</span>
           {review ? <ReviewSummary record={review} /> : <span className="muted small">세는 중…</span>}
         </div>
-        <p className="muted small">split을 다시 나누거나 클래스 이름을 바꾸고 합치려면, 확정한 뒤 그 버전에서 "새 버전"을 쓰세요.</p>
+        <p className="muted small">클래스 이름을 바꾸고 합치거나 이미지를 일부만 담으려면, 확정한 뒤 그 버전에서 "새 버전"을 쓰세요.</p>
+        {!splitReady(split) && <p className="muted small">train · val · test를 어떻게 할지 고르면 확정할 수 있습니다.</p>}
         {error && <div className="error">{error}</div>}
         <div className="modal-actions">
           <button type="button" onClick={onClose}>
             취소
           </button>
-          <button className="primary" disabled={saving || !version.trim()}>
-            확정
+          <button className="primary" disabled={saving || !version.trim() || !splitReady(split)}>
+            {saving ? "확정하는 중…" : "확정"}
           </button>
         </div>
       </form>
