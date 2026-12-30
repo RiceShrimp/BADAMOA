@@ -48,6 +48,7 @@ from badamoa.core.protocol import TERMINAL_STATUSES
 from . import (
     asks,
     autolabel,
+    came_in,
     catalog,
     drafts,
     embeddings,
@@ -1422,8 +1423,9 @@ def _begin(
         edited = drafts.edited_count(db, draft) if draft is not None else 0
         if edited:
             version = _version_name(db, release.dataset_id, c.get("version", ""))
-            drafts.confirm(db, owner, draft.id, version, note=c.get("note") or f"파이프라인 {run.name}에서 확정", via=via)
-            refs = {"release_out": draft.id, "version": version, "edited": edited}
+            note = c.get("note") or f"파이프라인 {run.name}에서 확정"
+            made = drafts.confirm(db, owner, draft.id, version, note=note, via=via)
+            refs = {"release_out": draft.id, "version": version, "edited": edited, "unapproved": made["unapproved"]}
         else:
             refs = {"edited": 0}
     elif kind == "train":
@@ -1555,7 +1557,9 @@ def _check(db: Session, owner: User, run: PipelineRun, steps: list[dict[str, Any
         if made is None or made.status != "ready":
             return "failed", "가져오기는 끝났지만 새 버전이 없습니다."
         refs["release_out"] = made.id
-        return "succeeded", f"{made.version} · 이미지 {int((made.stats or {}).get('items') or 0):,}장"
+        refs["came_in"] = came_in.answer(made)
+        images = int((made.stats or {}).get("items") or 0)
+        return "succeeded", f"{made.version} · 이미지 {images:,}장 · {came_in.in_words(made)}"
     if kind == "check":
         release = catalog.get_release(db, refs["release_id"])
         if not qa.is_fresh(db, release):
@@ -1624,7 +1628,10 @@ def _check(db: Session, owner: User, run: PipelineRun, steps: list[dict[str, Any
     if kind == "confirm":
         if not refs.get("edited"):
             return "succeeded", "고친 이미지가 없어 새 버전을 만들지 않음"
-        return "succeeded", f"{refs['version']} 확정 · 고친 이미지 {refs['edited']:,}장"
+        said = f"{refs['version']} 확정 · 고친 이미지 {refs['edited']:,}장"
+        if waiting := (refs.get("unapproved") or {}).get("images"):  # (a step begun before 0.130 does not know)
+            said += f" · 그중 라벨링 묶음에서 확인이 끝나지 않은 이미지 {waiting:,}장"
+        return "succeeded", said
     if kind == "train":
         ended = _ended(db, refs.get("job_id"), "학습")
         if ended is None or ended[0] != "succeeded":
@@ -2081,6 +2088,9 @@ def _step_view(
     }
     if refs.get("release_out"):
         view["made_release"] = _release_ref(db, refs["release_out"])
+    for key in ("came_in", "unapproved"):  # what an import could not read, what a version took in without 확인
+        if refs.get(key):
+            view[key] = refs[key]
     if kind in ("import", "sync", "embed") and running:
         view["job"] = _job_line(db, settings, refs.get("job_id"))
     elif kind == "check" and refs:

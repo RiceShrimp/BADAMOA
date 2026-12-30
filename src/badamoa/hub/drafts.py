@@ -662,7 +662,8 @@ def confirm(db: Session, user: User, draft_id: str, version: str, note: str = ""
     draft.stats = catalog.compute_stats(db, draft)
     catalog.stamp_digest(db, draft)
     services.audit(db, user.id, via, "release.create", draft.id, version=version, edited=edited, base=draft.base_release_id)
-    return {"release_id": draft.id, "version": version, "edited": edited}
+    # images whose labeling set had not approved them yet (``labeling.unapproved``): they are in it all the same
+    return {"release_id": draft.id, "version": version, "edited": edited, "unapproved": draft.review["unapproved"]}
 
 
 def rebase(db: Session, user: User, draft_id: str, via: str = "ui") -> dict[str, Any]:

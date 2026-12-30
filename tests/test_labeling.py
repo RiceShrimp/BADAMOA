@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import time
 
 import httpx
 from sample_data import make_yolo
@@ -110,3 +111,52 @@ def test_a_set_without_review_is_done_once_labelled(hub, tmp_path):  # noqa: F81
     _import(hub, project["id"], make_yolo(tmp_path / "ds"), "v2")
     old = hub.post("/api/label-sets", json={"release_id": v1, "name": "옛 버전"})
     assert old.status_code == 409 and "최신 버전" in old.json()["detail"]
+
+
+def test_confirming_says_what_nobody_approved_and_who_did_what(hub, tmp_path):  # noqa: F811
+    """The version takes in every fixed label; how many their set had not approved yet is said before and kept after,
+    and whoever only labelled is not one who checked."""
+    project = hub.post("/api/projects", json={"name": "확인"}).json()
+    v1 = _import(hub, project["id"], make_yolo(tmp_path / "ds"), "v1")
+    hub.post("/api/users", json={"username": "kim", "password": "kim-labels-pw"})
+    kim = _login(hub, "kim", "kim-labels-pw")
+    one = hub.post("/api/label-sets", json={"release_id": v1, "name": "첫 묶음", "filter": {"split": "train"}}).json()
+    items = [i["id"] for i in hub.get(f"/api/releases/{v1}/items", params={"label_set": one["id"]}).json()["items"]]
+    for item in items[:4]:
+        body = {"boxes": [[0, 0.5, 0.5, 0.31, 0.27]], "label_set": one["id"]}
+        draft = kim.put(f"/api/releases/{v1}/items/{item}/labels", json=body).json()["release_id"]
+    kim.post(f"/api/label-sets/{one['id']}/items/{items[4]}/done")  # left as it was: nothing of it is new
+    hub.post(f"/api/label-sets/{one['id']}/items/{items[0]}/review", json={"approve": True})
+    hub.post(f"/api/label-sets/{one['id']}/items/{items[1]}/review", json={"approve": False, "note": "박스가 작음"})
+    # a set without the 확인 step waits for nobody
+    free = {"release_id": draft, "name": "확인 없이", "filter": {"split": "val"}, "review": False}
+    free = hub.post("/api/label-sets", json=free).json()
+    val = hub.get(f"/api/releases/{draft}/items", params={"label_set": free["id"]}).json()["items"][0]["id"]
+    kim.put(f"/api/releases/{draft}/items/{val}/labels", json={"boxes": [], "label_set": free["id"]})
+
+    waiting = {
+        "images": 3, "labelled": 2, "rejected": 1,
+        "sets": [{"id": one["id"], "name": "첫 묶음", "labelled": 2, "rejected": 1}],
+    }  # fmt: skip
+    preview = hub.get(f"/api/releases/{draft}/review").json()
+    assert preview["unapproved"] == waiting
+    assert (preview["fixed_by"], preview["approved_by"], preview["judged_by"]) == (["kim"], ["admin"], [])
+    made = hub.post(f"/api/releases/{draft}/confirm", json={"version": "v2"}).json()
+    assert made["unapproved"] == waiting and made["edited"] == 5
+    kept = hub.get(f"/api/releases/{draft}/review").json()
+    assert kept["recorded"] and kept["unapproved"] == waiting and kept["approved_by"] == ["admin"]
+
+    # ---- the same said by a pipeline's 버전 확정; what went into v2 is not counted again
+    more = hub.put(f"/api/releases/{draft}/items/{items[2]}/labels", json={"boxes": [], "label_set": one["id"]})
+    assert more.status_code == 200, more.text
+    steps = [{"kind": "confirm", "config": {}}]
+    run = hub.post("/api/pipeline-runs", json={"release_id": draft, "steps": steps}).json()
+    for _ in range(100):
+        run = hub.get(f"/api/pipeline-runs/{run['id']}").json()
+        if run["status"] != "running":
+            break
+        time.sleep(0.2)
+    step = run["steps"][0]
+    assert run["status"] == "succeeded" and step["unapproved"]["images"] == 1
+    assert step["message"] == "v3 확정 · 고친 이미지 1장 · 그중 라벨링 묶음에서 확인이 끝나지 않은 이미지 1장"
+    kim.close()
