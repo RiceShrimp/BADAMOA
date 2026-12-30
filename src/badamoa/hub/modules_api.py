@@ -12,12 +12,12 @@ from typing import Any
 import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy.orm import Session
 
 from badamoa.core import modules as module_format
 
-from . import catalog, hub_storage, modules, services
+from . import catalog, hub_storage, module_sources, modules, services
 from .deps import Hub, admin_user, bearer_token, current_node, current_user, db_session, get_hub
 from .models import Node, User
 from .training_api import blob_response
@@ -87,6 +87,46 @@ async def install(request: Request, hub: Hub = Depends(get_hub)) -> dict[str, An
         return await anyio.to_thread.run_sync(work)
     finally:
         Path(temp).unlink(missing_ok=True)
+
+
+class Address(BaseModel):
+    url: str = ""  # https, of the module file ("" with ``name``: the address kept for that module)
+    key: SecretStr = SecretStr("")  # for a place not open to everyone, sent as Bearer to that place only
+    keep: bool = False  # keep both for the module's next version
+    inner: str = ""  # the host of this machine or the inner network that is meant
+    name: str = ""  # a new version of this module
+
+
+@router.post("/_address")
+def fetch(body: Address, user: User = Depends(admin_user), hub: Hub = Depends(get_hub)) -> dict[str, Any]:
+    """Install a module, or its new version, from an address (admins). It goes on in the background: ask for the id."""
+    return module_sources.fetch(
+        hub.db, hub.settings, user.id, url=body.url, key=body.key.get_secret_value(), keep=body.keep, inner=body.inner,
+        name=body.name,
+    )  # fmt: skip
+
+
+@router.get("/_address/{fetch_id}")
+def fetching(fetch_id: str, _: User = Depends(admin_user), hub: Hub = Depends(get_hub)) -> dict[str, Any]:
+    """How far an install by address is: ``state`` running, done (with ``module``) or failed (with ``error``)."""
+    return module_sources.progress(hub.settings, fetch_id)
+
+
+@router.delete("/_address/{fetch_id}")
+def stop_fetching(fetch_id: str, _: User = Depends(admin_user), hub: Hub = Depends(get_hub)) -> dict[str, Any]:
+    module_sources.stop(hub.settings, fetch_id)
+    return {"ok": True}
+
+
+@router.delete("/{name}/address")
+def forget_address(
+    name: str, _: User = Depends(admin_user), db: Session = Depends(db_session), hub: Hub = Depends(get_hub)
+) -> dict[str, Any]:
+    """Forget the address and the key kept for a module."""
+    modules.get(db, name)
+    module_sources.forget(db, hub.settings, name)
+    db.commit()
+    return {"ok": True}
 
 
 class Switch(BaseModel):

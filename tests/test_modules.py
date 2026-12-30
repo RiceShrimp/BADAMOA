@@ -330,7 +330,8 @@ def test_the_autolabel_screen_names_the_models_and_lists_the_runs_beside_the_oth
     install(hub)
     (known,) = engines()
     assert (known["name"], known["title"], known["models"], known["current"]) == (NAME, "가짜 라벨러", [], False)
-    assert known["servers"] == [] and jobs() == []
+    assert known["servers"] == [] and known["asking"] == [] and jobs() == []
+    assert known["environment"] == {"packages": 0, "torch": False}
 
     call(hub, "module.describe", server=hub.node_id)
     until(lambda: call(hub, "module.describe", server=hub.node_id), lambda d: d["state"] != "running")

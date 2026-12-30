@@ -118,7 +118,11 @@ def listing(db: Session, settings: HubSettings, user: User) -> list[dict[str, An
     """The modules switched on; admins see the others too."""
     rows = db.scalars(select(Module).order_by(Module.title, Module.name))
     found = [view(db, settings, row) for row in rows]
-    return found if user.role == "admin" else [m for m in found if m["enabled"]]
+    if user.role != "admin":
+        return [m for m in found if m["enabled"]]
+    from . import module_sources  # noqa: PLC0415  (it installs through this)
+
+    return [{**m, "source": module_sources.source(db, settings, m["name"])} for m in found]
 
 
 def install(db: Session, user: User, settings: HubSettings, storage: Storage, path: Path, via: str = "ui") -> Module:
@@ -173,6 +177,8 @@ def switch(db: Session, user: User, name: str, on: bool, via: str = "ui") -> Mod
 
 def remove(db: Session, user: User, settings: HubSettings, name: str, via: str = "ui") -> None:
     """Take a module out. Its runs, what people decided and every label already put into a dataset stay."""
+    from . import module_sources  # noqa: PLC0415  (it installs through this)
+
     services.require_admin(user)
     row = get(db, name)
     going = _going(db, name)
@@ -182,6 +188,7 @@ def remove(db: Session, user: User, settings: HubSettings, name: str, via: str =
     blob = row.blob
     db.execute(delete(ModuleDescription).where(ModuleDescription.module == name))
     db.delete(row)
+    module_sources.forget(db, settings, name)
     services.audit(db, user.id, via, "module.remove", name, version=row.version)
     db.flush()
     _let_go(db, settings, {blob})
@@ -671,9 +678,16 @@ def engines(db: Session) -> list[dict[str, Any]]:
         if problem(row):
             continue
         asked = db.scalars(select(ModuleDescription).where(ModuleDescription.module == row.name))
+        asked = list(asked)
         said = [d for d in asked if d.description]
         said.sort(key=lambda d: (d.blob != row.blob, bool(d.error), d.node_id))
         known = said[0].description if said else {}
+        env = _manifest(row).environment
+        asking = []
+        for one in asked:  # a server being asked now: the first time it installs the environment, which takes minutes
+            job = db.get(Job, one.job_id) if one.job_id else None
+            if job is not None and job.status in ACTIVE:
+                asking.append({"server": one.node_id, "job": job.id})
         out.append(
             {
                 "name": row.name,
@@ -684,6 +698,9 @@ def engines(db: Session) -> list[dict[str, Any]]:
                 "settings": known.get("settings") or [],
                 "current": bool(said) and said[0].blob == row.blob,
                 "servers": [d.node_id for d in said if d.blob == row.blob],  # those that said it themselves
+                "asking": asking,
+                # what a server installs before its first run
+                "environment": {"packages": len(env.requirements), "torch": env.torch},
             }
         )
     return out
@@ -757,6 +774,7 @@ def run_rows(
                 ),
                 "result": run.summary or None,
                 "paint_unsure": run.paint_unsure,
+                "reached": run.progress or None,  # the last it said of its progress, also once it has ended
                 "applied": len(run.applied or []),
             }
         )

@@ -283,6 +283,14 @@ class _Reporter:
         self._flush()
 
 
+def _say_stage(client: httpx.Client, base: str, stage: str) -> None:
+    """What the run is at before its module says so itself. Not worth failing for."""
+    try:
+        client.post(f"{base}/report", json={"progress": {"stage": stage}}, timeout=30)
+    except httpx.HTTPError:
+        pass
+
+
 def _start(entrypoint: str, python: Path, config_path: Path, code: Path, gpu: bool, job_id: str = "") -> subprocess.Popen:
     command = trainer.command_for(entrypoint, python, config_path)
     plain = {"PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "NO_COLOR": "1", MARK: job_id}
@@ -473,6 +481,8 @@ def _work(
             raise RuntimeError("모듈을 돌릴 이미지를 이 서버에서 찾지 못했습니다.")
         config.update({**(params.get("request") or {}), "images": str(work / "images.jsonl")})
     code = code_dir(client, base, where, module)
+    if action == "run" and not envs.is_ready(where.home, params.get("environment") or {}):
+        _say_stage(client, base, "environment")  # minutes, the first time on a server: the run's screen says so
     python = envs.resolve(where.home, params.get("environment") or {}, print, trainer.package_getter(client))
     config_path = work / "config.json"
     config_path.write_text(json.dumps(config, ensure_ascii=False), encoding="utf-8")
