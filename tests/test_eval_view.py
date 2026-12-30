@@ -5,8 +5,20 @@ from __future__ import annotations
 import httpx
 from test_training import _logs, _train, _wait, hub, release  # noqa: F401  (the fixtures)
 
+from badamoa.hub import modelops
+from badamoa.hub.catalog_models import (
+    Dataset,
+    Item,
+    ItemPrediction,
+    LabelRevision,
+    LabelSpace,
+    Project,
+    Release,
+    ReleaseItem,
+)
 from badamoa.hub.db import Database
-from badamoa.hub.train_models import ModelJob
+from badamoa.hub.models import User
+from badamoa.hub.train_models import ModelJob, ModelVersion
 
 
 def _eval(hub, model_id, release_id, **body):  # noqa: F811
@@ -80,3 +92,43 @@ def test_an_evaluation_an_older_node_ran_shows_every_splits_images(hub, release,
     assert {r["split"]: bool(r["class_metrics"]) for r in board} == {"val": True, "train": False}
     link = next(t for t in hub.get(f"/api/model-ops/{op['id']}").json()["tables"] if t["split"] == "val")["url"]
     assert httpx.get(base + link.replace("-images-val", "-images-test")).status_code == 403
+
+
+def test_a_classifications_images_are_told_by_the_names_of_their_classes(client, admin, settings):
+    """Made from the predictions kept, for a split whose table an older node did not keep."""
+    with client.app.state.hub.db.session() as db:
+        user = db.query(User).first()
+        project = Project(name="p", created_by=user.id)
+        db.add(project)
+        db.flush()
+        space = LabelSpace(project_id=project.id, name="s", classes=[{"id": 0, "name": "cat"}, {"id": 1, "name": "dog"}])
+        dataset = Dataset(project_id=project.id, name="pets", task="classify")
+        db.add_all([space, dataset])
+        db.flush()
+        made = Release(dataset_id=dataset.id, version="v1", label_space_id=space.id, created_by=user.id, status="ready")
+        model = ModelVersion(project_id=project.id, name="m", version=1, trainer="torchvision", task="classify", blob="b")
+        db.add_all([made, model])
+        db.flush()
+        op = ModelJob(model_id=model.id, kind="eval", release_id=made.id, params={"splits": ["val", "train"]})
+        db.add(op)
+        db.flush()
+        for n, (split, truth, guess, score) in enumerate(
+            [("val", 0, 0, 0.9), ("val", 1, 0, 0.6), ("val", 0, 1, 0.8), ("train", 1, 1, 0.7), ("", 1, 0, 0.5)]
+        ):
+            item = Item(project_id=project.id, sha256=f"{n:064d}", file_name=f"{n}.jpg", width=8, height=8, bytes=1)
+            db.add(item)
+            db.flush()
+            label = LabelRevision(
+                item_id=item.id, rev=1, label_space_id=space.id, state="labelled", box_count=1, boxes=[[truth]],
+                digest=str(n),
+            )  # fmt: skip
+            db.add(label)
+            db.flush()
+            db.add(ReleaseItem(release_id=made.id, item_id=item.id, split=split, revision_id=label.id, state="labelled"))
+            db.add(ItemPrediction(op_id=op.id, item_id=item.id, labels=[[guess]], scores=[score]))
+        db.commit()
+        val, train = (modelops.per_image(db, op.id, split) for split in ("val", "train"))
+    assert val["columns"] == ["image", "truth", "predicted", "confidence", "correct"]
+    # the wrong ones first, the surest of them first
+    assert val["rows"] == [["2.jpg", "cat", "dog", 0.8, 0], ["1.jpg", "dog", "cat", 0.6, 0], ["0.jpg", "cat", "cat", 0.9, 1]]
+    assert [r[0] for r in train["rows"]] == ["4.jpg", "3.jpg"]  # images of no split are trained on
