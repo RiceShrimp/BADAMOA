@@ -751,7 +751,8 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
           사용자에게 보여 주세요. 넣은 뒤 확인은 get_label_checks의 basis로 합니다
         - undo: 이 오토라벨이 작업 중에 넣은 것을 모두 되돌림(버전으로 확정하기 전까지). 그 뒤에 고친 이미지는 그대로 두고
           kept로 셉니다
-        - drop: 버리기. 라벨은 그대로이고 기록은 남습니다 | take_back: 버린 것 되살리기"""
+        - drop: 버리기. 라벨은 그대로이고 기록은 남습니다 | take_back: 버린 것 되살리기
+        - delete: 기록을 아주 지움(되돌릴 수 없음). 작업 중에 넣은 것은 되돌리거나 버전으로 확정한 뒤에만"""
         user = user_of(ctx)
         if action == "put":
             return module_put.put(hub.db, user.id, run_id, via="mcp", wait=True)
@@ -760,8 +761,11 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
                 return module_put.undo(db, user, run_id, via="mcp")
             if action in ("drop", "take_back"):
                 return module_put.drop(db, user, run_id, back=action == "take_back", via="mcp")
+            if action == "delete":
+                autolabel.delete_run(db, user, run_id, via="mcp")
+                return {"ok": True}
             if action != "look":
-                raise services.ServiceError(400, "action은 look, put, undo, drop, take_back 중 하나여야 합니다.")
+                raise services.ServiceError(400, "action은 look, put, undo, drop, take_back, delete 중 하나여야 합니다.")
             return module_put.state(db, module_put.run_of(db, run_id))
 
     @mcp.tool(title="검수: 겹친 박스 한 번에 정리", annotations=WRITE)

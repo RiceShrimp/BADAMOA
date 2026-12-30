@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { AutolabelRun } from "./AutolabelRuns";
-import { StatusBadge, modelName } from "./AutolabelRuns";
+import { DeleteRun, StatusBadge, modelName } from "./AutolabelRuns";
 import { AllProjects } from "./ProjectPicker";
 import { Boxes } from "./RunBoxes";
 import { RunDone, type RunStands } from "./RunDone";
@@ -103,6 +103,7 @@ export function EngineRun({ row, module, onChanged }: { row: AutolabelRun; modul
               <Icon name="refresh" size={14} /> 다시 돌리기
             </a>
           )}
+          {!going && <DeleteRun run={row} onDone={() => (window.location.hash = row.project ? `#/autolabel/project/${row.project.id}` : "#/autolabel")} onError={setFailed} />}
         </div>
       </div>
       {failed && <div className="error">{failed}</div>}

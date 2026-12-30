@@ -151,6 +151,8 @@ SENTENCES: dict[str, tuple[str, str]] = {
     "module.undo": ("작업 중에 넣은 오토라벨을 되돌렸습니다", "module_run"),
     "module.drop": ("오토라벨 결과를 버렸습니다", "module_run"),
     "module.take_back": ("버린 오토라벨 결과를 되살렸습니다", "module_run"),
+    "module.run_delete": ("오토라벨 기록을 지웠습니다", "name"),
+    "autolabel.delete": ("오토라벨 기록을 지웠습니다", "name"),
     "storage.cleanup": ("저장 공간을 정리했습니다", ""),
     "storage.compact": ("Hub의 데이터베이스를 줄였습니다", ""),
     "storage.policy": ("보관 기간을 바꿨습니다", ""),

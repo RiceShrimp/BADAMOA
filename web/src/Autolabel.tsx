@@ -330,7 +330,7 @@ function ProjectRuns({ projectId }: { projectId: string }) {
   const { projects } = useProject();
   useInProject(projectId);
   const [going, setGoing] = useState(false);
-  const { data: runs, error } = usePolling(
+  const { data: runs, error, refresh: refreshRuns } = usePolling(
     () => api<AutolabelRun[]>(`/autolabel/runs?engines=true&project_id=${projectId}`),
     going ? 4000 : 15000,
     [projectId],
@@ -379,7 +379,7 @@ function ProjectRuns({ projectId }: { projectId: string }) {
         <h2>
           기록 <span className="muted">{runs?.length ?? ""}</span>
         </h2>
-        <RunsTable runs={runs ?? null} />
+        <RunsTable runs={runs ?? null} onChanged={() => void refreshRuns()} />
       </section>
 
       {waiting.length > 0 && (

@@ -21,12 +21,26 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, delete, func, select
 from sqlalchemy.orm import Session
 
 from badamoa.core import tasks as task_names
 
-from . import asks, catalog, drafts, labeling, modelops, module_put, modules, registry, services, training, transfers
+from . import (
+    asks,
+    catalog,
+    drafts,
+    findings,
+    fit,
+    labeling,
+    modelops,
+    module_put,
+    modules,
+    registry,
+    services,
+    training,
+    transfers,
+)
 from .catalog_models import (
     Dataset,
     ItemPrediction,
@@ -446,6 +460,30 @@ def run_view(db: Session, settings: HubSettings, op_id: str) -> dict[str, Any]:
         "log_count": job.log_count if job is not None else 0,
         "gpu_indices": list(job.gpu_indices or []) if job is not None else [],
     }
+
+
+def delete_run(db: Session, user: User, run_id: str, via: str = "ui") -> None:
+    """기록 지우기, for a run of either kind. A registered model's: its predictions go too, so labelling the set begins
+    without them; what was saved from them stays."""
+    if (run := db.get(ModuleRun, run_id)) is not None:
+        return module_put.delete(db, user, run, via)
+    op = db.get(ModelJob, run_id)
+    if op is None or op.kind != "autolabel":
+        raise ServiceError(404, "오토라벨 기록을 찾을 수 없습니다.")
+    if user.role != "admin" and op.created_by != user.id:
+        raise ServiceError(403, "실행한 사람이나 관리자만 지울 수 있습니다.")
+    job = db.get(Job, op.job_id) if op.job_id else None
+    if job is not None and job.status in ("queued", "running"):
+        raise ServiceError(409, "돌고 있습니다. 중단한 뒤에 지우세요.")
+    found = db.get(LabelSet, str((op.params or {}).get("set_id") or ""))
+    if found is not None and (found.autolabel or {}).get("op_id") == op.id:
+        found.autolabel = {}
+    findings.forget(db, [op.id])
+    fit.forget(db, [op.id])
+    db.execute(delete(ItemPrediction).where(ItemPrediction.op_id == op.id))
+    services.audit(db, user.id, via, "autolabel.delete", op.id, name=found.name if found is not None else "")
+    db.delete(op)
+    db.flush()
 
 
 def _waiting(db: Session, project_id: str = "") -> dict[str, int]:

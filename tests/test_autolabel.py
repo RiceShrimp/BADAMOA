@@ -120,6 +120,13 @@ def test_autolabel_screen_runs_targets_and_starting_from_a_dataset(hub, release,
     assert [r["id"] for r in card["recent"]] == [again["id"], first["id"]]
     assert card["sets"] == [{"id": first["set_id"], "name": "raw 먼저", "dataset": "raw", "todo": 5, "autolabeled": True}]
     assert board["totals"]["runs"] == 2 and board["totals"]["todo"] == 5
+
+    # ---- a record deleted: the set the run was for begins without predictions, the other run stays
+    assert hub.delete(f"/api/autolabel/runs/{again['id']}").json() == {"ok": True}
+    listed = hub.get("/api/autolabel/runs", params={"set_id": first["set_id"]}).json()
+    assert [(r["id"], r["current"]) for r in listed] == [(first["id"], False)]
+    assert hub.get(f"/api/label-sets/{first['set_id']}").json()["autolabel"] is None
+    assert hub.delete(f"/api/autolabel/runs/{again['id']}").status_code == 404
     sets = hub.get("/api/autolabel/targets", params={"project_id": project}).json()["sets"]
     assert [(s["id"], s["todo"], s["items"]) for s in sets] == [(first["set_id"], 5, 8)]
 

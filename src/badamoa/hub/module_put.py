@@ -6,6 +6,7 @@ thrown away.
 - ``undo``: every image back to the labels it had, for as long as the work in progress is no version. One changed since
   keeps the change.
 - ``drop``: the result is not used. The run stays in the records and can be taken back.
+- ``delete``: the record goes for good, with all it found. Labels that came of it and are in a version stay.
 
 None of these asks the labeler: they work when it is switched off or taken out."""
 
@@ -16,14 +17,15 @@ import threading
 from typing import Any
 
 from sqlalchemy import and_, func, select, update
+from sqlalchemy import delete as sql_delete
 from sqlalchemy.orm import Session
 
-from . import catalog, drafts, findings, modules, services
+from . import catalog, drafts, findings, fit, modules, services
 from .catalog_models import Dataset, Item, LabelRevision, LabelSpace, Release, ReleaseItem, RevisionClass
 from .config import HubSettings
 from .db import Database, iso, utcnow, write_lock
 from .models import Job, User
-from .module_models import ModuleRun, ModuleRunItem
+from .module_models import ModuleRun, ModuleRunItem, RunVerdict
 from .services import ServiceError
 
 log = logging.getLogger("badamoa.hub.modules")
@@ -319,3 +321,30 @@ def drop(db: Session, user: User, run_id: str, back: bool = False, via: str = "u
     services.audit(db, user.id, via, "module.take_back" if back else "module.drop", run.id, module=run.module)
     db.flush()
     return state(db, run)
+
+
+# ---- gone for good ---------------------------------------------------------------------------------------------------
+
+
+def delete(db: Session, user: User, run: ModuleRun, via: str = "ui") -> None:
+    """기록 지우기: the run and all it found. Its starter or an admin; not while it goes on, nor while its labels are in
+    the work in progress, where taking them back and looking them over need it. Labels in a version stay."""
+    if user.role != "admin" and run.created_by != user.id:
+        raise ServiceError(403, "실행한 사람이나 관리자만 지울 수 있습니다.")
+    job = db.get(Job, run.job_id) if run.job_id else None
+    if job is not None and job.status in modules.ACTIVE:
+        raise ServiceError(409, "돌고 있습니다. 중단한 뒤에 지우세요.")
+    if (_putting.get(run.id) or {"ended": True})["ended"] is False:
+        raise ServiceError(409, "이 결과를 넣는 중입니다. 끝난 뒤에 하세요.")
+    draft = drafts.draft_of(db, run.dataset_id) if db.get(Dataset, run.dataset_id) is not None else None
+    if findings.draft_entry(run, draft.id if draft else None) is not None or _half_in(db, run, draft):
+        raise ServiceError(409, "작업 중에 넣은 오토라벨입니다. 되돌리거나 버전으로 확정한 뒤에 지우세요.")
+    write_lock(db)
+    findings.forget(db, [run.id])
+    fit.forget(db, [run.id])
+    db.execute(sql_delete(RunVerdict).where(RunVerdict.run_id == run.id))
+    db.execute(sql_delete(ModuleRunItem).where(ModuleRunItem.run_id == run.id))
+    services.audit(db, user.id, via, "module.run_delete", run.id, module=run.module, name=run.name)
+    db.delete(run)
+    _putting.pop(run.id, None)
+    db.flush()

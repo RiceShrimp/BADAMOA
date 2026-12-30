@@ -119,9 +119,11 @@ export function Outcome({ run }: { run: AutolabelRun }) {
   );
 }
 
-export function RunsTable({ runs }: { runs: AutolabelRun[] | null }) {
+export function RunsTable({ runs, onChanged }: { runs: AutolabelRun[] | null; onChanged: () => void }) {
+  const [failed, setFailed] = useState("");
   return (
     <div className="card flush table-wrap">
+      {failed && <div className="error">{failed}</div>}
       <table className="al-table al-runs">
         <thead>
           <tr>
@@ -132,19 +134,20 @@ export function RunsTable({ runs }: { runs: AutolabelRun[] | null }) {
             <th>설정</th>
             <th>서버</th>
             <th>시작</th>
+            <th aria-label="지우기" />
           </tr>
         </thead>
         <tbody>
           {!runs && (
             <tr>
-              <td colSpan={7} className="empty">
+              <td colSpan={8} className="empty">
                 불러오는 중…
               </td>
             </tr>
           )}
           {runs && runs.length === 0 && (
             <tr>
-              <td colSpan={7} className="empty">
+              <td colSpan={8} className="empty">
                 아직 돌린 오토라벨이 없습니다.
               </td>
             </tr>
@@ -204,11 +207,44 @@ export function RunsTable({ runs }: { runs: AutolabelRun[] | null }) {
                 {r.started_by ?? "?"} <span className="muted">· {timeAgo(r.created_at)}</span>
                 {r.duration_s != null && <div className="muted">{duration(r.duration_s)}</div>}
               </td>
+              <td className="right">{!GOING.includes(r.status) && <DeleteRun small run={r} onDone={onChanged} onError={setFailed} />}</td>
             </tr>
           ))}
         </tbody>
       </table>
     </div>
+  );
+}
+
+/** 기록 지우기: for good, asked first. The rows and the run's own page have it. */
+async function deleteRun(run: AutolabelRun): Promise<boolean> {
+  const kept = run.kind === "engine" ? "버전에 들어간 라벨은 그대로 남습니다." : "이미 저장한 라벨은 그대로 남습니다. 묶음의 남은 이미지는 예측 없이 시작합니다.";
+  if (!window.confirm(`"${run.kind === "engine" ? run.name : `${modelName(run)} → ${targetName(run)}`}" 기록과 찾은 것을 지울까요? 되돌릴 수 없습니다. ${kept}`)) return false;
+  await api(`/autolabel/runs/${run.id}`, { method: "DELETE" });
+  return true;
+}
+
+export function DeleteRun({ run, onDone, onError, small }: { run: AutolabelRun; onDone: () => void; onError: (why: string) => void; small?: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const go = async (e: { stopPropagation: () => void }) => {
+    e.stopPropagation(); // a row opens when pressed
+    setBusy(true);
+    try {
+      if (await deleteRun(run)) onDone();
+    } catch (x) {
+      onError(x instanceof Error ? x.message : String(x));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return small ? (
+    <button type="button" className="icon-btn" disabled={busy} onClick={(e) => void go(e)} onKeyDown={(e) => e.stopPropagation()} aria-label="기록 지우기" title="기록 지우기">
+      <Icon name="trash" size={13} />
+    </button>
+  ) : (
+    <button type="button" className="danger" disabled={busy} onClick={(e) => void go(e)}>
+      기록 지우기
+    </button>
   );
 }
 
@@ -279,6 +315,7 @@ export function RunPage({ opId }: { opId: string }) {
               <Icon name="refresh" size={14} /> 다시 돌리기
             </a>
           )}
+          {!going && <DeleteRun run={run} onDone={() => (window.location.hash = run.project ? `#/autolabel/project/${run.project.id}` : "#/autolabel")} onError={setFailed} />}
         </div>
       </div>
       {failed && <div className="error">{failed}</div>}

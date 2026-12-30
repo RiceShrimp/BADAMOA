@@ -4,6 +4,7 @@ into the work in progress and back out; the runs of before."""
 from __future__ import annotations
 
 import pytest
+from sqlalchemy import text
 from test_modules import KEEP, NAME, boxes_of, call, ended, install, start, until
 from test_training import INIT, _logs, _rpc, _wait, hub, release  # noqa: F401 (fixtures)
 
@@ -310,6 +311,29 @@ def test_thrown_away_and_taken_back(hub, release):  # noqa: F811
     refused = hub.post(drop, json={})
     assert refused.status_code == 409 and "먼저 되돌린" in refused.json()["detail"]
     assert {"module.drop", "module.take_back"} <= {a["action"] for a in hub.get("/api/activity").json()}
+
+
+def test_a_record_deleted_for_good(hub, release):  # noqa: F811
+    install(hub)
+    run_id = run_of(hub, release)
+    put(hub, run_id)
+    checks_of(hub, stands(hub, run_id)["review"], run_id)
+    refused = hub.delete(f"/api/autolabel/runs/{run_id}")
+    assert refused.status_code == 409 and "작업 중" in refused.json()["detail"]
+    assert hub.post(f"/api/autolabel/runs/{run_id}/undo").status_code == 200
+    other = run_of(hub, release)
+    assert hub.delete(f"/api/autolabel/runs/{run_id}").json() == {"ok": True}
+    assert hub.get(f"/api/autolabel/runs/{run_id}").status_code == 404
+    assert hub.delete(f"/api/autolabel/runs/{run_id}").status_code == 404
+    left = Database(f"sqlite:///{hub.hub_home / 'hub.db'}")
+    with left.session() as db:
+        for table in ("module_run_items", "run_findings", "run_looks", "run_verdicts"):
+            assert db.execute(text(f"SELECT count(*) FROM {table} WHERE run_id = :r"), {"r": run_id}).scalar() == 0
+        assert db.execute(text("SELECT count(*) FROM module_run_items WHERE run_id = :r"), {"r": other}).scalar() > 0
+    listed = hub.get("/api/autolabel/runs", params={"engines": True, "project_id": release["project_id"]}).json()
+    assert [r["id"] for r in listed] == [other]
+    said = hub.get("/api/activity/feed?limit=5").json()
+    assert any("오토라벨 기록을 지웠습니다" in str(a) for a in said)
 
 
 def test_with_the_labeler_off_after_a_version_and_on_an_older_one(hub, release):  # noqa: F811

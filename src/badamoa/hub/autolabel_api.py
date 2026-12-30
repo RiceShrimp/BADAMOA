@@ -107,6 +107,14 @@ def drop(run_id: str, body: Drop, user: User = Depends(current_user), db: Sessio
     return result
 
 
+@router.delete("/runs/{run_id}")
+def delete_run(run_id: str, user: User = Depends(current_user), db: Session = Depends(db_session)) -> dict[str, bool]:
+    """기록 지우기: the run and all it found or predicted, for good. Labels in a version stay."""
+    autolabel.delete_run(db, user, run_id)
+    db.commit()
+    return {"ok": True}
+
+
 @router.get("/targets")
 def targets(project_id: str, _: User = Depends(current_user), db: Session = Depends(db_session)) -> dict[str, Any]:
     """A project's labeling sets and its datasets' images (by split and label state) to run over."""
