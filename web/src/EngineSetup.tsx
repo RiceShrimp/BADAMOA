@@ -2,7 +2,8 @@ import { useState } from "react";
 import { ModuleInstall } from "./ModuleInstall";
 import type { ModuleInfo } from "./Modules";
 import { LogTail } from "./Training";
-import { type Engine, type EngineModel, type EngineServer, callModule, message } from "./engine";
+import { api } from "./api";
+import { type Engine, type EngineModel, type EngineServer, callModule, message, modulesChanged } from "./engine";
 import { Icon, usePolling } from "./ui";
 
 /** What a server fetches before a labeler's first run there. */
@@ -18,6 +19,34 @@ export const fetchSays = (m: EngineModel) => `처음 쓸 때 받음${m.download_
 export function InstallHere({ isAdmin, onInstalled }: { isAdmin: boolean; onInstalled?: () => void }) {
   const [open, setOpen] = useState(false);
   const [problem, setProblem] = useState("");
+  // installed but switched off (admins are told of those): switching it on is what is missing
+  const { data: installed } = usePolling(() => (isAdmin ? api<ModuleInfo[]>("/modules") : Promise.resolve([])), 30000, [isAdmin]);
+  const off = installed?.find((m) => !m.enabled);
+  const switchOn = async (m: ModuleInfo) => {
+    try {
+      await api(`/modules/${m.name}`, { method: "PATCH", body: { enabled: true } });
+      modulesChanged();
+    } catch (e) {
+      setProblem(message(e));
+    }
+  };
+  if (off && !problem) {
+    return (
+      <div className="engine-missing">
+        <p className="small">
+          설치한 <strong>{off.title}</strong>이(가) 꺼져 있습니다. {off.problem || "켜면 그 모델을 여기서 씁니다."}{" "}
+          <a href="#/settings/modules">설정 → 모듈</a>
+        </p>
+        {!off.problem && (
+          <div>
+            <button type="button" className="primary small" onClick={() => void switchOn(off)}>
+              켜기
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="engine-missing">
       <p className="small">

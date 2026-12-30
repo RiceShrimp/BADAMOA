@@ -157,6 +157,7 @@
 
 /* one thing of several to pick: a dataset, a set, a model, what to do with the labels there */
 .al-picks {
+  position: relative;
   display: grid;
   gap: 6px;
   max-height: 320px;

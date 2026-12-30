@@ -8,14 +8,16 @@
 
 ### 설치 · 켜기 · 빼기 (관리자)
 
-오토라벨 화면의 **모듈 설치**(모듈이 이미 있으면 **모듈 관리**)나 설정 → **모듈**에서 합니다.
+설치는 오토라벨의 Open-Voca 자리에서 바로 하고, 업데이트 · 끄기 · 빼기는 설정 → **모듈**에서 합니다. 모듈의 모델은 오토라벨 화면에 등록한 모델과 함께 나옵니다(`fixed`는 Closed-Voca, `text`는 Open-Voca).
 
 | 하는 일 | 되는 것 |
 |---|---|
-| **모듈 올리기** | `.moamod` 파일을 올립니다. 새 모듈은 바로 켜지고 오토라벨 화면에 탭이 생깁니다 |
+| **설치** · 파일로 | `.moamod` 파일을 올립니다. 새 모듈은 바로 켜집니다 |
+| **설치** · 주소로 | Hub가 `https` 주소에서 파일을 받아 똑같이 확인하고 설치합니다. 닫힌 곳이면 접근 키를 `Authorization: Bearer`로, 준 주소의 서버에만 보냅니다(다른 곳으로 넘어가면 보내지 않음). `Accept: application/octet-stream`을 함께 보냅니다. 이 PC나 내부망으로 가는 주소는 관리자가 확인해야 받습니다. 실패하면 아무것도 남지 않습니다 |
 | 같은 이름의 파일 올리기 | 새 버전으로 바뀝니다. 꺼 둔 모듈은 꺼진 채로 바뀝니다. 돌고 있던 실행은 시작할 때의 버전으로 끝까지 돕니다 |
-| **끄기** | 탭이 사라집니다. 돌고 있던 실행은 끝까지 돕니다 |
-| **빼기** | 모듈 파일을 지웁니다. 데이터셋에 넣은 라벨과 버전, 실행 기록은 남고, 다시 설치하면 기록이 이어집니다. 도는 작업이 있으면 뺄 수 없습니다 |
+| **업데이트** | 파일이나 보관한 주소에서 새 버전으로 바꿉니다 |
+| **끄기** | 오토라벨에서 그 모델들이 사라집니다. 돌고 있던 실행은 끝까지 돕니다 |
+| **빼기** | 모듈 파일과 보관한 주소 · 접근 키를 지웁니다. 데이터셋에 넣은 라벨과 버전, 실행 기록은 남고, 다시 설치하면 기록이 이어집니다. 도는 작업이 있으면 뺄 수 없습니다 |
 
 규격 번호(`contract`)가 이 BADAMOA가 아는 번호와 다르면 켜지지 않고 이유가 나옵니다. 쓰고 있는 모듈 위에 그런 파일을 올리면 거절하고 쓰던 버전을 그대로 둡니다.
 
@@ -109,7 +111,7 @@ describe = "python main.py module describe --config {config}"
 run = "python main.py module run --config {config}"
 
 [screen]
-entry = "web/module.html"       # 없으면 BADAMOA의 기본 화면
+entry = "web/module.html"       # 자체 화면 (없어도 됨)
 ```
 
 ### 실행
@@ -124,7 +126,7 @@ entry = "web/module.html"       # 없으면 BADAMOA의 기본 화면
 @@module {"event":"describe","contract":1,"module":{"name":"my-labeler","version":"1.0.0"},"models":[…],"settings":[…]}
 ```
 
-- `models`: `{"id","name","kind":"fixed"|"text","family","ready":bool,"classes":[{"id":0,"name":"car"}],"about","seconds":0.03|null,"gb":1}`. `text`(말로 찾는 모델)는 `classes`가 빈 목록입니다.
+- `models`: `{"id","name","kind":"fixed"|"text","family","ready":bool,"classes":[{"id":0,"name":"car"}],"about","seconds":0.03|null,"gb":1}`. `text`(말로 찾는 모델)는 `classes`가 빈 목록입니다. `gb`는 GPU 메모리입니다. 없어도 되는 필드: `needs_gpu`(CPU로 돌릴 수 없음), `download_gb`(처음 쓸 때 받는 크기. 화면에 "처음 쓸 때 받음 · N GB"로 나옴)
 - `settings`: `{"key","title","type":"choice"|"text"|"number","choices":[[값,이름]],"default","help","when":"compare"|"text"|"mixed"|""}`
 
 **run**
@@ -160,6 +162,8 @@ Hub는 결과를 한 줄씩 확인합니다. 없는 라벨 번호, 0~1 밖의 �
 실행을 멈추면 모듈과 모듈이 띄운 프로세스를 모두 끝냅니다.
 
 ### 화면
+
+오토라벨 화면은 아래의 호출로 모듈을 부르므로 모듈이 화면을 가져올 필요는 없습니다. 가져온 화면은 설정 → 모듈의 **이 모듈의 자체 화면**에서 열립니다.
 
 `screen.entry`는 정적 웹 페이지입니다. `sandbox="allow-scripts allow-forms allow-downloads"` iframe에 뜨고, 같은 출처 권한과 네트워크 요청이 없습니다(CSP). 페이지와 같은 폴더(그 아래 포함)의 html · js · css · json · 그림 · 글꼴 파일만 읽을 수 있습니다. 그림은 이 Hub의 것과 `data:` · `blob:`만 됩니다.
 

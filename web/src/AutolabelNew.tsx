@@ -252,6 +252,13 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
       .catch(() => undefined);
   }, [way, engine, there?.id, there?.installed]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // the one picked is in sight in a long list
+  const rows = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const [box, row] = [rows.current, rows.current?.querySelector<HTMLElement>(".on")];
+    if (box && row && row.offsetTop + row.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTop = row.offsetTop - 8;
+  }, [target?.id, tab, targets, infos]);
+
   // ---- what will run
   const run = models.filter((m) => labels.some((l) => picksOf(l, m).length > 0));
   const wantedNow = wantedLabels(labels, run, old, classes);
@@ -400,7 +407,7 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
         {tab === "dataset" && (targets?.datasets.length ?? 0) > 8 && (
           <input className="al-find" value={find} onChange={(e) => setFind(e.target.value)} placeholder="데이터셋 이름으로 찾기" aria-label="데이터셋 이름으로 찾기" />
         )}
-        <div className="al-picks" role="radiogroup" aria-label={tab === "dataset" ? "데이터셋" : "라벨링 묶음"}>
+        <div className="al-picks" ref={rows} role="radiogroup" aria-label={tab === "dataset" ? "데이터셋" : "라벨링 묶음"}>
           {tab === "dataset"
             ? targets?.datasets
                 .filter((d) => d.id === target?.id || d.name.toLowerCase().includes(find.trim().toLowerCase()))
@@ -647,7 +654,7 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
             <span className="muted">{problems[0]}</span>
           ) : (
             <>
-              <strong>{dataset?.name ?? set?.name}</strong> <span className="muted">이미지 {count(images)}장 · {way === "engine" ? `${run.map((m) => m.name).join(", ")} · 라벨 ${wantedNow.length}종` : "등록한 모델"}</span>
+              <strong>{dataset?.name ?? set?.name}</strong> <span className="muted">이미지 {count(images)}장 · {way === "engine" ? `${run.map((m) => m.name).join(", ")} · 라벨 ${wantedNow.length}종` : usable.filter((m) => m.id === registered).map((m) => `${m.name} v${m.version}`)[0]}</span>
             </>
           )}
         </span>

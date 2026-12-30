@@ -164,7 +164,7 @@ def _let_go(db: Session, settings: HubSettings, blobs: set[str]) -> None:
 
 
 def switch(db: Session, user: User, name: str, on: bool, via: str = "ui") -> Module:
-    """Switch a module on or off. Off: its tab and calls go; what runs already goes on to its end."""
+    """Switch a module on or off. Off: its models and calls go; what runs already goes on to its end."""
     services.require_admin(user)
     row = get(db, name)
     why = problem(row)
