@@ -307,6 +307,7 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
   const environment = way === "engine" && engine && there && !there.installed ? environmentSays(engine) : "";
 
   const problems = [
+    !projectId && "프로젝트를 고르세요.",
     !target && "데이터를 고르세요.",
     target && !way && "모델을 고르세요.",
     way === "model" && target && images === 0 && "라벨 안 한 이미지가 없습니다.",

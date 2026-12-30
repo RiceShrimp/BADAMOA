@@ -4,7 +4,6 @@
  * (``Decision``): its labels and its places to hide; null is the image as the run left it.
  */
 import type { Decision, Finding, ResultItem } from "./engine";
-import { iou } from "./foundLabels";
 
 export type MarkState = "in" | "out" | "hide"; // a label · none · a place to hide
 
@@ -26,7 +25,12 @@ export interface Mark {
 const SAME = 0.97; // overlap from which two boxes are one place
 const ROUNDED = 2e-6;
 
-const overlap = (a: number[], b: number[]) => iou([0, ...a], [0, ...b]);
+/** Intersection over union. (Written out here: this file imports nothing at run time, so node can try it alone.) */
+function overlap([ax, ay, aw, ah]: number[], [bx, by, bw, bh]: number[]): number {
+  const w = Math.min(ax + aw / 2, bx + bw / 2) - Math.max(ax - aw / 2, bx - bw / 2);
+  const h = Math.min(ay + ah / 2, by + bh / 2) - Math.max(ay - ah / 2, by - bh / 2);
+  return w > 0 && h > 0 ? (w * h) / (aw * ah + bw * bh - w * h) : 0;
+}
 const samePlace = (a: number[], b: number[]) => overlap(a, b) >= SAME;
 const equal = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) < ROUNDED);
 

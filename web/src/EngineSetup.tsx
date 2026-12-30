@@ -128,7 +128,7 @@ export function PrepareServer({ engine, onReady }: { engine: Engine; onReady: ()
     <div className="engine-missing">
       <p className="small">
         <strong>{engine.title}</strong>을(를) 설치했습니다. 쓸 서버를 한 번 준비하면 모델이 여기에 나옵니다.
-        {says && !server?.installed ? ` 그 서버에 ${says}를 받아 설치합니다. 서버마다 한 번만 하고 몇 분 걸립니다.` : ""} 모델 파일은 그 모델을 처음 돌릴 때 받습니다.
+        {says && !server?.installed ? ` 그 서버에 ${says}을 받아 설치합니다. 서버마다 한 번만 하고 몇 분 걸립니다.` : ""} 모델 파일은 그 모델을 처음 돌릴 때 받습니다.
       </p>
       <div className="engine-prepare">
         <select value={server?.id ?? ""} onChange={(e) => setPicked(e.target.value)} aria-label="준비할 서버" className={server ? "" : "unpicked"}>
