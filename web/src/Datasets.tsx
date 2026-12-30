@@ -1,5 +1,4 @@
 import { AllProjects, useInProject } from "./ProjectPicker";
-import { ReviewRecordCard } from "./ReviewRecord";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   FOLDER_HINT,
@@ -13,11 +12,11 @@ import {
 import { CameIn } from "./CameIn";
 import { ClassFilter } from "./ClassFilter";
 import { MoveDatasetDialog } from "./DatasetMove";
-import { EmbedHistory, NewEmbedding } from "./Explore";
+import { NewEmbedding } from "./Explore";
 import { FolderBrowser, LAYOUT_NAME } from "./FolderBrowser";
-import { HiddenRecord, HiddenSurvey } from "./HiddenList";
-import { InfoRecord, InfoSurvey, PutInfoDialog } from "./ImageInfo";
-import { MixNotice, MixPage, RecipeCard } from "./Mixes";
+import { HiddenSurvey } from "./HiddenList";
+import { InfoSurvey, PutInfoDialog } from "./ImageInfo";
+import { MixPage } from "./Mixes";
 import { NameFilter, type NameOption } from "./NameFilter";
 import { ImportProgress, announceImport, useImports } from "./Imports";
 import { ListDownload } from "./ListDownload";
@@ -25,11 +24,11 @@ import { ChangeSummary, DraftActions, DraftLine, DraftNotice } from "./DraftBar"
 import { CHANGE_LABEL } from "./labelDiff";
 import { ItemViewer } from "./ItemViewer";
 import { NewSetDialog } from "./Labeling";
+import { VersionAlerts, VersionInfo, VersionNumbers } from "./VersionInfo";
 import { Pager, usePaging } from "./Pager";
-import { Fingerprint, ReleaseCopies } from "./NodeCopies";
 import { ExportDialog, type ItemFilter, NewReleaseDialog, describeFilter } from "./ReleaseMaker";
 import { AddClassesDialog, NoClasses } from "./AddClasses";
-import { ClassNames, VIDEO_DEFAULTS, VideoImport, VideoRecord, type VideoSettings, useSurvey, videoProblem } from "./VideoImport";
+import { ClassNames, VIDEO_DEFAULTS, VideoImport, type VideoSettings, useSurvey, videoProblem } from "./VideoImport";
 import { ChartsTab, ClassesTab, ModelsTab, ReleasesTab, colorFor } from "./ReleaseTabs";
 import { type Job, type NodeInfo, api } from "./api";
 import {
@@ -48,8 +47,7 @@ import {
   TASK_LABEL,
   type TreeDataset,
   announceTrash,
-  bytesLabel,
-  taskLabel,
+    taskLabel,
   type PredictionRun,
   runName,
 } from "./catalogTypes";
@@ -105,6 +103,7 @@ const TABS = [
   { id: "charts", label: "통계" },
   { id: "models", label: "모델" },
   { id: "releases", label: "버전" },
+  { id: "info", label: "정보" }, // the note, 검수's record, servers, where it came from
 ];
 const VIEWS = [
   { id: "large", label: "크게" },
@@ -309,17 +308,11 @@ function ReleaseView({
             <DraftLine release={release} />
           ) : (
           <p className="muted">
-            라벨 공간 {release.label_space.name} · 클래스 {classes.length}개 · {release.created_at.slice(0, 10)} 등록
+            클래스 {classes.length}개 · {release.created_at.slice(0, 10)} 등록
             {release.base && (
               <>
                 {" "}
-                · base <a href={`#/datasets/${release.base.id}`}>{release.base.version}</a>
-              </>
-            )}
-            {release.digest && (
-              <>
-                {" "}
-                · 지문 <Fingerprint digest={release.digest} />
+                · 바탕 <a href={`#/datasets/${release.base.id}`}>{release.base.version}</a>
               </>
             )}
             {(release.same_as ?? []).length > 0 && (
@@ -336,14 +329,10 @@ function ReleaseView({
                 ))}
               </>
             )}
-            {vectors && vectors.total > 0 && (
-              <>
-                {" "}
-                ·{" "}
-                <a href={`#/explore/project/${release.project_id}`} title="이미지 탐색에서 글 · 비슷한 이미지로 찾는 데 쓰는 벡터">
-                  벡터 {vectors.done.toLocaleString()}/{vectors.total.toLocaleString()}장
-                </a>
-              </>
+            {release.note && (
+              <a className="head-note" href={`#/datasets/${release.id}/info`} title={release.note}>
+                메모: {release.note}
+              </a>
             )}
           </p>
           )}
@@ -411,69 +400,13 @@ function ReleaseView({
       <DraftNotice release={release} />
       <NoClasses release={release} onAdd={() => setAddingClasses(true)} />
       {addingClasses && <AddClassesDialog release={release} onClose={() => setAddingClasses(false)} />}
-      {release.status === "ready" && <ReviewRecordCard releaseId={release.id} />}
-      {release.status === "ready" && <EmbedHistory releaseId={release.id} fold />}
       {isDraft && fixing && fixing.edited > 0 && (
         <DraftChangesCard releaseId={release.id} edited={fixing.edited} picked={changeKind} onPick={pickChange} />
       )}
 
-      <div className="stats five">
-        <Stat icon="images" label="전체 항목" value={(stats.items ?? 0).toLocaleString()} sub={bytesLabel(stats.bytes)} />
-        {splits.map(([name, s]) => (
-          <Stat key={name} icon="database" label={SPLIT_LABEL[name] ?? name} value={s.items.toLocaleString()} sub={bytesLabel(s.bytes)} />
-        ))}
-        <Stat
-          icon="check"
-          label="라벨 있음"
-          value={(stats.states?.labelled ?? 0).toLocaleString()}
-          sub={`${unit} ${(stats.boxes ?? 0).toLocaleString()}개`}
-        />
-        <Stat
-          icon="review"
-          label="배경"
-          value={(stats.states?.background ?? 0).toLocaleString()}
-          sub={
-            (stats.no_label?.background ?? 0) > 0
-              ? `그중 ${stats.no_label?.background?.toLocaleString()}장은 라벨 파일이 없음`
-              : "라벨 없음 · 찾을 물체 없음"
-          }
-        />
-        {(stats.states?.unlabelled ?? 0) > 0 && (
-          <Stat icon="edit" label="아직 안 함" value={(stats.states?.unlabelled ?? 0).toLocaleString()} sub="라벨할 이미지 · 학습에서 빠짐" />
-        )}
-        {(stats.partial ?? 0) > 0 && (
-          <Stat icon="review" label="일부만 라벨" value={(stats.partial ?? 0).toLocaleString()} sub="일부 클래스만 라벨함 · 학습에서 빠짐" />
-        )}
-        {(stats.hidden?.items ?? 0) > 0 && (
-          <Stat
-            icon="eye"
-            label="가릴 곳 있는 이미지"
-            value={(stats.hidden?.items ?? 0).toLocaleString()}
-            sub={`${(stats.hidden?.places ?? 0).toLocaleString()}곳 · 학습할 때 회색으로 칠함`}
-          />
-        )}
-      </div>
-
       {release.status === "building" && <BuildingBar releaseId={release.id} />}
-      {release.status === "ready" && stats.came_in && (
-        <CameIn
-          key={release.id}
-          releaseId={release.id}
-          name={`${release.dataset.name}-${release.version}`}
-          onChanged={() => {
-            void refresh();
-            void refreshItems();
-          }}
-          onClasses={() => setMaking("classes")}
-          onSplit={() => setMaking("items")}
-        />
-      )}
-      {release.status === "ready" && <ReleaseCopies releaseId={release.id} />}
-      <RecipeCard release={release} />
-      {isDraft && <MixNotice release={release} />}
-      <VideoRecord stats={stats} picked={camera} onPick={setCamera} />
-      {release.status === "ready" && <HiddenRecord stats={stats} />}
-      {release.status === "ready" && <InfoRecord stats={stats} />}
+      <VersionAlerts release={release} />
+      <VersionNumbers release={release} unit={unit} />
       {puttingInfo && (
         <PutInfoDialog
           release={release}
@@ -484,13 +417,6 @@ function ReleaseView({
           }}
         />
       )}
-      {release.note && (
-        <details className="card fold">
-          <summary>메모</summary>
-          <p className="note">{release.note}</p>
-        </details>
-      )}
-
       <nav className="tabs" aria-label="버전 보기">
         {TABS.map((t) => (
           <a key={t.id} href={`#/datasets/${release.id}/${t.id}`} className={tab === t.id ? "active" : ""}>
@@ -510,6 +436,25 @@ function ReleaseView({
       {tab === "releases" && <ReleasesTab release={release} onCompare={setCompareWith} />}
       {tab === "releases" && compareWith && (
         <CompareCard releaseId={releaseId} otherId={compareWith} onClose={() => setCompareWith("")} />
+      )}
+
+      {tab === "info" && (
+        <VersionInfo
+          release={release}
+          unit={unit}
+          vectors={vectors}
+          picked={camera}
+          onCamera={(names) => {
+            setCamera(names);
+            window.location.hash = `#/datasets/${release.id}/images`; // the images of that video
+          }}
+          onChanged={() => {
+            void refresh();
+            void refreshItems();
+          }}
+          onClasses={() => setMaking("classes")}
+          onSplit={() => setMaking("items")}
+        />
       )}
 
       {tab === "images" && (
@@ -870,11 +815,20 @@ function DraftChangesCard({
   onPick: (kind: ChangeFilter) => void;
 }) {
   const { data: changes } = usePolling(() => api<DraftChanges>(`/releases/${releaseId}/changes`), 30000, [releaseId, edited]);
+  const [open, setOpen] = useState(false); // which class became which, states, who: one press away
   if (!changes) return null;
+  const more = changes.class_changes.length + changes.states.length + changes.editors.length + (changes.modules?.length ?? 0) > 0;
   return (
-    <div className="card draft-changes">
-      <div className="eyebrow">바뀐 내용 · {changes.base?.version ?? "바탕"}과 비교 · 이미지 {changes.images.toLocaleString()}장</div>
+    <div className={`card draft-changes ${open ? "open" : ""}`}>
+      <span className="small">
+        <strong>바뀐 것</strong> <span className="muted">{changes.base?.version ?? "바탕"}과 비교 · 이미지 {changes.images.toLocaleString()}장</span>
+      </span>
       <ChangeSummary changes={changes} picked={picked} onPick={onPick} />
+      {more && (
+        <button type="button" className="link small" onClick={() => setOpen(!open)} aria-expanded={open}>
+          {open ? "접기" : "자세히"}
+        </button>
+      )}
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api } from "./api";
 import { bytesLabel } from "./catalogTypes";
 import "./copies.css";
-import { Badge, timeAgo, usePolling } from "./ui";
+import { Badge, copyText, timeAgo, usePolling } from "./ui";
 
 /** A copy of a version's images that a server received to train on it (the Hub's record of it). */
 export interface Copy {
@@ -73,7 +73,8 @@ function amount(c: Copy): string {
 export function Fingerprint({ digest }: { digest: string }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
-    void navigator.clipboard?.writeText(digest).then(() => {
+    void copyText(digest).then((done) => {
+      if (!done) return;
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
     });

@@ -35,6 +35,8 @@ export function InfoProblems({ said }: { said: InfoListed | null | undefined }) 
   );
 }
 
+export const infoProblems = (stats: ReleaseStats): boolean => problems(stats.info_list).length > 0;
+
 /** On a version imported from a folder: what its list of cameras, sites … gave. */
 export function InfoRecord({ stats }: { stats: ReleaseStats }) {
   const said = stats.info_list;

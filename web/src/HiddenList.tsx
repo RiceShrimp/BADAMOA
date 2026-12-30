@@ -37,6 +37,8 @@ export function HiddenProblems({ said }: { said: HiddenListed | null | undefined
   );
 }
 
+export const hiddenProblems = (stats: ReleaseStats): boolean => Boolean(stats.hidden_list && problems(stats.hidden_list).length);
+
 /** On a version imported from a folder: what its list of places to hide gave. */
 export function HiddenRecord({ stats }: { stats: ReleaseStats }) {
   const said = stats.hidden_list;
