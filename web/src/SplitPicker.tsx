@@ -238,7 +238,7 @@ export function SplitPicker({
               <span className="split-send">
                 {[...SPLITS].map((name) => (
                   <button key={name} type="button" className="small" onClick={() => send([...ticked], name)}>
-                    {name}로
+                    {name === "train" ? "train으로" : `${name}로`}
                   </button>
                 ))}
               </span>

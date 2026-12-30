@@ -409,3 +409,23 @@ def test_a_folder_that_says_no_split_does_not_undo_one(client, admin):
         return {i["file_name"]: i["split"] for i in page}
 
     assert sides(v3) == {**sides(v2["release_id"]), "1.jpg": "val", "11.jpg": ""}  # the folder's own word goes first
+
+
+def test_moved_to_another_project_the_changed_images_are_still_the_right_ones(hub, tmp_path):  # noqa: F811
+    root = make_yolo(tmp_path / "ds")
+    here = hub.post("/api/projects", json={"name": "여기"}).json()["id"]
+    there = hub.post("/api/projects", json={"name": "저기"}).json()["id"]
+    v1 = _import(hub, here, root, "v1")
+    _wait_import(hub, _start_import(hub, here, root, "v1", dataset="same images"))  # so they are copied, not moved
+    first = hub.get(f"/api/releases/{v1}/items").json()["items"][0]
+    draft = _fix(hub, v1, first["id"], [[0, 0.9, 0.9, 0.05, 0.05]])
+    v2 = hub.post(f"/api/releases/{draft}/confirm", json={"version": "v2"}).json()["release_id"]
+
+    def changed():
+        return [i["file_name"] for i in hub.get(f"/api/releases/{v2}/items", params={"versus": v1}).json()["items"]]
+
+    assert changed() == [first["file_name"]]
+    dataset = hub.get(f"/api/releases/{v1}").json()["dataset"]["id"]
+    moved = hub.post(f"/api/datasets/{dataset}/move", json={"project_id": there})
+    assert moved.status_code == 200 and moved.json()["copied"] == 8, moved.text
+    assert changed() == [first["file_name"]]
