@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { fitAxis } from "./axis";
 
 export interface EpochSeries {
   key: string;
@@ -13,18 +14,45 @@ const W = 420;
 const H = 170;
 const PAD = { top: 10, right: 10, bottom: 22, left: 38 };
 
-function niceMax(value: number): number {
-  if (value <= 0) return 1;
-  const power = 10 ** Math.floor(Math.log10(value));
-  for (const m of [1, 2, 2.5, 5, 10]) if (value <= m * power) return m * power;
-  return 10 * power;
+const ZERO_KEY = "badamoa.chartFromZero";
+const ZERO_EVENT = "badamoa:chart-from-zero"; // the other charts of the page follow at once
+
+function fromZeroKept(): boolean {
+  try {
+    return localStorage.getItem(ZERO_KEY) === "1";
+  } catch {
+    return false;
+  }
 }
 
-function tick(value: number): string {
-  if (value === 0) return "0";
-  const size = Math.abs(value);
-  if (size < 0.01) return value.toExponential(0); // learning rates and the like
-  return size >= 10 ? value.toFixed(0) : size >= 1 ? value.toFixed(1) : value.toFixed(2);
+/** Whether the curves' axes begin at 0 (remembered in this browser, one choice for every chart). */
+function useFromZero(): [boolean, (on: boolean) => void] {
+  const [on, setOn] = useState(fromZeroKept);
+  useEffect(() => {
+    const follow = (e: Event) => setOn((e as CustomEvent<boolean>).detail);
+    window.addEventListener(ZERO_EVENT, follow);
+    return () => window.removeEventListener(ZERO_EVENT, follow);
+  }, []);
+  const choose = (next: boolean) => {
+    try {
+      localStorage.setItem(ZERO_KEY, next ? "1" : "0");
+    } catch {
+      /* not remembered across reloads */
+    }
+    window.dispatchEvent(new CustomEvent(ZERO_EVENT, { detail: next }));
+  };
+  return [on, choose];
+}
+
+/** The switch over a group of ``EpochChart``s. */
+export function FromZero() {
+  const [on, setOn] = useFromZero();
+  return (
+    <label className="check small from-zero" title="끄면 축을 값이 있는 범위에 맞춰 작은 차이가 보입니다">
+      <input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} />
+      0부터 보기
+    </label>
+  );
 }
 
 /** A value in a legend or tooltip: three decimals, or scientific notation when that would show only zeros. */
@@ -33,14 +61,20 @@ function shown(value: number | null | undefined): string {
   return value !== 0 && Math.abs(value) < 0.001 ? value.toExponential(2) : value.toFixed(3);
 }
 
-/** A small line chart over epochs. Several of these side by side compare runs metric by metric. */
+/**
+ * A small line chart over epochs. Several of these side by side compare runs metric by metric. The axis fits the values
+ * shown, so close runs come apart; "0부터 보기" (``FromZero``) begins it at 0.
+ */
 export function EpochChart({ title, series, legend = false }: { title: string; series: EpochSeries[]; legend?: boolean }) {
   const [hover, setHover] = useState<number | null>(null);
   const lastStep = Math.max(1, ...series.flatMap((s) => s.steps));
   const numbers = series.flatMap((s) => s.values.filter((v): v is number => v != null));
-  const top = niceMax(Math.max(0, ...numbers));
-  const x = (step: number) => PAD.left + (lastStep === 1 ? 0.5 : (step - 1) / (lastStep - 1)) * (W - PAD.left - PAD.right);
-  const y = (v: number) => PAD.top + (1 - Math.min(v, top) / top) * (H - PAD.top - PAD.bottom);
+  const [fromZero] = useFromZero();
+  const axis = fitAxis(numbers, fromZero);
+  const written = axis.ticks.map(axis.text);
+  const left = Math.max(PAD.left, 12 + 6 * Math.max(...written.map((t) => t.length))); // room for "0.6421"
+  const x = (step: number) => left + (lastStep === 1 ? 0.5 : (step - 1) / (lastStep - 1)) * (W - left - PAD.right);
+  const y = (v: number) => PAD.top + (1 - (v - axis.lo) / (axis.hi - axis.lo)) * (H - PAD.top - PAD.bottom);
   const at = (s: EpochSeries, step: number) => {
     const i = s.steps.indexOf(step);
     return i < 0 ? null : s.values[i];
@@ -48,7 +82,7 @@ export function EpochChart({ title, series, legend = false }: { title: string; s
 
   const onMove = (e: React.MouseEvent<SVGSVGElement>) => {
     const box = e.currentTarget.getBoundingClientRect();
-    const ratio = (((e.clientX - box.left) / box.width) * W - PAD.left) / (W - PAD.left - PAD.right);
+    const ratio = (((e.clientX - box.left) / box.width) * W - left) / (W - left - PAD.right);
     setHover(Math.min(lastStep, Math.max(1, Math.round(1 + ratio * (lastStep - 1)))));
   };
 
@@ -76,11 +110,12 @@ export function EpochChart({ title, series, legend = false }: { title: string; s
       ) : (
         <div className="chart-plot">
           <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${title} 그래프`} onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
-            {[0, 0.5, 1].map((f) => (
-              <g key={f}>
-                <line className="grid-line" x1={PAD.left} x2={W - PAD.right} y1={y(f * top)} y2={y(f * top)} />
-                <text className="axis-text" x={PAD.left - 6} y={y(f * top) + 3.5} textAnchor="end">
-                  {tick(f * top)}
+            {axis.ticks.map((v, i) => (
+              <g key={v}>
+                {/* the bottom line is dashed where it is not 0: the axis goes on below it */}
+                <line className={`grid-line${i === 0 && v !== 0 ? " cut" : ""}`} x1={left} x2={W - PAD.right} y1={y(v)} y2={y(v)} />
+                <text className="axis-text" x={left - 6} y={y(v) + 3.5} textAnchor="end">
+                  {written[i]}
                 </text>
               </g>
             ))}

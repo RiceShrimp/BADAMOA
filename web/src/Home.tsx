@@ -1,17 +1,19 @@
 import { LayoutSwitch, layoutClass, useCardLayout } from "./CardLayout";
-import { type ApiTokenInfo, type Job, type NodeInfo, type User, api } from "./api";
+import { type ApiTokenInfo, type JobPage, type NodeInfo, type User, api } from "./api";
 import { bytesLabel } from "./catalogTypes";
 import { METRIC_NAME, ProjectCard, type ProjectCardInfo } from "./DataBoard";
 import { Badge, Icon, STATUS_LABEL, Stat, VIA_LABEL, duration, gb, timeAgo, usePolling } from "./ui";
 
+/** A line of 최근 활동: a sentence for what was done, what to, and how often in a row. */
 interface Activity {
   id: number;
   ts: string;
   username: string | null;
   via: string;
-  action: string;
-  target: string;
-  detail: Record<string, unknown>;
+  text: string;
+  object: string;
+  others: number;
+  count: number;
 }
 
 interface HomeInfo {
@@ -36,70 +38,20 @@ interface StorageInfo {
   disk: number;
 }
 
-const ACTION_LABEL: Record<string, string> = {
-  "setup.admin_created": "관리자 계정을 만들었습니다",
-  "user.create": "사용자를 추가했습니다",
-  "user.update": "사용자 계정을 바꿨습니다",
-  "user.password": "비밀번호를 바꿨습니다",
-  "gpu.busy": "GPU 배정 기준을 바꿨습니다",
-  "token.create": "에이전트 토큰을 발급했습니다",
-  "node.join_token": "노드 추가 명령을 만들었습니다",
-  "node.register": "노드가 등록되었습니다",
-  "node.update": "노드 설정을 바꿨습니다",
-  "node.delete": "노드를 제거했습니다",
-  "job.create": "작업을 실행했습니다",
-  "job.cancel": "작업을 취소했습니다",
-  "project.create": "프로젝트를 만들었습니다",
-  "project.update": "프로젝트를 바꿨습니다",
-  "project.settings": "프로젝트 설정을 바꿨습니다",
-  "project.delete": "프로젝트를 휴지통으로 옮겼습니다",
-  "folder.create": "폴더를 만들었습니다",
-  "folder.rename": "폴더 이름을 바꿨습니다",
-  "folder.delete": "폴더를 지웠습니다",
-  "project.restore": "프로젝트를 되살렸습니다",
-  "items.names": "파일 이름에서 사이트 · 카메라를 채웠습니다",
-  "release.create": "버전을 만들었습니다",
-  "release.delete": "버전을 휴지통으로 옮겼습니다",
-  "dataset.delete": "데이터셋을 휴지통으로 옮겼습니다",
-  "release.restore": "버전을 되살렸습니다",
-  "release.export": "버전을 내려받았습니다",
-  "run.update": "학습 정보를 바꿨습니다",
-  "run.delete": "학습을 휴지통으로 옮겼습니다",
-  "run.restore": "학습을 되살렸습니다",
-  "model.create": "모델을 등록했습니다",
-  "model.update": "모델을 바꿨습니다",
-  "model.delete": "모델을 휴지통으로 옮겼습니다",
-  "model.restore": "모델을 되살렸습니다",
-  "sweep.create": "하이퍼파라미터 탐색을 시작했습니다",
-  "sweep.stop": "탐색을 멈췄습니다",
-  "environment.save": "실행 환경을 저장했습니다",
-  "environment.prepare": "실행 환경을 미리 준비했습니다",
-  "environment.delete": "실행 환경을 지웠습니다",
-  "template.register": "학습 템플릿을 등록했습니다",
-  "template.delete": "모델 종류를 휴지통으로 옮겼습니다",
-  "template.restore": "모델 종류를 되살렸습니다",
-  "storage.cleanup": "저장 공간을 정리했습니다",
-  "trash.empty": "휴지통을 비웠습니다",
-  "storage.policy": "보관 기간을 바꿨습니다",
-};
-
 const n = (value?: number) => (value ?? 0).toLocaleString();
 
 export function Home({ user, nodes }: { user: User; nodes: NodeInfo[] | null }) {
   const { data: home } = usePolling(() => api<HomeInfo>("/home"), 15000);
   const [layout, setLayout] = useCardLayout("home");
   const { data: storage } = usePolling(() => api<StorageInfo>("/storage"), 60000);
-  const { data: jobs } = usePolling(() => api<Job[]>("/jobs?limit=50"), 5000);
+  const { data: jobs } = usePolling(() => api<JobPage>("/jobs/page?page_size=5"), 5000);
   const { data: tokens } = usePolling(() => api<ApiTokenInfo[]>("/tokens"), 30000);
-  const { data: activity } = usePolling(() => api<Activity[]>("/activity?limit=8"), 8000);
+  const { data: activity } = usePolling(() => api<Activity[]>("/activity/feed?limit=8"), 8000);
 
   const totals = home?.totals;
   const online = nodes?.filter((node) => node.status === "online") ?? [];
   const gpus = online.flatMap((node) => node.info.gpus);
   const vram = gpus.reduce((sum, g) => sum + (g.memory_total_mb ?? 0), 0);
-  const running = jobs?.filter((j) => j.status === "running").length ?? 0;
-  const queued = jobs?.filter((j) => j.status === "queued").length ?? 0;
-  const failed = jobs?.filter((j) => j.status === "failed").length ?? 0;
 
   // Shown until everything is done, then out of the way.
   const steps = [
@@ -256,10 +208,14 @@ export function Home({ user, nodes }: { user: User; nodes: NodeInfo[] | null }) 
                 <span className="feed-dot" />
                 <div>
                   <div>
-                    <strong>{a.username ?? "시스템"}</strong> · {ACTION_LABEL[a.action] ?? a.action}
-                    {typeof a.detail.type === "string" && <span className="mono muted"> {a.detail.type}</span>}
-                    {typeof a.detail.name === "string" && <span className="muted"> {a.detail.name}</span>}
-                    {typeof a.detail.version === "string" && <span className="muted"> {a.detail.version}</span>}
+                    <strong>{a.username ?? "시스템"}</strong> · {a.text}
+                    {a.object && <span className="muted"> {a.object}</span>}
+                    {a.others > 0 && <span className="muted"> 외 {a.others}개</span>}
+                    {a.count > 1 && (
+                      <span className="tag" title={`같은 일을 이어서 ${a.count}번 했습니다`}>
+                        {a.count.toLocaleString()}번
+                      </span>
+                    )}
                   </div>
                   <div className="muted small">
                     {timeAgo(a.ts)} · {VIA_LABEL[a.via] ?? a.via}
@@ -275,7 +231,7 @@ export function Home({ user, nodes }: { user: User; nodes: NodeInfo[] | null }) 
         <div className="card-head">
           <h3>최근 작업</h3>
           <span className="muted small">
-            실행 중 {running} · 대기 {queued} · 실패 {failed}
+            실행 중 {n(jobs?.all.running)} · 대기 {n(jobs?.all.queued)} · 실패 {n(jobs?.all.failed)}
           </span>
           <a className="link" href="#/jobs">
             전체 보기 <Icon name="arrow" size={14} />
@@ -283,15 +239,16 @@ export function Home({ user, nodes }: { user: User; nodes: NodeInfo[] | null }) 
         </div>
         <table>
           <tbody>
-            {jobs?.length === 0 && (
+            {jobs?.jobs.length === 0 && (
               <tr>
                 <td className="empty">아직 실행한 작업이 없습니다.</td>
               </tr>
             )}
-            {jobs?.slice(0, 5).map((job) => (
+            {jobs?.jobs.map((job) => (
               <tr key={job.id}>
-                <td>
-                  <strong>{job.title}</strong> <span className="mono muted small">{job.type}</span>
+                <td className="job-cell">
+                  <strong>{job.label ?? job.title}</strong>
+                  {job.subject && <span title={job.subject}> · {job.subject}</span>}
                 </td>
                 <td>
                   <Badge kind={job.status}>{STATUS_LABEL[job.status]}</Badge>

@@ -35,6 +35,9 @@
 .runs-legend {
   margin-bottom: 10px;
 }
+.runs-legend .from-zero {
+  margin-left: auto;
+}
 .runs-legend a {
   text-decoration: none;
 }
@@ -307,6 +310,27 @@ a.lineage-step[href]:hover {
 table.runs td.num,
 table.runs td.right {
   white-space: nowrap;
+}
+/* names and times stay on one line: a long one is cut and whole on hover, and the run's own cell gives way first */
+table.runs td.one-line {
+  max-width: 230px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+table.runs td.run-cell {
+  min-width: 220px;
+  overflow-wrap: anywhere;
+}
+.run-model {
+  display: inline-flex;
+  max-width: 100%;
+  gap: 0.35em;
+  white-space: nowrap;
+}
+.run-model span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* progress in plain words: 대기 → 데이터 준비 → 환경 준비 → 학습 → 모델 등록 */
@@ -798,6 +822,8 @@ th.sortable:hover {
 }
 .charts-tools {
   display: flex;
+  align-items: center;
+  gap: 14px;
   justify-content: flex-end;
   margin: -4px 0 6px;
 }

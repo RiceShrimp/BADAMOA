@@ -329,7 +329,7 @@ function ProjectReviewCard({ group }: { group: ReviewProject }) {
         <Collage shots={datasets[0].collage} colorOf={classColor} />
         <div className="data-card-body">
           <div className="data-card-title">
-            <span className="with-grip"><SortHandle /><strong>{project.name}</strong></span>
+            <span className="with-grip"><SortHandle /><strong title={project.name}>{project.name}</strong></span>
           </div>
           <div className="muted small">
             데이터셋 {datasets.length} · 이미지 {images.toLocaleString()}
@@ -416,7 +416,7 @@ function DatasetReviewCard({ card: c }: { card: ReviewCard }) {
       <Collage shots={c.collage} colorOf={classColor} title={c.flagged_shots ? "검사에 걸린 이미지" : undefined} />
       <div className="data-card-body">
         <div className="data-card-title">
-          <span className="with-grip"><SortHandle /><strong>{c.dataset.name}</strong></span>
+          <span className="with-grip"><SortHandle /><strong title={c.dataset.name}>{c.dataset.name}</strong></span>
           {c.release.draft && <span className="tag accent">작업 중</span>}
         </div>
         <div className="muted small">

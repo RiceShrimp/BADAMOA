@@ -265,7 +265,7 @@ export function TrainingBoard() {
                   <a className="data-card-link" href={`#/training/project/${c.project.id}`} onClick={() => rememberProject(c.project.id)}>
                     <div className="data-card-body">
                       <div className="data-card-title">
-                        <span className="with-grip"><SortHandle /><strong>{c.project.name}</strong></span>
+                        <span className="with-grip"><SortHandle /><strong title={c.project.name}>{c.project.name}</strong></span>
                         {c.running + c.queued > 0 && (
                           <Badge kind="running">{c.running ? `실행 중 ${c.running}` : `대기 ${c.queued}`}</Badge>
                         )}
@@ -388,7 +388,7 @@ export function ModelsBoard() {
                 <a className="data-card-link" href={`#/models/project/${c.project.id}`} onClick={() => rememberProject(c.project.id)}>
                   <div className="data-card-body">
                     <div className="data-card-title">
-                      <span className="with-grip"><SortHandle /><strong>{c.project.name}</strong></span>
+                      <span className="with-grip"><SortHandle /><strong title={c.project.name}>{c.project.name}</strong></span>
                     </div>
                     {c.project.tasks.length > 0 && (
                       <div className="task-tags">

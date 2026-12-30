@@ -835,7 +835,7 @@ function describe(s: Draft, steps: Draft[], index: number, data: ComposeData): s
     case "label": {
       if (setMaker(steps, index) === "autolabel") return "오토라벨 묶음을 사람이 끝낼 때까지 기다림";
       const parts = c.divide === "one" ? "한 사람에게 모두" : `일감 하나에 ${Number(c.part_size ?? 50)}장`;
-      return `${parts}${c.review ? " · 검수하기" : ""} · 사람이 끝낼 때까지 기다림`;
+      return `${parts}${c.review ? " · 확인하기" : ""} · 사람이 끝낼 때까지 기다림`;
     }
     case "mix":
       return `재료의 최신 버전에서 같은 규칙으로 ${version}`;
@@ -1215,7 +1215,7 @@ function StepEditor({
                 disabled={!accepting}
                 onChange={(e) => set({ accept: Number(e.target.value) || 0.8 })}
               />
-              <span className="muted small">예측이 모두 이 확신도 이상인 이미지는 바로 저장해 {c.review ? "검수로" : "완료로"} 보냅니다</span>
+              <span className="muted small">예측이 모두 이 확신도 이상인 이미지는 바로 저장해 {c.review ? "확인으로" : "완료로"} 보냅니다</span>
             </label>
           </div>
         </>
@@ -1226,7 +1226,7 @@ function StepEditor({
       const fromAutolabel = setMaker(steps, index) === "autolabel";
       fields = fromAutolabel ? (
         <p className="muted small">
-          앞의 오토라벨이 만든 묶음을 사람이 끝낼 때까지 기다립니다. 묶음 이름 · 일감 · 검수하기는 오토라벨 단계에서 정합니다.
+          앞의 오토라벨이 만든 묶음을 사람이 끝낼 때까지 기다립니다. 묶음 이름 · 일감 · 확인하기는 오토라벨 단계에서 정합니다.
         </p>
       ) : (
         <>
@@ -1509,7 +1509,7 @@ function SetFields({
       </div>
       <div className="pl-check">
         <input id={`rv-${id}`} type="checkbox" checked={!!c.review} onChange={(e) => set({ review: e.target.checked })} />
-        <label htmlFor={`rv-${id}`}>검수하기 (승인 · 돌려보내기)</label>
+        <label htmlFor={`rv-${id}`}>다른 사람이 확인하기 (승인 · 돌려보내기)</label>
         <span className="pl-hint">맡길 사람은 묶음이 생긴 뒤 라벨링 보드에서 정합니다</span>
       </div>
     </>

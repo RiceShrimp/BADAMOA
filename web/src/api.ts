@@ -253,6 +253,25 @@ export interface Job {
   gpus_requested: number;
   gpu_indices: number[];
   wait_reason?: string | null;
+  // what it is, from the Hub's lists and a job by itself (not from what a job's start answers)
+  kind?: string; // a group of the 작업 filter: train · eval · import …
+  label?: string; // 평가
+  subject?: string; // 모델 v3 · 데이터셋 v2
+  project?: string;
+}
+
+/** What a job is, in one line: "평가 · 모델 v3 · 데이터셋 v2". */
+export const jobName = (job: Job): string => [job.label ?? job.title, job.subject].filter(Boolean).join(" · ");
+
+/** A page of every job there is (`/jobs/page`); the rows leave out `params` and `result`. */
+export interface JobPage {
+  total: number;
+  page: number;
+  page_size: number;
+  statuses: Record<Job["status"], number>; // of the kind picked
+  kinds: { kind: string; label: string; jobs: number }[]; // of the state picked
+  all: Record<Job["status"], number>;
+  jobs: Job[];
 }
 
 export interface JobType {

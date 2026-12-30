@@ -695,6 +695,13 @@ td.empty {
   gap: 10px;
   padding: 7px 0;
 }
+.feed li > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.feed .tag {
+  margin-left: 6px;
+}
 .feed-dot {
   flex: none;
   width: 7px;
@@ -895,6 +902,22 @@ td.empty {
 .chip span {
   font: 600 11px/1 var(--mono);
   color: var(--muted);
+}
+/* 작업: the states, and which kind of job */
+.job-filters {
+  align-items: center;
+  scroll-margin-top: 72px;
+}
+.job-filters .chips {
+  margin-bottom: 0;
+}
+.job-filters select {
+  width: auto;
+  margin: 0;
+}
+td.job-cell {
+  min-width: 240px;
+  overflow-wrap: anywhere;
 }
 .chip.active {
   background: var(--primary-bg);
@@ -1172,6 +1195,10 @@ details summary {
 .grid-line {
   stroke: var(--border);
   stroke-width: 1;
+}
+.grid-line.cut {
+  stroke: var(--border-strong);
+  stroke-dasharray: 3 3;
 }
 .axis-text {
   fill: var(--muted);

@@ -904,7 +904,7 @@ export function ProjectCard({
         <Collage shots={card.collage} colorOf={classColor} />
         <div className="data-card-body">
           <div className="data-card-title">
-            <span className="with-grip"><SortHandle /><strong>{card.name}</strong></span>
+            <span className="with-grip"><SortHandle /><strong title={card.name}>{card.name}</strong></span>
           </div>
           {card.tasks.length > 0 && (
             <div className="task-tags">
@@ -1286,7 +1286,7 @@ export function ProjectPage({ projectId, onImport, isAdmin }: { projectId: strin
                 </div>
                 <div className="data-card-body">
                   <div className="data-card-title">
-                    <strong>{i.dataset}</strong>
+                    <strong title={i.dataset}>{i.dataset}</strong>
                     <span className="tag">{i.version}</span>
                   </div>
                   <div className="muted small">
@@ -1304,7 +1304,7 @@ export function ProjectPage({ projectId, onImport, isAdmin }: { projectId: strin
                 <Collage shots={d.collage} colorOf={colorOf(d)} more={d.items} />
                 <div className="data-card-body">
                   <div className="data-card-title">
-                    <span className="with-grip"><SortHandle /><strong>{d.name}</strong></span>
+                    <span className="with-grip"><SortHandle /><strong title={d.name}>{d.name}</strong></span>
                     <span className="title-tags">
                       <span className="tag task-tag" title={TASK_HINT_TEXT(d.task)}>
                         {taskLabel(d.task)}

@@ -24,8 +24,8 @@ import { Icon, Modal, Stat, timeAgo, usePolling } from "./ui";
 const COLUMNS: { id: SetColumn; label: string; hint: string }[] = [
   { id: "unassigned", label: "미배정", hint: "아직 맡은 사람이 없는 일감" },
   { id: "labeling", label: "라벨링", hint: "라벨링하는 중이거나 돌려받은 이미지가 있는 일감" },
-  { id: "review", label: "검수", hint: "다 라벨링해서 검수를 기다리는 일감" },
-  { id: "done", label: "완료", hint: "모두 승인된(검수 없으면 모두 라벨링된) 일감" },
+  { id: "review", label: "확인", hint: "다 라벨링해서 다른 사람의 확인을 기다리는 일감" },
+  { id: "done", label: "완료", hint: "모두 승인된(확인 없으면 모두 라벨링된) 일감" },
 ];
 const STATE_ORDER: SetState[] = ["approved", "labelled", "rejected", "todo"];
 
@@ -111,13 +111,13 @@ function SetGroupCards({ group: g, layout }: { group: SetGroup; layout: string }
                 <Collage shots={s.collage} colorOf={classColor} more={s.items} />
                 <div className="data-card-body">
                   <div className="data-card-title">
-                    <span className="with-grip"><SortHandle /><strong>{s.name}</strong></span>
+                    <span className="with-grip"><SortHandle /><strong title={s.name}>{s.name}</strong></span>
                     {s.mine > 0 && <span className="tag accent">내 일감 {s.mine}</span>}
                     {["queued", "running"].includes(s.autolabel?.status ?? "") && <span className="tag">오토라벨 중</span>}
                   </div>
                   <div className="muted small">
                     {s.dataset?.name} {s.release?.version} · 이미지 {s.items.toLocaleString()} · 일감 {s.parts}
-                    {s.review ? " · 검수함" : " · 검수 없음"}
+                    {s.review ? " · 확인 있음" : " · 확인 없음"}
                   </div>
                   <Progress states={s.states} size={s.items} />
                   <StateCounts states={s.states} />
@@ -154,7 +154,7 @@ function LabelingBoard() {
         <div>
           <h1>라벨링</h1>
           <p className="muted">
-            이미지를 일감으로 나눠 사람에게 맡기고, 라벨링 → 검수 → 완료로 따라갑니다. 라벨은 데이터셋의 작업 중에 모였다가 "버전으로
+            이미지를 일감으로 나눠 사람에게 맡기고, 라벨링 → 확인 → 완료로 따라갑니다. 라벨은 데이터셋의 작업 중에 모였다가 "버전으로
             확정"하면 새 버전이 됩니다.
           </p>
         </div>
@@ -162,8 +162,8 @@ function LabelingBoard() {
       <div className="stats five">
         <Stat icon="edit" label="라벨링 묶음" value={t?.sets ?? "–"} sub={`이미지 ${(t?.items ?? 0).toLocaleString()}장`} />
         <Stat icon="images" label="할 일" value={(t?.todo ?? 0).toLocaleString()} sub="라벨링할 · 돌려받은 이미지" />
-        <Stat icon="review" label="검수 대기" value={(t?.review ?? 0).toLocaleString()} sub="라벨링이 끝나 검수를 기다림" />
-        <Stat icon="check" label="완료" value={(t?.done ?? 0).toLocaleString()} sub="승인(검수 없으면 라벨함)" />
+        <Stat icon="review" label="확인 대기" value={(t?.review ?? 0).toLocaleString()} sub="라벨링이 끝나 확인을 기다림" />
+        <Stat icon="check" label="완료" value={(t?.done ?? 0).toLocaleString()} sub="승인(확인 없으면 라벨함)" />
         <Stat icon="activity" label="내 일감" value={board?.mine.length ?? "–"} sub={board ? `${board.me.name}에게 맡겨진 일감` : " "} />
       </div>
 
@@ -172,7 +172,7 @@ function LabelingBoard() {
           내 일감 <span className="muted">{board?.mine.length ?? ""}</span>
         </h2>
         {board && board.mine.length === 0 && (
-          <p className="muted small">맡겨진 일감이 없습니다. 라벨링 묶음의 보드에서 일감마다 라벨링할 사람과 검수할 사람을 정합니다.</p>
+          <p className="muted small">맡겨진 일감이 없습니다. 라벨링 묶음의 보드에서 일감마다 라벨링할 사람과 확인할 사람을 정합니다.</p>
         )}
         <div className={`card-grid my-parts${layout}`}>
           {board?.mine.map((m) => (
@@ -185,7 +185,7 @@ function LabelingBoard() {
               </div>
               <div className="muted small">
                 {m.project.name}
-                {m.dataset ? ` · ${m.dataset.name}` : ""} · {m.roles.map((r) => (r === "label" ? "라벨링" : "검수")).join(" · ")}
+                {m.dataset ? ` · ${m.dataset.name}` : ""} · {m.roles.map((r) => (r === "label" ? "라벨링" : "확인")).join(" · ")}
               </div>
               <Progress states={m.states} size={m.size} />
               <StateCounts states={m.states} />
@@ -197,11 +197,11 @@ function LabelingBoard() {
                 )}
                 {m.to_review > 0 && (
                   <a className={`btn small ${m.to_label ? "" : "primary"}`} href={`#/labeling/${m.set.id}/review-${m.part}`}>
-                    <Icon name="review" size={12} /> 검수 · {m.to_review}장
+                    <Icon name="review" size={12} /> 확인 · {m.to_review}장
                   </a>
                 )}
                 {!m.to_label && !m.to_review && (
-                  <span className="muted small">{m.roles.includes("review") ? "라벨링이 끝나기를 기다리는 중" : "검수를 기다리는 중"}</span>
+                  <span className="muted small">{m.roles.includes("review") ? "라벨링이 끝나기를 기다리는 중" : "확인을 기다리는 중"}</span>
                 )}
               </div>
             </div>
@@ -290,11 +290,11 @@ function SetBoard({ id, arg }: { id: string; arg?: string }) {
     }
   };
   const person = (value: { id: string } | null, field: "assignee" | "reviewer", part: number) => (
-    <select value={value?.id ?? ""} onChange={(e) => void assign(part, field, e.target.value)} aria-label={field === "assignee" ? "라벨링할 사람" : "검수할 사람"}>
-      <option value="">{field === "assignee" ? "라벨링: 없음" : "검수: 없음"}</option>
+    <select value={value?.id ?? ""} onChange={(e) => void assign(part, field, e.target.value)} aria-label={field === "assignee" ? "라벨링할 사람" : "확인할 사람"}>
+      <option value="">{field === "assignee" ? "라벨링: 없음" : "확인: 없음"}</option>
       {set.people.map((p) => (
         <option key={p.id} value={p.id}>
-          {field === "assignee" ? "라벨링" : "검수"}: {p.name}
+          {field === "assignee" ? "라벨링" : "확인"}: {p.name}
           {p.id === set.me ? " (나)" : ""}
         </option>
       ))}
@@ -311,7 +311,7 @@ function SetBoard({ id, arg }: { id: string; arg?: string }) {
         <div>
           <h1 className="with-badge">
             {set.name}
-            <span className="tag">{set.review ? "검수함" : "검수 없음"}</span>
+            <span className="tag">{set.review ? "확인 있음" : "확인 없음"}</span>
           </h1>
           <p className="muted">
             {set.dataset?.name}{" "}
@@ -394,7 +394,7 @@ function SetBoard({ id, arg }: { id: string; arg?: string }) {
                     )}
                     {openId && set.review && p.next_review != null && (
                       <button className={c.id === "review" ? "primary small" : "small"} onClick={() => setOpen({ part: p, mode: "review" })}>
-                        <Icon name="review" size={12} /> 검수
+                        <Icon name="review" size={12} /> 확인
                       </button>
                     )}
                     {openId && c.id === "done" && (
@@ -508,7 +508,7 @@ export function NewSetDialog({
             />
           </label>
           <label className="check" style={{ alignSelf: "end" }}>
-            <input type="checkbox" checked={review} onChange={(e) => setReview(e.target.checked)} /> 검수하기 (승인 · 돌려보내기)
+            <input type="checkbox" checked={review} onChange={(e) => setReview(e.target.checked)} /> 다른 사람이 확인하기 (승인 · 돌려보내기)
           </label>
         </div>
         <p className="muted small">
@@ -554,7 +554,7 @@ function AutolabelLine({ status, review }: { status: AutolabelStatus; review: bo
           <>
             {" "}
             · 예측한 이미지 {r.images.toLocaleString()}장 · 라벨 {r.labels.toLocaleString()}개
-            {status.accept != null && ` · 자동 승인 ${r.accepted.toLocaleString()}장(${review ? "검수로" : "완료로"})`}
+            {status.accept != null && ` · 자동 승인 ${r.accepted.toLocaleString()}장(${review ? "확인으로" : "완료로"})`}
             {r.empty > 0 && ` · 예측 없음 ${r.empty.toLocaleString()}장`}
             <span className="muted"> — 라벨링할 때 이미지마다 모델이 그린 것에서 시작합니다 (확신도 {status.keep} 이상)</span>
           </>

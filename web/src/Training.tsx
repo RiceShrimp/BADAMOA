@@ -20,7 +20,7 @@ import {
 } from "./FollowUps";
 import { type FormEvent, Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { LineChart } from "./Chart";
-import { EpochChart, type EpochSeries } from "./EpochChart";
+import { EpochChart, type EpochSeries, FromZero } from "./EpochChart";
 import { TrainingBoard } from "./Boards";
 import { rememberProject } from "./DataBoard";
 import { ProjectPicker, useProject } from "./ProjectPicker";
@@ -515,6 +515,7 @@ function Comparison({ ids, live, task }: { ids: string[]; live: boolean; task: s
           </a>
         ))}
         {!details && <span className="muted small">지표를 불러오는 중…</span>}
+        {charts.length > 0 && <FromZero />}
       </div>
       <div className="mini-charts">
         {charts.map((k) => (
@@ -822,11 +823,14 @@ function RunView({ runId }: { runId: string }) {
         </a>
       )}
 
-      {charts.length > 0 && run.metrics_csv_url && (
+      {charts.length > 0 && (
         <div className="charts-tools">
-          <a className="link small" href={run.metrics_csv_url} download>
-            단계별 지표 CSV로 받기
-          </a>
+          <FromZero />
+          {run.metrics_csv_url && (
+            <a className="link small" href={run.metrics_csv_url} download>
+              단계별 지표 CSV로 받기
+            </a>
+          )}
         </div>
       )}
       {charts.length > 0 && (

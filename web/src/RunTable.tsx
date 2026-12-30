@@ -74,8 +74,13 @@ function columnsFor(runs: Run[], task: string): Column[] {
       value: (r) => (r.model ? `${r.model.name} v${r.model.version}` : null),
       cell: (r) =>
         r.model ? (
-          <a href={`#/models/${r.model.id}`} onClick={(e) => e.stopPropagation()}>
-            {r.model.name} v{r.model.version}
+          <a
+            className="run-model"
+            href={`#/models/${r.model.id}`}
+            title={`${r.model.name} v${r.model.version}`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span>{r.model.name}</span> v{r.model.version}
           </a>
         ) : (
           <span className="muted">–</span>
@@ -107,7 +112,8 @@ function columnsFor(runs: Run[], task: string): Column[] {
   ];
 }
 
-const defaultColumns = (task: string) => [...keyMetrics(task).map((k) => `m:${k}`), "i:model", "i:node", "i:duration", "i:created"];
+/** 노드 is among the columns to pick, not here: which server a run was on says little once it is over. */
+const defaultColumns = (task: string) => [...keyMetrics(task).map((k) => `m:${k}`), "i:model", "i:duration", "i:created"];
 
 /** Fixed columns can be sorted too. */
 const FIXED: Record<string, (r: Run) => Value> = { name: (r) => r.name, status: (r) => STATUS_LABEL[r.status] };
@@ -354,7 +360,7 @@ export function RunTable({
                       </label>
                     </td>
                   )}
-                  <td>
+                  <td className="run-cell">
                     <strong>{run.name}</strong> <TagList tags={run.tags} />
                     <div className="muted small">
                       {run.release ? `${run.release.dataset} ${run.release.version}` : "삭제된 버전"} ·{" "}
@@ -381,7 +387,7 @@ export function RunTable({
                     {run.status === "queued" && run.wait_reason && <div className="wait-reason">{run.wait_reason}</div>}
                   </td>
                   {visible.map((c) => (
-                    <td key={c.key} className={c.numeric ? "num right" : ""}>
+                    <td key={c.key} className={c.numeric ? "num right" : "one-line"} title={c.cell ? undefined : String(c.value(run) ?? "")}>
                       {c.cell ? c.cell(run) : (c.value(run) ?? <span className="muted">–</span>)}
                     </td>
                   ))}

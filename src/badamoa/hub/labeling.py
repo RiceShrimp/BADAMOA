@@ -6,7 +6,7 @@ it. Labels are saved like any fix (``drafts.save_labels``): new revisions in the
 progress, which becomes a version when confirmed. The set only tracks who does what and how far each
 image got: todo → labelled → approved, or rejected (back to the labeller with a note).
 
-The board puts each part in a column: 미배정 (nobody yet), 라벨링, 검수 (all labelled, waiting for the
+The board puts each part in a column: 미배정 (nobody yet), 라벨링, 확인 (all labelled, waiting for the
 reviewer), 완료 (all approved; without review, all labelled).
 """
 
@@ -320,7 +320,7 @@ def mark_labelled(db: Session, user: User, set_id: str, item_id: int) -> dict[st
 def review_item(db: Session, user: User, set_id: str, item_id: int, approve: bool, note: str = "") -> dict[str, Any]:
     found = get_set(db, set_id)
     if not found.review:
-        raise ServiceError(400, "이 라벨링 묶음은 검수를 하지 않습니다.")
+        raise ServiceError(400, "이 라벨링 묶음에는 확인 단계가 없습니다.")
     row = _member(db, found.id, item_id)
     if row.state == "todo":
         raise ServiceError(409, "아직 라벨링하지 않은 이미지입니다.")

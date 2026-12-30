@@ -125,6 +125,7 @@ _ADDED_INDEXES = [
     ("ix_items_project_path", "items", "project_id, rel_path"),
     ("ix_items_thumb", "items", "thumb_key"),
     ("ix_jobs_lost", "jobs", "lost"),
+    ("ix_jobs_type_status", "jobs", "type, status"),
     ("ix_item_predictions_item", "item_predictions", "item_id"),
     ("ix_label_set_items_item", "label_set_items", "item_id"),
     ("ix_qa_results_item", "qa_results", "item_id"),

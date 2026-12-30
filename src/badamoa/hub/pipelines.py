@@ -512,7 +512,7 @@ def _note_of(config: dict[str, Any], out: dict[str, Any]) -> None:
 
 def _set_of(config: dict[str, Any], out: dict[str, Any]) -> None:
     """A labeling set's settings, as 라벨링 묶음 만들기 and 새 오토라벨 take them: its name, images to a part (or all of
-    it to one person), whether someone approves the work (검수하기, off unless asked)."""
+    it to one person), whether someone approves the work (확인하기, off unless asked)."""
     divide = str(config.get("divide") or "size")
     if divide not in DIVIDE:
         raise ServiceError(400, "나누기는 size(일감 하나에 몇 장) · one(한 사람에게 모두)입니다.")
@@ -2019,7 +2019,7 @@ def _summary(db: Session, project: Project | None, dataset: Dataset | None, step
         return said + (f" · 확신도 {c['accept']} 이상 자동 승인" if c.get("accept") is not None else "")
     if kind == "label":
         parts = "한 사람에게 모두" if c.get("divide") == "one" else f"일감 하나에 {c.get('part_size', 50)}장"
-        return f"{parts}{' · 검수하기' if c.get('review') else ''} · 사람이 끝낼 때까지 기다림"
+        return f"{parts}{' · 확인하기' if c.get('review') else ''} · 사람이 끝낼 때까지 기다림"
     if kind == "mix":
         return f"재료의 최신 버전에서 같은 규칙으로 {_version_said(c)}"
     if kind == "confirm":

@@ -10,7 +10,7 @@ from collections.abc import Iterable
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any
 
-from sqlalchemy import case, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from badamoa.core.jobs import BUILTIN_JOB_TYPES
@@ -117,28 +117,27 @@ def label_of(job: Job) -> str:
 
 def of_kind(kind: str) -> Any:
     """The condition for the jobs of one of ``KINDS``."""
-    return _KIND_SQL == kind
-
-
-# As ``kind_of``, in SQL. Only a model.run's params are read (SQLite reads a row's long JSON only when asked for it).
-_KIND_SQL = case(
-    (
-        Job.type == "model.run",
-        case(
-            *((Job.params["action"].as_string() == action, kind) for action, kind in ACTION_KIND.items()),
-            else_="test",
-        ),
-    ),
-    *((Job.type.in_([t for t, k in TYPE_KIND.items() if k == kind]), kind) for kind in dict.fromkeys(TYPE_KIND.values())),
-    else_="node",
-)
+    types = [t for t, k in TYPE_KIND.items() if k == kind]
+    if types:
+        return Job.type.in_(types)
+    action = Job.params["action"].as_string()
+    if kind == "test":  # and whatever a model.run does that nobody named yet, as ``kind_of``
+        others = [a for a, k in ACTION_KIND.items() if k != kind]
+        return (Job.type == "model.run") & (action.is_(None) | action.not_in(others))
+    return (Job.type == "model.run") & action.in_([a for a, k in ACTION_KIND.items() if k == kind])
 
 
 def counts(db: Session) -> dict[tuple[str, str], int]:
-    """How many jobs there are of each (kind, status)."""
-    group = _KIND_SQL.label("kind")
-    found = db.execute(select(group, Job.status, func.count()).group_by(group, Job.status)).all()
-    return {(kind, status): n for kind, status, n in found}
+    """How many jobs there are of each (kind, status): from an index, but for the actions of ``model.run``."""
+    out: dict[tuple[str, str], int] = {}
+    by_type = select(Job.type, Job.status, func.count()).where(Job.type != "model.run").group_by(Job.type, Job.status)
+    action = Job.params["action"].as_string()
+    by_action = select(action, Job.status, func.count()).where(Job.type == "model.run").group_by(action, Job.status)
+    for names, unnamed, query in ((TYPE_KIND, "node", by_type), (ACTION_KIND, "test", by_action)):
+        for name, status, n in db.execute(query):
+            key = names.get(name or "", unnamed), status
+            out[key] = out.get(key, 0) + n
+    return out
 
 
 # ---- what a job is about -------------------------------------------------------------------------

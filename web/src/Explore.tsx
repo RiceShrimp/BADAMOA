@@ -299,7 +299,7 @@ function ProjectBoardCard({ card: c }: { card: ProjectCard }) {
           <div className="data-card-title">
             <span className="with-grip">
               <SortHandle />
-              <strong>{c.project.name}</strong>
+              <strong title={c.project.name}>{c.project.name}</strong>
             </span>
             {c.going > 0 && <Badge kind="running">도는 중 {c.going}</Badge>}
           </div>
