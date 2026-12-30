@@ -124,7 +124,11 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
   const tick = (of: string, id: string, on: boolean) => {
     setRegistered("");
     setEngineName(of);
-    setTicked(of === engineName ? (on ? [...ticked, id] : ticked.filter((x) => x !== id)) : on ? [id] : []);
+    // modes of one model: ticking one lets go of the other
+    const all = engines?.find((e) => e.name === of)?.models ?? [];
+    const mode = all.find((m) => m.id === id)?.one_of;
+    const kept = ticked.filter((x) => x !== id && !(on && mode && all.find((m) => m.id === x)?.one_of === mode));
+    setTicked(of === engineName ? (on ? [...kept, id] : kept) : on ? [id] : []);
   };
 
   // ---- 3 · 4. an engine's labels and the ones that are there

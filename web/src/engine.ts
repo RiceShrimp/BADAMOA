@@ -31,6 +31,7 @@ export interface EngineModel {
   gb?: number | null; // of a GPU's memory
   download_gb?: number | null; // what is fetched the first time
   needs_gpu?: boolean;
+  one_of?: string; // models that say the same are modes of one model: a run takes one of them
 }
 
 export interface EngineSetting {

@@ -128,7 +128,7 @@ entry = "web/module.html"       # 자체 화면 (없어도 됨)
 @@module {"event":"describe","contract":1,"module":{"name":"my-labeler","version":"1.0.0"},"models":[…],"settings":[…]}
 ```
 
-- `models`: `{"id","name","kind":"fixed"|"text","family","ready":bool,"classes":[{"id":0,"name":"car"}],"about","seconds":0.03|null,"gb":1}`. `text`(말로 찾는 모델)는 `classes`가 빈 목록입니다. `gb`는 GPU 메모리입니다. 없어도 되는 필드: `needs_gpu`(CPU로 돌릴 수 없음), `download_gb`(처음 쓸 때 받는 크기. 화면에 "처음 쓸 때 받음 · N GB"로 나옴)
+- `models`: `{"id","name","kind":"fixed"|"text","family","ready":bool,"classes":[{"id":0,"name":"car"}],"about","seconds":0.03|null,"gb":1}`. `text`(말로 찾는 모델)는 `classes`가 빈 목록입니다. `gb`는 GPU 메모리입니다. 없어도 되는 필드: `needs_gpu`(CPU로 돌릴 수 없음), `download_gb`(처음 쓸 때 받는 크기. 화면에 "처음 쓸 때 받음 · N GB"로 나옴), `one_of`(같은 값을 적은 모델은 한 모델의 여러 모드. 화면에서 하나만 고르게 함)
 - `settings`: `{"key","title","type":"choice"|"text"|"number","choices":[[값,이름]],"default","help","when":"compare"|"text"|"mixed"|""}`
 
 **run**
