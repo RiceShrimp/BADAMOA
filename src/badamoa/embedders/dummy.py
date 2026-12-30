@@ -28,7 +28,7 @@ def main() -> None:
         temp = out / f"part-{parts:04d}.bin.tmp"
         temp.write_bytes(head + body)
         temp.replace(out / f"part-{parts:04d}.bin")
-        print(f"벡터 {len(shas):,}개 완료", flush=True)
+        print(f"임베딩 {len(shas):,}개 완료", flush=True)
         shas, rows = [], []
 
     for line in Path(config["list"]).read_text(encoding="utf-8").splitlines():
@@ -49,7 +49,7 @@ def main() -> None:
         if len(shas) >= size:
             flush()
     flush()
-    print(f"이미지 {done:,}장의 벡터를 만들었습니다" + (f" (읽지 못한 이미지 {failed:,}장)" if failed else ""), flush=True)
+    print(f"이미지 {done:,}장의 임베딩을 만들었습니다" + (f" (읽지 못한 이미지 {failed:,}장)" if failed else ""), flush=True)
 
 
 if __name__ == "__main__":

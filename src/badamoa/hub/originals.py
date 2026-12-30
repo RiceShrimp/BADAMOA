@@ -81,16 +81,16 @@ def fetch(db: Session, settings: HubSettings, item: Item) -> Path:
         return hit
     found = holder(db, item)
     if found is None:
-        raise ServiceError(404, "이 이미지가 있는 노드를 알 수 없습니다.")
+        raise ServiceError(404, "이 이미지가 있는 서버를 알 수 없습니다.")
     node, path = found
     if services.node_status(node, settings) == "offline":
-        raise ServiceError(409, f"원본이 있는 노드({node.name})가 꺼져 있습니다.")
+        raise ServiceError(409, f"원본이 있는 서버({node.name})가 꺼져 있습니다.")
     if not asks.answers_questions(node.agent_version or "", SINCE):
-        raise ServiceError(409, f"노드({node.name})의 프로그램이 원본 보내기를 모릅니다. 노드를 업데이트하세요.")
+        raise ServiceError(409, f"서버({node.name})의 프로그램이 원본 보내기를 모릅니다. 서버의 MOA를 업데이트하세요.")
     node_id = node.id
     db.close()  # nothing more from the database while the node sends the file
     asks.ask(node_id, "file", {"path": path, "bytes": item.bytes, "key": key_of(item)}, wait=60)
     hit = cached(settings, item)
     if hit is None:
-        raise ServiceError(502, "노드가 원본을 보냈다고 했지만 받은 파일이 없습니다.")
+        raise ServiceError(502, "서버가 원본을 보냈다고 했지만 받은 파일이 없습니다.")
     return hit

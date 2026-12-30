@@ -688,7 +688,7 @@ def test_download_layouts_for_segments_and_classes(tmp_path):
     with zipfile.ZipFile(tmp_path / "cls.zip") as archive:
         assert "val/dog/a.jpg" in archive.namelist()
     assert folders["counts"] == {"val": 1}
-    with pytest.raises(ValueError, match="담을 항목"):
+    with pytest.raises(ValueError, match="담을 이미지"):
         exporter.write_archive([item([], state="unlabelled")], header, tmp_path / "none.zip", "yolo")
 
 

@@ -246,7 +246,7 @@ def check_bundle(
     """The code of the version a server is trying, as the zip it was registered with."""
     job = db.get(Job, job_id)
     if job is None or job.node_id != node.id or job.type != "template.check":
-        raise ServiceError(404, "이 노드에 할당된 시험 실행이 아닙니다.")
+        raise ServiceError(404, "이 서버에 할당된 시험 실행이 아닙니다.")
     row = db.get(Template, (job.params or {}).get("template_id", ""))
     storage = catalog.storage_for(str(hub.settings.storage_dir))
     if row is None or not row.blob or not storage.has_blob(row.blob):

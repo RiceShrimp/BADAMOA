@@ -1316,5 +1316,5 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
         print(f"열 수 없는 이미지 {skipped:,}개는 넣지 않았습니다{more}.")
     for line in hidden_words(result.get("hidden")):
         print(line)
-    print(f"완료: 버전 {result.get('version')} · 항목 {result.get('items'):,}개")
+    print(f"완료: 버전 {result.get('version')} · 이미지 {result.get('items'):,}장")
     return {**result, "skipped": skipped, "format": found.format, "unchanged": len(unchanged)}

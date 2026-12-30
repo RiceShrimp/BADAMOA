@@ -124,15 +124,15 @@ def docker_move_state(node: Any, busy: int = 0) -> dict[str, Any]:
     version = tuple(int(n) for n in (node.agent_version or "0").split(".")[:3] if n.isdigit())
     account = (node.info or {}).get("account") or {}
     if docker is None:
-        found["why"] = "이 서버의 Docker 이미지 위치를 아직 모릅니다(Docker가 없거나 노드가 알려 오지 않음)."
+        found["why"] = "이 서버의 Docker 이미지 위치를 아직 모릅니다(Docker가 없거나 서버가 알려 오지 않음)."
     elif docker.get("desktop"):
         found["why"] = "Docker Desktop은 그 앱의 설정(Resources → Disk image location)에서 옮깁니다."
     elif node.os != "linux" or not account.get("admin"):
         found["why"] = (
-            "sudo로 설치한 Linux 노드만 Docker 설정을 바꿀 수 있습니다. 노드 추가의 sudo 명령으로 다시 설치하면 됩니다."
+            "sudo로 설치한 Linux 서버만 Docker 설정을 바꿀 수 있습니다. 서버 추가의 sudo 명령으로 다시 설치하면 됩니다."
         )
     elif version < DOCKER_MOVE_SINCE:
-        found["why"] = f"노드를 {'.'.join(str(n) for n in DOCKER_MOVE_SINCE)} 이상으로 업데이트해야 합니다."
+        found["why"] = f"서버의 MOA를 {'.'.join(str(n) for n in DOCKER_MOVE_SINCE)} 이상으로 업데이트해야 합니다."
     elif busy:
         found["why"] = f"이 서버에 MOA 작업 {busy}개가 있습니다. 끝난 뒤에 옮기세요."
     else:

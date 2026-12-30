@@ -274,7 +274,7 @@ def _describe(db: Session, kind: str, items: list[dict[str, Any]], node_id: str 
                 item["label"], item["run_id"] = run.name, run.id
             elif op is not None:
                 model = db.get(ModelVersion, op.model_id)
-                what = {"eval": "평가", "export": "내보내기", "predict": "테스트"}.get(op.kind, op.kind)
+                what = {"eval": "평가", "export": "내보내기", "predict": "추론"}.get(op.kind, op.kind)
                 item["label"] = f"{what}: {model.name} v{model.version}" if model else what
                 item["model_id"] = op.model_id
             else:

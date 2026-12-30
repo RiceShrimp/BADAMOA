@@ -196,7 +196,7 @@ async def claim(body: ClaimRequest, request: Request, hub: Hub = Depends(get_hub
     while True:
         result = await anyio.to_thread.run_sync(_claim_once, hub, token)
         if result is False:
-            raise HTTPException(status_code=401, detail="노드 인증 실패")
+            raise HTTPException(status_code=401, detail="서버 인증 실패")
         if result:
             return ClaimResponse(job=ClaimedJob(**result))
         if hub.leaving or time.monotonic() >= deadline or await request.is_disconnected():

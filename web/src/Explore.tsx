@@ -203,7 +203,7 @@ function ExploreBoard() {
         <div>
           <h1>이미지 탐색</h1>
           <p className="muted">
-            프로젝트의 이미지를 글이나 비슷한 이미지로 찾습니다. 찾는 것은 벡터가 있는 이미지뿐이라, 먼저 새 임베딩으로 데이터셋 버전의 벡터를 만듭니다(새
+            프로젝트의 이미지를 글이나 비슷한 이미지로 찾습니다. 임베딩은 찾을 수 있게 이미지의 특징을 적어 둔 것이라, 먼저 &quot;새 임베딩&quot;으로 데이터셋 버전의 것을 만듭니다(새
             학습의 &quot;학습하면서 이미지 임베딩도 만들기&quot;나 파이프라인의 임베딩 단계로도 만듭니다). 프로젝트를 누르면 찾기 화면으로 갑니다.
           </p>
         </div>
@@ -216,13 +216,13 @@ function ExploreBoard() {
       </div>
       <div className="stats five">
         <Stat icon="folder" label="프로젝트" value={t?.projects ?? "–"} sub="데이터셋 버전이 있는 프로젝트" />
-        <Stat icon="images" label="찾을 수 있는 이미지" value={n(t?.embedded)} sub={`이미지 ${n(t?.images)}장 중 벡터가 있는 것`} />
+        <Stat icon="images" label="찾을 수 있는 이미지" value={n(t?.embedded)} sub={`이미지 ${n(t?.images)}장 중 임베딩이 있는 것`} />
         <Stat icon="bot" label="임베딩 작업" value={t?.jobs ?? "–"} sub={t?.going ? `도는 중 ${t.going}` : "도는 것 없음"} />
         <Stat
           icon="eye"
           label="글 검색"
           value={!text ? "–" : text.ready ? "준비됨" : "아직"}
-          sub={!text ? " " : text.ready ? "Hub가 검색어를 벡터로 바꿉니다" : text.problem || "첫 임베딩 작업이 끝나면 됩니다"}
+          sub={!text ? " " : text.ready ? "Hub가 검색어를 임베딩으로 바꿉니다" : text.problem || "첫 임베딩 작업이 끝나면 됩니다"}
         />
         <Stat icon="x" label="실패" value={t?.failed ?? "–"} sub="기록에서 로그를 봅니다" />
       </div>
@@ -241,7 +241,7 @@ function ExploreBoard() {
                   <span className="muted small">· {j.project?.name}</span>
                 </div>
                 <div className="going-meta small">
-                  <span>벡터 {madeText(j)}</span>
+                  <span>임베딩 {madeText(j)}</span>
                   <span className="muted">
                     {j.node_name || "서버 ?"} · {j.gpus ? "GPU" : "CPU"}
                     {j.duration_s != null ? ` · ${duration(j.duration_s)} 지남` : ""}
@@ -334,7 +334,7 @@ function ProjectBoardCard({ card: c }: { card: ProjectCard }) {
               <span className="ellipsis">
                 {versionName(j)} <span className="muted">{VIA_LABEL[j.via] ?? ""}</span>
               </span>
-              <span className="num muted" title="만든 벡터">
+              <span className="num muted" title="만든 임베딩">
                 {madeText(j)}
               </span>
             </a>
@@ -416,12 +416,12 @@ export function NewEmbedding({
         ? "불러오는 중입니다"
         : !startable(row)
           ? row.going
-            ? "이 버전의 벡터를 지금 만들고 있습니다"
+            ? "이 버전의 임베딩을 지금 만들고 있습니다"
             : "만들 것이 없습니다"
           : !server?.fits
             ? servers.nodes.some((x) => x.fits)
               ? "만들 서버를 고르세요"
-              : "벡터를 만들 서버가 없습니다"
+              : "임베딩을 만들 서버가 없습니다"
             : short
               ? "고른 서버에 이미지를 받을 자리가 없습니다"
               : "";
@@ -457,9 +457,9 @@ export function NewEmbedding({
         )}
         {status && (
           <p className="muted small">
-            {status.title} · 이 프로젝트 이미지 {n(status.images)}장 중 {n(status.embedded)}장에 벡터가 있습니다
-            {status.text.offered && !status.text.ready ? " · 글 검색에 쓸 텍스트 인코더도 이 작업이 함께 만듭니다" : ""}
-            {imageMissing ? " · 이미지로 찾기에 쓸 이미지 인코더도 이 작업이 함께 만듭니다" : ""}
+            {status.title} · 이 프로젝트 이미지 {n(status.images)}장 중 {n(status.embedded)}장에 임베딩이 있습니다
+            {status.text.offered && !status.text.ready ? " · 글로 찾는 데 쓸 모델도 이 작업이 함께 만듭니다" : ""}
+            {imageMissing ? " · 이미지로 찾는 데 쓸 모델도 이 작업이 함께 만듭니다" : ""}
           </p>
         )}
 
@@ -472,7 +472,7 @@ export function NewEmbedding({
               {!rows && <option value="">불러오는 중…</option>}
               {rows?.map((r) => (
                 <option key={r.release.id} value={r.release.id} disabled={!startable(r)}>
-                  {r.release.dataset} {r.release.version} · 벡터 {n(r.done)}/{n(r.total)}장
+                  {r.release.dataset} {r.release.version} · 임베딩 {n(r.done)}/{n(r.total)}장
                   {r.going ? " · 만드는 중" : r.todo === 0 ? " · 모두 있음" : ` · 만들 이미지 ${n(r.todo)}장`}
                 </option>
               ))}
@@ -482,16 +482,16 @@ export function NewEmbedding({
             <span className="muted small">
               {row.going ? (
                 <>
-                  이 버전의 벡터를 지금 만들고 있습니다 · <a href={`#/explore/job/${row.going}`}>기록 보기</a>
+                  이 버전의 임베딩을 지금 만들고 있습니다 · <a href={`#/explore/job/${row.going}`}>기록 보기</a>
                 </>
               ) : row.todo === 0 ? (
                 textMissing ? (
-                  "이미지는 모두 벡터가 있어 글 검색의 텍스트 인코더만 만듭니다."
+                  "이미지는 모두 임베딩이 있어 글로 찾는 데 쓸 모델만 만듭니다."
                 ) : (
-                  "이 버전의 이미지는 모두 벡터가 있습니다."
+                  "이 버전의 이미지는 모두 임베딩이 있습니다."
                 )
               ) : (
-                `벡터가 없는 ${n(row.todo)}장만 만듭니다.${row.done ? ` 다른 버전이나 프로젝트에서 이미 만든 같은 이미지 ${n(row.done)}장은 건너뜁니다.` : ""}`
+                `임베딩이 없는 ${n(row.todo)}장만 만듭니다.${row.done ? ` 다른 버전이나 프로젝트에서 이미 만든 같은 이미지 ${n(row.done)}장은 건너뜁니다.` : ""}`
               )}
             </span>
           )}
@@ -505,14 +505,14 @@ export function NewEmbedding({
               <ServerSelect servers={servers.nodes} value={nodeId} onChange={setNodeId} />
               {!servers.nodes.some((x) => x.fits) && (
                 <span className="bad-text small">
-                  벡터를 만들 서버가 없습니다. <a href="#/nodes">노드</a> 화면에서 만들 서버의 설정 → 역할에 &quot;임베딩용&quot;을 켜세요.
+                  임베딩을 만들 서버가 없습니다. <a href="#/nodes">노드</a> 화면에서 만들 서버의 설정 → 역할에 &quot;임베딩용&quot;을 켜세요.
                 </span>
               )}
             </PlaceRow>
             {server && (
               <PlaceRow label="이미지">
                 {encodersOnly ? (
-                  <span className="muted small">보내지 않음 · 모든 이미지에 벡터가 있어 Hub의 검색 모델만 만듭니다</span>
+                  <span className="muted small">보내지 않음 · 모든 이미지에 임베딩이 있어 Hub의 검색 모델만 만듭니다</span>
                 ) : (
                   <ImagesNote server={server} holder={servers.holder?.name} items={servers.items} bytes={servers.bytes} />
                 )}
@@ -570,10 +570,10 @@ export function EmbedHistory({ projectId, releaseId, nudge, fold = false }: { pr
               </a>
               <div className="muted small">
                 {[
-                  r.images != null || r.made ? `벡터 ${madeText(r)}` : "",
+                  r.images != null || r.made ? `임베딩 ${madeText(r)}` : "",
                   r.missing ? `못 읽은 이미지 ${n(r.missing)}장` : "",
-                  r.text ? "글 검색 인코더" : "",
-                  r.vision ? "이미지 검색 인코더" : "",
+                  r.text ? "글로 찾는 모델" : "",
+                  r.vision ? "이미지로 찾는 모델" : "",
                   r.node_name ? `${r.node_name} · ${r.gpus ? "GPU" : "CPU"}` : "",
                   r.duration_s != null && r.status !== "queued" ? duration(r.duration_s) : "",
                   VIA_LABEL[r.via] ?? r.via,
@@ -628,7 +628,7 @@ export function EmbedHistory({ projectId, releaseId, nudge, fold = false }: { pr
         <h3>
           임베딩 작업 기록 <span className="muted">{rows.length}</span>
         </h3>
-        <span className="muted small">이 프로젝트의 버전마다 벡터를 만든 작업입니다. 기록을 누르면 설정 · 진행 · 로그를 봅니다.</span>
+        <span className="muted small">이 프로젝트의 버전마다 임베딩을 만든 작업입니다. 기록을 누르면 설정 · 진행 · 로그를 봅니다.</span>
       </div>
       {list}
     </section>
@@ -656,7 +656,7 @@ function EmbedJobPage({ jobId }: { jobId: string }) {
   if (error && !job) return <div className="error">{error}</div>;
   if (!job) return <div className="muted">불러오는 중…</div>;
   const cancel = async () => {
-    if (!window.confirm("이 임베딩을 중단할까요? 이미 보낸 벡터는 그대로 남습니다.")) return;
+    if (!window.confirm("이 임베딩을 중단할까요? 이미 보낸 임베딩은 그대로 남습니다.")) return;
     try {
       setFailed(null);
       await api(`/jobs/${job.id}/cancel`, { method: "POST" });
@@ -701,7 +701,7 @@ function EmbedJobPage({ jobId }: { jobId: string }) {
             </button>
           )}
           {!going && job.release && cov && cov.todo > 0 && (
-            <button className="primary" onClick={() => setAgain(true)} title="이 버전에서 아직 벡터가 없는 이미지를 만듭니다">
+            <button className="primary" onClick={() => setAgain(true)} title="이 버전에서 아직 임베딩이 없는 이미지를 만듭니다">
               <Icon name="refresh" size={14} /> 남은 것 만들기
             </button>
           )}
@@ -727,11 +727,11 @@ function EmbedJobPage({ jobId }: { jobId: string }) {
         </div>
       )}
       <div className="stats five">
-        <Stat icon="images" label="만들 이미지" value={n(job.images)} sub="시작할 때 벡터가 없던 이미지" />
-        <Stat icon="upload" label="보낸 벡터" value={n(job.made)} sub={going ? "Hub의 벡터 DB에 들어간 것" : "이 작업이 만든 것"} />
+        <Stat icon="images" label="만들 이미지" value={n(job.images)} sub="시작할 때 임베딩이 없던 이미지" />
+        <Stat icon="upload" label="보낸 임베딩" value={n(job.made)} sub={going ? "Hub의 임베딩 저장소에 들어간 것" : "이 작업이 만든 것"} />
         <Stat
           icon="check"
-          label="버전의 벡터"
+          label="버전의 임베딩"
           value={cov ? `${n(cov.done)}/${n(cov.total)}` : "–"}
           sub={cov ? (cov.todo ? `아직 ${n(cov.todo)}장 없음` : "모두 있음") : "지운 버전"}
         />
@@ -745,8 +745,8 @@ function EmbedJobPage({ jobId }: { jobId: string }) {
           <Fact label="서버">
             {job.node_name || "–"} · {job.gpus ? `GPU${job.gpu_indices.length ? ` ${job.gpu_indices.join(", ")}` : ""}` : "CPU"}
           </Fact>
-          <Fact label="글 검색 인코더">{job.text ? "이 작업이 함께 만듦" : "이미 있음"}</Fact>
-          <Fact label="이미지 검색 인코더">{job.vision ? "이 작업이 함께 만듦" : "이미 있음"}</Fact>
+          <Fact label="글로 찾는 모델">{job.text ? "이 작업이 함께 만듦" : "이미 있음"}</Fact>
+          <Fact label="이미지로 찾는 모델">{job.vision ? "이 작업이 함께 만듦" : "이미 있음"}</Fact>
           {job.data_after && <Fact label="보낸 데이터">{job.data_after === "delete" ? "끝나면 지움" : "남겨 둠"}</Fact>}
           <Fact label="시작">
             {job.via === "training" && job.run_id ? <a href={`#/training/${job.run_id}`}>학습과 함께</a> : (VIA_LABEL[job.via] ?? job.via)}
@@ -786,7 +786,7 @@ function VersionEmbeddings({ projectId, nudge, onStart }: { projectId: string; n
   return (
     <details className="card explore-versions" open={rows.some((r) => r.done === 0) || going}>
       <summary>
-        버전별 임베딩 <span className="muted small">— 벡터가 없는 이미지만 임베딩용 서버가 만듭니다</span>
+        버전별 임베딩 <span className="muted small">— 임베딩이 없는 이미지만 임베딩용 서버가 만듭니다</span>
       </summary>
       {rows.length === 0 && <p className="muted small">이 프로젝트에는 등록이 끝난 버전이 없습니다.</p>}
       <ul className="explore-version-list">
@@ -798,7 +798,7 @@ function VersionEmbeddings({ projectId, nudge, onStart }: { projectId: string; n
               </a>
               <Meter done={r.done} total={r.total} />
               <span className="muted small nowrap">
-                벡터 {n(r.done)}/{n(r.total)}장
+                임베딩 {n(r.done)}/{n(r.total)}장
               </span>
               {r.going ? (
                 <a className="tag" href={`#/explore/job/${r.going}`}>
@@ -958,7 +958,7 @@ function ExploreProject({ projectId, like = 0 }: { projectId: string; like?: num
         <div>
           <h1>이미지 탐색</h1>
           <p className="muted">
-            이 프로젝트의 모든 데이터셋 이미지를 글이나 비슷한 이미지로 찾습니다. 찾는 것은 벡터가 있는 이미지뿐이며, 벡터는 새 임베딩으로 만듭니다.
+            이 프로젝트의 모든 데이터셋 이미지를 글이나 비슷한 이미지로 찾습니다. 임베딩이 있는 이미지만 찾으며, 없으면 &quot;새 임베딩&quot;으로 만듭니다.
           </p>
         </div>
         <div className="head-actions">
@@ -976,7 +976,7 @@ function ExploreProject({ projectId, like = 0 }: { projectId: string; like?: num
           </span>
           <span className={`small ${textReady ? "muted" : "warn-text"}`}>
             {textReady
-              ? "글 검색 준비됨 (Hub에서 검색어를 벡터로 바꿈)"
+              ? "글 검색 준비됨 (Hub에서 검색어를 임베딩으로 바꿈)"
               : status.text.problem
                 ? `글 검색을 쓸 수 없음: ${status.text.problem}`
                 : "글 검색은 첫 임베딩 작업이 끝나면 쓸 수 있습니다"}
@@ -984,7 +984,7 @@ function ExploreProject({ projectId, like = 0 }: { projectId: string; like?: num
           {status.image?.offered && (
             <span className={`small ${imageReady ? "muted" : "warn-text"}`}>
               {imageReady
-                ? "이미지로 찾기 준비됨 (올린 이미지를 Hub에서 벡터로 바꿈)"
+                ? "이미지로 찾기 준비됨 (올린 이미지를 Hub에서 임베딩으로 바꿈)"
                 : status.image.problem
                   ? `이미지로 찾기를 쓸 수 없음: ${status.image.problem}`
                   : "이미지로 찾기는 임베딩 작업이 한 번 더 돌면 쓸 수 있습니다 (새 임베딩)"}
@@ -997,8 +997,8 @@ function ExploreProject({ projectId, like = 0 }: { projectId: string; like?: num
           <Icon name="images" size={26} />
           <strong>아직 찾을 수 있는 이미지가 없습니다</strong>
           <p className="muted">
-            &quot;새 임베딩&quot;으로 데이터셋 버전의 벡터를 만들거나, 새 학습에서 &quot;학습하면서 이미지 임베딩도 만들기&quot;를 켜고 학습하세요(만드는
-            서버에 노드 역할 &quot;임베딩용&quot;이 있어야 함).
+            &quot;새 임베딩&quot;으로 데이터셋 버전의 임베딩을 만들거나, 새 학습에서 &quot;학습하면서 이미지 임베딩도 만들기&quot;를 켜고 학습하세요(만드는
+            서버에 역할 &quot;임베딩용&quot;이 있어야 함).
           </p>
           <div>
             <button className="primary" onClick={() => setStarting({})}>

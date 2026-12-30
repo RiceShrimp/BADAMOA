@@ -61,7 +61,7 @@ def sync_builtin(db: Session) -> None:
 
 UPLOAD_NOT_ALLOWED = "모델 종류를 올릴 권한이 없습니다. 관리자에게 설정 → 사용자에서 '모델 종류 올리기'를 켜 달라고 하세요."
 NEEDS_REPORT = (
-    "먼저 badamoa template check . --run을 통과하세요. 이 PC에서 학습 · 테스트 · 평가 · 내보내기를 해 보고, "
+    "먼저 badamoa template check . --run을 통과하세요. 이 PC에서 학습 · 추론 · 평가 · 내보내기를 해 보고, "
     "그 보고서를 badamoa template push가 함께 보냅니다."
 )
 
@@ -629,7 +629,7 @@ def environment_view(db: Session, settings: HubSettings, env: Environment) -> di
         "nodes": [
             {
                 "node_id": node_id,
-                "node_name": names.get(node_id, "삭제된 노드"),
+                "node_name": names.get(node_id, "삭제된 서버"),
                 "path": entry.get("path", ""),
                 "ok": entry.get("ok"),
                 "detail": entry.get("detail") or {},
@@ -767,7 +767,7 @@ def prepare_environment(
         for node in nodes:
             why = "작업을 받지 않도록 꺼 둠" if not node.enabled else _why_not(node, spec)
             if why == NOT_FOR_MODELS:
-                hint = "노드 설정에서 '학습용'이나 '오토라벨용'을 켜세요"
+                hint = "서버 설정에서 '학습용'이나 '오토라벨용'을 켜세요"
                 what = "학습용·오토라벨용 서버가 아니라 모델 환경을 두지 않습니다"
                 raise ServiceError(400, f"{node.name}은(는) {what}. {hint}.")
             if why:
@@ -848,7 +848,7 @@ def check_environment(db: Session, user: User, env_id: str) -> list[Job]:
         jobs.append(job)
     env.nodes = nodes
     if not jobs:
-        raise ServiceError(400, "이 환경에 경로를 적어 둔 노드가 없습니다.")
+        raise ServiceError(400, "이 환경에 경로를 적어 둔 서버가 없습니다.")
     return jobs
 
 

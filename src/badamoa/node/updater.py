@@ -83,14 +83,14 @@ def update(hub_url: str, version: str) -> bool:
         return _hand_over(where, hub_url, version)
     done = subprocess.run(_install_args(where, hub_url, version), env=_env(where), capture_output=True, text=True)
     if done.returncode != 0:
-        log.warning("노드 업데이트 실패 (%s): %s", version, (done.stderr or done.stdout)[-400:])
+        log.warning("MOA 업데이트 실패 (%s): %s", version, (done.stderr or done.stdout)[-400:])
         return False
     program = _program(where)
     check = subprocess.run([str(program), "version"], capture_output=True, text=True)
     if check.stdout.strip() != version:
-        log.warning("노드 업데이트 뒤 버전이 맞지 않습니다: %r (기대 %s)", check.stdout.strip(), version)
+        log.warning("MOA 업데이트 뒤 버전이 맞지 않습니다: %r (기대 %s)", check.stdout.strip(), version)
         return False
-    log.info("노드를 %s로 업데이트했습니다. 다시 시작합니다.", version)
+    log.info("MOA를 %s로 업데이트했습니다. 다시 시작합니다.", version)
     os.execv(str(program), [str(program), *sys.argv[1:]])  # the same process, now the new version
     return True  # pragma: no cover - execv does not return
 
@@ -122,9 +122,9 @@ def _hand_over(where: dict[str, Path], hub_url: str, version: str) -> bool:
     script = folder / "update.cmd"
     script.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\r\n")
     if not start_outside(script):
-        log.warning("노드 업데이트 도우미를 시작하지 못했습니다.")
+        log.warning("MOA 업데이트 도우미를 시작하지 못했습니다.")
         return False
-    log.info("노드를 %s로 업데이트합니다 (도우미: %s).", version, script)
+    log.info("MOA를 %s로 업데이트합니다 (도우미: %s).", version, script)
     return True
 
 

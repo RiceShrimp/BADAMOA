@@ -81,7 +81,7 @@ export function FolderBrowser({
       </div>
       {error && <div className="error">{error}</div>}
       <ul className="browser-list" aria-busy={loading}>
-        {loading && !listing && <li className="muted small">노드에 묻는 중…</li>}
+        {loading && !listing && <li className="muted small">서버에 묻는 중…</li>}
         {listing && listing.folders.length === 0 && <li className="muted small">하위 폴더가 없습니다.</li>}
         {listing?.folders.map((f) => (
           <li key={f.path}>

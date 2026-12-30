@@ -1,12 +1,11 @@
 import { AllProjects, useInProject, useProject } from "./ProjectPicker";
 import { projectHref } from "./projectRoute";
-import { type FormEvent, useEffect, useRef, useState, useMemo } from "react";
+import { useEffect, useRef, useState, useMemo } from "react";
 import { type BoardProject, useBoardFilter } from "./Boards";
 import { Collage, type Shot } from "./DataBoard";
 import { ItemViewer, type LabelingMode } from "./ItemViewer";
 import { OrderReset, SortHandle, SortItem, Sortable, useOrder } from "./Order";
-import { MixNotice } from "./Mixes";
-import type { ItemFilter } from "./ReleaseMaker";
+import { NewSetDialog } from "./NewLabelSet";
 import { colorFor } from "./ReleaseTabs";
 import { api } from "./api";
 import {
@@ -20,7 +19,7 @@ import {
   type SetColumn,
   type SetState,
 } from "./catalogTypes";
-import { Icon, Modal, Stat, timeAgo, usePolling } from "./ui";
+import { Icon, Stat, timeAgo, usePolling } from "./ui";
 import { leaving } from "./leave";
 
 const COLUMNS: { id: SetColumn; label: string; hint: string }[] = [
@@ -172,6 +171,7 @@ function LabelingBoard({ projectId }: { projectId: string }) {
   const name = projects?.find((p) => p.id === projectId)?.name;
   const order = useOrder("labeling.projects", board?.projects, groupId);
   const { shown, tools, layout } = useBoardFilter(board ? order.ordered : null, projectOfGroup, "labeling");
+  const [making, setMaking] = useState(false);
   if (error && !board) return <div className="error">{error}</div>;
   const t = board?.totals;
   return (
@@ -190,7 +190,13 @@ function LabelingBoard({ projectId }: { projectId: string }) {
             확정"하면 새 버전이 됩니다.
           </p>
         </div>
+        <div className="head-actions">
+          <button className="primary" onClick={() => setMaking(true)}>
+            <Icon name="plus" /> 새 라벨링 묶음
+          </button>
+        </div>
       </div>
+      {making && <NewSetDialog projectId={projectId} onClose={() => setMaking(false)} />}
       <div className="stats five">
         <Stat icon="edit" label="라벨링 묶음" value={t?.sets ?? "–"} sub={`이미지 ${(t?.items ?? 0).toLocaleString()}장`} />
         <Stat icon="images" label="할 일" value={(t?.todo ?? 0).toLocaleString()} sub="라벨링할 · 돌려받은 이미지" />
@@ -250,7 +256,12 @@ function LabelingBoard({ projectId }: { projectId: string }) {
         </h2>
         {board && board.projects.length === 0 && (
           <div className="card empty">
-            아직 라벨링 묶음이 없습니다. 데이터셋의 최신 버전에서 이미지를 거른 뒤(예: 라벨 상태 "아직 안 함") "라벨링 묶음 만들기"를 누르세요.
+            아직 라벨링 묶음이 없습니다. 데이터셋과 라벨할 이미지를 골라 첫 묶음을 만드세요.
+            <div className="empty-action">
+              <button className="primary" onClick={() => setMaking(true)}>
+                <Icon name="plus" /> 새 라벨링 묶음
+              </button>
+            </div>
           </div>
         )}
         {tools}
@@ -269,8 +280,7 @@ function LabelingBoard({ projectId }: { projectId: string }) {
                 {n > 0 && " · "}
                 <a href={`#/datasets/project/${p.id}`}>{p.name}</a>
               </span>
-            ))}{" "}
-            — 데이터셋 버전 화면에서 이미지를 거른 뒤 "라벨링 묶음 만들기"로 만듭니다.
+            ))}
           </p>
         )}
       </section>
@@ -290,8 +300,12 @@ function SetBoard({ id, arg }: { id: string; arg?: string }) {
   const [mineOnly, setMineOnly] = useState(false);
   const [open, setOpen] = useState<{ part: LabelSetPart; mode: LabelingMode["mode"] } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  // From "내 일감": #/labeling/<set>/label-2 opens part 2 to label (review-2 to review), once.
-  const asked = useRef(arg ?? "");
+  // From "내 일감" and after a part's last image: #/labeling/<set>/label-2 opens part 2 to label (review-2 to review), once.
+  const asked = useRef("");
+  useEffect(() => {
+    asked.current = arg ?? "";
+    if (arg === "board") leaving.setAddress(`#/labeling/${id}`);
+  }, [arg, id]);
   useEffect(() => {
     const wanted = /^(label|review)-(\d+)$/.exec(asked.current);
     if (!wanted || !set || !openId) return;
@@ -299,7 +313,7 @@ function SetBoard({ id, arg }: { id: string; arg?: string }) {
     const part = set.part_list.find((p) => p.part === Number(wanted[2]));
     if (part) setOpen({ part, mode: wanted[1] as LabelingMode["mode"] });
     leaving.setAddress(`#/labeling/${id}`);
-  }, [set, openId, id]);
+  }, [set, openId, id, arg]);
 
   if (error && !set) return <div className="error">{error}</div>;
   if (!set) return <div className="muted">불러오는 중…</div>;
@@ -436,6 +450,7 @@ function SetBoard({ id, arg }: { id: string; arg?: string }) {
 
       {open && openId && (
         <ItemViewer
+          key={`${open.mode}-${open.part.part}`}
           releaseId={openId}
           filterQuery={`label_set=${id}&part=${open.part.part}`}
           start={(open.mode === "review" ? open.part.next_review : open.part.next_label) ?? 0}
@@ -460,99 +475,6 @@ function SetBoard({ id, arg }: { id: string; arg?: string }) {
         />
       )}
     </>
-  );
-}
-
-/** From a version screen: a set of the images the filters show now. */
-export function NewSetDialog({
-  release,
-  filter,
-  filtered,
-  describe,
-  onClose,
-}: {
-  release: ReleaseInfo;
-  filter: ItemFilter & { edited?: boolean; suspect?: string; mistake?: string; check?: string; picks?: string[] };
-  filtered: number;
-  describe: string;
-  onClose: () => void;
-}) {
-  const [name, setName] = useState(`${release.dataset.name} 라벨링`);
-  const [instructions, setInstructions] = useState("");
-  // images to a part: up to every image of the set (one part, one person); a number over it reads as it
-  const most = Math.max(1, filtered);
-  const [partText, setPartText] = useState(String(Math.min(50, most)));
-  const partSize = Math.min(most, Math.max(1, Math.floor(Number(partText)) || 1));
-  const [review, setReview] = useState(false); // approving · sending back: asked for, not by default
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const parts = Math.ceil(filtered / Math.max(1, partSize));
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    setError(null);
-    try {
-      const made = await api<LabelSetView>("/label-sets", {
-        body: { release_id: release.id, name, instructions, filter, part_size: partSize, review },
-      });
-      window.location.hash = `#/labeling/${made.id}`;
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <Modal title="라벨링 묶음 만들기" onClose={onClose}>
-      <form onSubmit={submit}>
-        <p className="muted">
-          지금 거른 이미지 {filtered.toLocaleString()}장{describe ? ` (${describe})` : ""}을 일감으로 나눠 사람에게 맡깁니다. 라벨은 데이터셋의
-          작업 중에 모이고, "버전으로 확정"하면 새 버전이 됩니다.
-        </p>
-        <MixNotice release={release} />
-        <label>
-          이름
-          <input value={name} onChange={(e) => setName(e.target.value)} required autoFocus />
-        </label>
-        <label>
-          지시문 <span className="muted small">(선택 · 라벨링하는 사람에게 보임)</span>
-          <textarea value={instructions} onChange={(e) => setInstructions(e.target.value)} rows={3} placeholder="예: 사람과 차를 박스로, 30픽셀보다 작은 것은 빼기" />
-        </label>
-        <div className="form-row">
-          <label>
-            일감 하나에 이미지
-            <input
-              type="number"
-              min={1}
-              max={most}
-              value={partText}
-              onChange={(e) => setPartText(e.target.value !== "" && Number(e.target.value) > most ? String(most) : e.target.value)}
-              onBlur={() => setPartText(String(partSize))}
-            />
-          </label>
-          <label className="check" style={{ alignSelf: "end" }}>
-            <input type="checkbox" checked={review} onChange={(e) => setReview(e.target.checked)} /> 다른 사람이 확인하기 (승인 · 돌려보내기)
-          </label>
-        </div>
-        <p className="muted small">
-          {parts === 1 ? "일감 1개가 생깁니다(한 사람이 모두)." : `일감 ${parts.toLocaleString()}개가 생깁니다.`} 맡길 사람은 만든 뒤 보드에서 정합니다.
-          {parts > 1 && (
-            <button type="button" className="link small" onClick={() => setPartText(String(most))}>
-              한 사람에게 모두 (일감 1개)
-            </button>
-          )}
-        </p>
-        {error && <div className="error">{error}</div>}
-        <div className="modal-actions">
-          <button type="button" onClick={onClose}>
-            취소
-          </button>
-          <button className="primary" disabled={saving || filtered === 0 || !name.trim()}>
-            만들기
-          </button>
-        </div>
-      </form>
-    </Modal>
   );
 }
 

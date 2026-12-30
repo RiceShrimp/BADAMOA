@@ -26,7 +26,6 @@ from .catalog_models import (
     Dataset,
     Item,
     LabelRevision,
-    LabelSet,
     LabelSetItem,
     LabelSetPart,
     Project,
@@ -93,7 +92,7 @@ def labeling_board(db: Session, settings: HubSettings, user: User) -> dict[str, 
     """My parts first (what is left to label or review), then every project's labeling sets."""
     tasks = catalog.project_tasks(db)
     projects = {p.id: p for p in _projects(db)}
-    sets = [s for s in db.scalars(select(LabelSet).order_by(LabelSet.created_at.desc())) if s.project_id in projects]
+    sets = [s for s in db.scalars(labeling.live_sets()) if s.project_id in projects]
     mine: list[dict[str, Any]] = []
     groups: dict[str, list[dict[str, Any]]] = {}
     totals = Counter()

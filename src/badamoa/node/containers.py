@@ -284,7 +284,7 @@ def pull_failure(image: str, output: str, hub_url: str = "") -> str:
         )
         return (
             f"{failed} 레지스트리 {registry}는 HTTPS 없이(또는 믿을 수 없는 인증서로) 열려 있는데, "
-            "이 서버의 Docker는 그런 레지스트리를 허용하지 않고, 노드가 root가 아니라 직접 허용하지 못했습니다. "
+            "이 서버의 Docker는 그런 레지스트리를 허용하지 않고, MOA 프로그램이 root가 아니라 직접 허용하지 못했습니다. "
             + fix
             + "(Docker의 insecure-registries에 넣고 설정을 다시 읽게 함, 돌고 있는 컨테이너는 그대로). "
             f'Windows · Mac의 Docker Desktop은 Settings → Docker Engine에 "insecure-registries": ["{registry}"]를 넣습니다.'
@@ -414,7 +414,7 @@ def _move_docker(home: Path, current: str, need: int, log: Callable[[str], None]
 
     job = os.environ.get("BADAMOA_JOB_ID", "")
     if not sys.platform.startswith("linux") or not hasattr(os, "geteuid") or os.geteuid() != 0 or not job:
-        log("노드가 root가 아니라(sudo 없이 설치) Docker 이미지 위치를 자동으로 옮기지 못합니다.")
+        log("MOA 프로그램이 root가 아니라(sudo 없이 설치) Docker 이미지 위치를 자동으로 옮기지 못합니다.")
         return False
     targets = docker_root.choices(current)
     if not targets:

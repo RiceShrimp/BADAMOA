@@ -101,9 +101,9 @@ const STEP_KINDS: { group: string; kinds: { kind: StepKind; label: string; what:
       {
         kind: "sync",
         label: "서버로 보내기",
-        what: "이 버전의 이미지 파일을 고른 서버에 미리 복사 (학습 단계에서 노드를 고르면 그 노드가 알아서 받으므로 보통은 필요 없음)",
+        what: "이 버전의 이미지 파일을 고른 서버에 미리 복사 (학습 단계에서 서버를 고르면 그 서버가 알아서 받으므로 보통은 필요 없음)",
       },
-      { kind: "embed", label: "임베딩", what: "이미지 탐색용 벡터를 벡터가 없는 이미지만 만듦 (임베딩용 서버, 학습 뒤면 학습한 서버가 받은 이미지로)" },
+      { kind: "embed", label: "임베딩", what: "이미지 탐색에 쓸 임베딩을 아직 없는 이미지만 만듦 (임베딩용 서버, 학습 뒤면 학습한 서버가 받은 이미지로)" },
     ],
   },
   {
@@ -119,9 +119,9 @@ const STEP_KINDS: { group: string; kinds: { kind: StepKind; label: string; what:
     group: "모델",
     kinds: [
       { kind: "train", label: "학습", what: "지금 버전으로 학습해 모델 등록" },
-      { kind: "sweep", label: "탐색", what: "하이퍼파라미터 탐색, 가장 좋은 실행의 모델을 다음 단계로" },
+      { kind: "sweep", label: "탐색", what: "학습 설정 탐색, 가장 좋은 실행의 모델을 다음 단계로" },
       { kind: "eval", label: "평가", what: "모델을 버전 · split에서 평가 (검수의 모델 기준으로도)" },
-      { kind: "promote", label: "승격", what: "지금 SOTA보다 나을 때만 alias를 옮김 (게이트)" },
+      { kind: "promote", label: "승격", what: "지금 별칭(SOTA 등)이 붙은 모델보다 나을 때만 별칭을 옮김" },
       { kind: "export", label: "내보내기", what: "모델을 ONNX 등으로" },
     ],
   },
@@ -300,7 +300,7 @@ function PipelineBoard({ projectId }: { projectId: string }) {
         <Stat icon="flow" label="파이프라인" value={t?.pipelines ?? "–"} sub={t?.watching ? `새 버전 감시 ${t.watching}` : "새 버전 감시 없음"} />
         <Stat icon="activity" label="진행 중" value={t?.going ?? "–"} sub={`실행 ${t?.runs ?? 0}번`} />
         <Stat icon="check" label="완료" value={t?.succeeded ?? "–"} sub={`승격 ${t?.promoted ?? 0}번`} />
-        <Stat icon="minus" label="기준 미달" value={t?.held ?? "–"} sub="게이트에서 멈춤 (승격 안 함 등)" />
+        <Stat icon="minus" label="기준 미달" value={t?.held ?? "–"} sub="기준을 넘지 못해 멈춤 (승격 안 함 등)" />
         <Stat icon="x" label="실패 · 멈춤" value={t?.failed ?? "–"} sub="실행에서 이유를 봅니다" />
       </div>
 
@@ -697,7 +697,7 @@ function Composer({ templateId = "", pipelineId = "" }: { templateId?: string; p
         <div>
           <h1>{editing ? `${editing.name} 단계 고치기` : "새 파이프라인"}</h1>
           <p className="muted">
-            단계를 순서대로 놓습니다. 단계는 앞 단계가 성공하면 시작하고, 게이트(승격 · 기준을 둔 단계)는 기준을 넘어야 다음으로 갑니다. 단계를 누르면
+            단계를 순서대로 놓습니다. 단계는 앞 단계가 성공하면 시작하고, 기준이 있는 단계(승격 등)는 기준을 넘어야 다음으로 갑니다. 단계를 누르면
             설정이 열립니다. 돌 수 없는 순서는 그 단계 아래에 이유가 나오고, 고치기 전에는 저장되지 않습니다.
           </p>
         </div>
@@ -747,7 +747,7 @@ function Composer({ templateId = "", pipelineId = "" }: { templateId?: string; p
                 <button type="button" className="pl-compose-head" onClick={() => update(s.key, { open: !s.open })} aria-expanded={s.open}>
                   <span className="pl-spec-n">{i + 1}</span>
                   <strong>{KIND_LABEL[s.kind]}</strong>
-                  {isGate(s.kind, s.config) && <span className="tag">게이트</span>}
+                  {isGate(s.kind, s.config) && <span className="tag">기준 있음</span>}
                   <span className="muted small ellipsis">{describe(s, steps, i, data)}</span>
                 </button>
                 <span className="pl-compose-tools">
@@ -887,7 +887,7 @@ function describe(s: Draft, steps: Draft[], index: number, data: ComposeData): s
     case "sync":
       return `${node(c.node_id)}(으)로`;
     case "embed":
-      return `벡터가 없는 이미지만${where || " · 이미지가 있는 임베딩용 서버에서"}`;
+      return `임베딩이 없는 이미지만${where || " · 이미지가 있는 임베딩용 서버에서"}`;
     case "autolabel":
       return `${who} · 라벨 안 한 이미지${c.accept != null && c.accept !== "" ? ` · 확신도 ${c.accept} 이상 자동 승인` : ""}${where}`;
     case "label": {
@@ -1020,7 +1020,7 @@ function StepEditor({
             </option>
           ))}
         </select>
-        {required && options.length === 0 && <span className="pl-hint pl-lead">alias(SOTA 등)가 붙은 모델이 없습니다. 앞에 학습이나 탐색을 넣으세요.</span>}
+        {required && options.length === 0 && <span className="pl-hint pl-lead">별칭(SOTA 등)이 붙은 모델이 없습니다. 앞에 학습이나 탐색을 넣으세요.</span>}
       </label>
     );
   };
@@ -1188,7 +1188,7 @@ function StepEditor({
       fields = (
         <>
           <p className="muted small">
-            이 버전의 이미지 파일을 고른 서버에 미리 복사합니다(그 서버에 이미 있으면 그대로 넘어감). 학습 단계에서 "노드 고르기"를 하면 그 노드가
+            이 버전의 이미지 파일을 고른 서버에 미리 복사합니다(그 서버에 이미 있으면 그대로 넘어감). 학습 단계에서 "서버 고르기"를 하면 그 서버가
             학습 전에 알아서 받으므로, 보통은 넣지 않아도 됩니다.
           </p>
           <div className="form-row">{nodeSelect}</div>
@@ -1199,7 +1199,7 @@ function StepEditor({
       fields = (
         <>
           <p className="muted small">
-            이미지 탐색의 &quot;임베딩 만들기&quot;와 같습니다. 그때의 버전에서 벡터가 없는 이미지만 임베딩용 서버가 만들고, 모두 있으면 건너뜁니다. 학습
+            이미지 탐색의 &quot;임베딩 만들기&quot;와 같습니다. 그때의 버전에서 임베딩이 없는 이미지만 임베딩용 서버가 만들고, 모두 있으면 건너뜁니다. 학습
             단계 뒤에 두면 학습한 서버가 받아 둔 이미지로 만들어 다시 옮기지 않습니다(그 서버에 임베딩용 역할이 있을 때).
           </p>
           <div className="form-row">
@@ -1520,7 +1520,7 @@ function PlaceSelect({
       {!places && <span className="muted small">서버를 찾는 중…</span>}
       {places?.problem && <span className="bad-text small">{places.problem}</span>}
       {places && !places.problem && nodes.length > 0 && !nodes.some((n) => n.fits) && (
-        <span className="bad-text small">이 단계를 할 수 있는 서버가 없습니다. 노드 설정에서 역할을 확인하세요.</span>
+        <span className="bad-text small">이 단계를 할 수 있는 서버가 없습니다. 서버 설정에서 역할을 확인하세요.</span>
       )}
     </label>
   );
@@ -1705,7 +1705,7 @@ function PipelinePage({ pipelineId }: { pipelineId: string }) {
               <li key={`${s.kind}-${i}`}>
                 <span className="pl-spec-n">{i + 1}</span>
                 <strong>{s.label}</strong>
-                {s.gate && <span className="tag">게이트</span>}
+                {s.gate && <span className="tag">기준 있음</span>}
                 <span className="muted">{s.summary}</span>
               </li>
             ))}
@@ -1912,7 +1912,7 @@ function StepCard({ step: s, measured }: { step: PipelineStepView; measured: str
       <div className="card pl-tl-card">
         <div className="pl-tl-head">
           <strong>{s.label}</strong>
-          {s.gate && <span className="tag">게이트</span>}
+          {s.gate && <span className="tag">기준 있음</span>}
           <span className={`pl-tl-state ${s.status}`}>{STATE_LABEL[s.status]}</span>
           <span className="muted small">{s.summary}</span>
           {s.started_at && (

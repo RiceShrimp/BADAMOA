@@ -294,6 +294,72 @@
 }
 
 /* ---- a release: tabs ---- */
+/* ---- a version's head: its numbers in one line, what to know of it in one more; the rest is under 정보 ---- */
+.version-numbers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.version-numbers > span {
+  white-space: nowrap;
+}
+.version-numbers .split-dot {
+  position: static;
+  display: inline-block;
+  margin-right: 5px;
+  vertical-align: 1px;
+}
+.version-numbers .sep {
+  width: 1px;
+  height: 14px;
+  background: var(--border-strong);
+}
+.version-alerts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: var(--warn-soft);
+  color: var(--text);
+  font-size: 13px;
+  text-decoration: none;
+}
+.version-alerts > .icon {
+  flex: none;
+  color: var(--warn);
+}
+.version-alerts > strong,
+.version-alerts > .link {
+  flex: none;
+}
+.version-alerts > .ellipsis {
+  flex: 1;
+  min-width: 0;
+}
+.head-note {
+  display: block;
+  overflow: hidden;
+  max-width: 62ch;
+  color: var(--muted);
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.head-note:hover {
+  color: var(--text);
+}
+.version-facts dl.info {
+  max-width: none;
+}
+.version-info > .card h3 {
+  margin: 0 0 8px;
+}
 .tabs {
   display: flex;
   flex-wrap: wrap;

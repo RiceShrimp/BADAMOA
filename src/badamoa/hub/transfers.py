@@ -101,7 +101,7 @@ def allowed_nodes(db: Session, node_ids: list[str]) -> list[Node]:
     for node_id in dict.fromkeys(node_ids):
         node = db.get(Node, node_id)
         if node is None:
-            raise ServiceError(404, "고른 노드를 찾을 수 없습니다. 노드 목록을 새로 고친 뒤 다시 고르세요.")
+            raise ServiceError(404, "고른 서버를 찾을 수 없습니다. 서버 목록을 새로 고친 뒤 다시 고르세요.")
         if not node.enabled:
             raise ServiceError(400, f"{node.name}은 작업을 받지 않도록 꺼 두었습니다.")
         picked.append(node)
@@ -124,12 +124,12 @@ def check_route(source: Node, receiver: Node) -> None:
     need = ".".join(str(n) for n in SYNC_SINCE)
     if not _knows_sync(receiver.agent_version or ""):
         version = receiver.agent_version or "버전 모름"
-        why = f"다른 노드의 이미지를 받을 수 없습니다. {need} 이상이어야 합니다"
+        why = f"다른 서버의 이미지를 받을 수 없습니다. {need} 이상이어야 합니다"
         raise ServiceError(400, f"{receiver.name}({version})는 {why}.")
     serve = (source.metrics or {}).get("serve") or {}
     if not _knows_sync(source.agent_version or "") or not serve.get("port"):
         why = serve.get("error") or f"{need} 이상이어야 하고 이미지 전송용 포트가 열려 있어야 합니다"
-        raise ServiceError(400, f"이미지가 있는 {source.name}가 다른 노드로 이미지를 보낼 수 없습니다: {why}.")
+        raise ServiceError(400, f"이미지가 있는 {source.name}가 다른 서버로 이미지를 보낼 수 없습니다: {why}.")
 
 
 def sync_job(db: Session, user: User, release_id: str, node: Node, via: str = "api", set_id: str = "") -> Job:
@@ -163,7 +163,7 @@ def _only(job: Job) -> Any:
 def _running_job(db: Session, node: Node, job_id: str) -> Job:
     job = db.get(Job, job_id)
     if job is None or job.node_id != node.id or job.status != "running":
-        raise ServiceError(404, "이 노드에서 실행 중인 작업이 아닙니다.")
+        raise ServiceError(404, "이 서버에서 실행 중인 작업이 아닙니다.")
     if job.type not in ("data.sync", "train.run"):
         raise ServiceError(400, "이미지를 받는 작업이 아닙니다.")
     return job

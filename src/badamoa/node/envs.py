@@ -77,7 +77,7 @@ def find_uv() -> str:
         found = str(where["uv"]) if where else None
     if not found:
         raise RuntimeError(
-            "uv를 찾을 수 없습니다. 환경을 자동으로 만들려면 이 노드에 uv가 필요합니다 "
+            "uv를 찾을 수 없습니다. 환경을 자동으로 만들려면 이 서버에 uv가 필요합니다 "
             "(https://docs.astral.sh/uv/). 설치한 뒤 Node Agent를 다시 시작하세요."
         )
     return found
@@ -223,7 +223,7 @@ def ensure(
         shutil.rmtree(env, ignore_errors=True)  # leftovers of an interrupted build
         cached = uv_env(places.of(home))
         if cached:
-            log(f"uv 캐시: {cached['UV_CACHE_DIR']} (이 노드의 것: 노드를 지우면 함께 지워짐)")
+            log(f"uv 캐시: {cached['UV_CACHE_DIR']} (이 서버의 것: 서버를 지우면 함께 지워짐)")
         _run([uv, "venv", "--color", "never", "--python", python, str(env)], log, cached)
         install = [uv, "pip", "install", "--color", "never", "--python", str(python_of(env))]
         if torch:

@@ -649,7 +649,7 @@ async def artifact(
         with hub.db.session() as db:
             node = services.authenticate_node(db, token)
             if node is None:
-                raise HTTPException(status_code=401, detail="노드 인증 실패")
+                raise HTTPException(status_code=401, detail="서버 인증 실패")
             training._running(db, node, job_id, keeping=kind != "weights")
 
     await anyio.to_thread.run_sync(check)

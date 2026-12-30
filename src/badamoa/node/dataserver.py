@@ -106,7 +106,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         files = resp.json().get("files") or []
         allowed = {int(f["id"]) for f in files}
-        errors = [{"id": i, "reason": "이 노드에 등록된 이 버전의 이미지가 아닙니다."} for i in ids if i not in allowed]
+        errors = [{"id": i, "reason": "이 서버에 등록된 이 버전의 이미지가 아닙니다."} for i in ids if i not in allowed]
         self.send_response(200)
         self.send_header("Content-Type", "application/x-tar")
         self.end_headers()
@@ -178,7 +178,7 @@ class DataServer:
             self._server = _Server(self.port, self._hub, self._node_id)
         except OSError as e:
             self.error = f"포트 {self.port}를 열지 못했습니다: {e}"
-            log.warning("이미지 전송용 %s. 다른 노드가 이 노드의 이미지를 받을 수 없습니다.", self.error)
+            log.warning("이미지 전송용 %s. 다른 서버가 이 서버의 이미지를 받을 수 없습니다.", self.error)
             return 0
         threading.Thread(target=self._server.serve_forever, name="data-server", daemon=True).start()
         self.port = self._server.server_address[1]

@@ -72,9 +72,9 @@ export function MigrationPanel() {
     <section className="card migration">
       <h3>Hub 옮기기</h3>
       <p className="muted">
-        이 Hub를 다른 PC로 옮길 때 씁니다. 파일 하나로 내보내고 새 PC에서 가져온 뒤, 아래에 새 Hub 주소를 적으면 노드와 접속하는 사람이 새
+        이 Hub를 다른 PC로 옮길 때 씁니다. 파일 하나로 내보내고 새 PC에서 가져온 뒤, 아래에 새 Hub 주소를 적으면 서버와 접속하는 사람이 새
         Hub로 넘어갑니다. 계정 · 프로젝트 · 데이터셋 기록 · 학습 · 모델 · 평가 · 썸네일 · 결과 파일이 모두 갑니다. 데이터셋 원본과 받아 둔 이미지는
-        노드에 있어 옮기지 않아도 됩니다.
+        서버에 있어 옮기지 않아도 됩니다.
       </p>
       {view.imported && (
         <div className="notice">
@@ -89,16 +89,16 @@ export function MigrationPanel() {
           <p>
             파일 크기 약 <strong>{size(view.bytes)}</strong>{" "}
             <span className="muted small">
-              (DB {size(view.parts.database)} · Hub 저장 파일 {view.files.toLocaleString()}개 {size(view.parts.storage)} · 노드 패키지{" "}
+              (DB {size(view.parts.database)} · Hub 저장 파일 {view.files.toLocaleString()}개 {size(view.parts.storage)} · 서버 설치 파일{" "}
               {size(view.parts.wheels)})
             </span>
           </p>
           <ul className="muted small">
             {view.stays.originals.length > 0 && (
               <li>
-                이 PC의 노드({view.stays.local_node})에 원본이 있는 데이터셋 폴더 {view.stays.originals.length}개(
+                이 PC의 서버({view.stays.local_node})에 원본이 있는 데이터셋 폴더 {view.stays.originals.length}개(
                 {view.stays.originals.slice(0, 3).join(", ")}
-                {view.stays.originals.length > 3 ? " …" : ""})는 이 PC에 남습니다. 이 PC를 노드로 남겨 두면 새 Hub에서도 그대로 씁니다.
+                {view.stays.originals.length > 3 ? " …" : ""})는 이 PC에 남습니다. 이 PC를 서버로 남겨 두면 새 Hub에서도 그대로 씁니다.
               </li>
             )}
             {view.stays.registry && (
@@ -197,10 +197,10 @@ export function MigrationPanel() {
             </li>
           </ol>
 
-          <h4>3. 노드와 접속을 새 Hub로 넘기기</h4>
+          <h4>3. 서버와 접속을 새 Hub로 넘기기</h4>
           {view.phase === "moved" ? (
             <p>
-              <strong>{view.url}</strong>(으)로 넘겼습니다. 노드는 다음 신호 때 새 Hub가 자기를 아는지 확인하고 넘어가며, 이 Hub에 접속하는 사람은 새
+              <strong>{view.url}</strong>(으)로 넘겼습니다. 서버는 다음 신호 때 새 Hub가 자기를 아는지 확인하고 넘어가며, 이 Hub에 접속하는 사람은 새
               Hub로 안내됩니다.
             </p>
           ) : (
@@ -211,7 +211,7 @@ export function MigrationPanel() {
             <button
               className="primary"
               disabled={busy || !url.trim()}
-              onClick={() => void act("/migration/hand-over", { url: url.trim() }, `노드와 접속을 ${url.trim()}(으)로 넘길까요?`)}
+              onClick={() => void act("/migration/hand-over", { url: url.trim() }, `서버와 접속을 ${url.trim()}(으)로 넘길까요?`)}
             >
               넘기기
             </button>
@@ -220,7 +220,7 @@ export function MigrationPanel() {
           <table className="plain compact">
             <thead>
               <tr>
-                <th>노드</th>
+                <th>서버</th>
                 <th>이 Hub에</th>
               </tr>
             </thead>
@@ -252,7 +252,7 @@ export function MigrationPanel() {
                 "/migration/cancel",
                 undefined,
                 view.phase === "moved"
-                  ? "옮기기를 취소할까요? 이미 새 Hub로 넘어간 노드는 그대로 새 Hub에 있습니다."
+                  ? "옮기기를 취소할까요? 이미 새 Hub로 넘어간 서버는 그대로 새 Hub에 있습니다."
                   : "옮기기를 취소하고 이 Hub를 다시 쓸까요?",
               )
             }

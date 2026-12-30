@@ -16,7 +16,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from sqlalchemy import and_, case, func, insert, literal, or_, select
+from sqlalchemy import and_, case, exists, func, insert, literal, or_, select
 from sqlalchemy.orm import Session
 
 from badamoa import video as video_import
@@ -253,6 +253,45 @@ def project_tasks(db: Session) -> dict[str, list[str]]:
     return found
 
 
+def live_item() -> Any:
+    """Of an image: some version that is not in the trash (or a work in progress) has it."""
+    alive = select(Release.id).where(Release.deleted_at.is_(None))
+    return exists().where(ReleaseItem.item_id == Item.id, ReleaseItem.release_id.in_(alive))
+
+
+_live_images: dict[str, tuple[Any, int]] = {}  # per project with something in the trash: what it was counted for, how many
+
+
+def project_images(db: Session) -> dict[str, int]:
+    """How many images each project has, without those only versions in the trash have. Asked every few seconds: a
+    project with nothing in the trash is counted by its images alone, any other again once its versions changed."""
+    images = dict(db.execute(select(Item.project_id, func.count(Item.id)).group_by(Item.project_id)).all())
+    binned = (
+        select(Dataset.project_id)
+        .join(Release, Release.dataset_id == Dataset.id)
+        .where(Release.deleted_at.is_not(None))
+    )
+    versions = (
+        select(Dataset.project_id, Release.id, Release.status, Release.base_release_id)
+        .join(Dataset, Dataset.id == Release.dataset_id)
+        .where(Release.deleted_at.is_(None))
+        .order_by(Release.id)
+    )
+    alive: dict[str, list[Any]] = {project_id: [] for project_id in db.scalars(binned.distinct())}
+    for project_id, *version in db.execute(versions):
+        if project_id in alive:
+            alive[project_id].append(tuple(version))
+    for project_id, now in alive.items():
+        if project_id not in images:
+            continue
+        key = (images[project_id], tuple(now))
+        if _live_images.get(project_id, (None, 0))[0] != key:
+            query = select(func.count(Item.id)).where(Item.project_id == project_id, live_item())
+            _live_images[project_id] = (key, db.scalar(query) or 0)
+        images[project_id] = _live_images[project_id][1]
+    return images
+
+
 def list_projects(db: Session) -> list[dict[str, Any]]:
     projects = db.scalars(select(Project).where(Project.deleted_at.is_(None)).order_by(Project.folder, Project.name)).all()
     tasks = project_tasks(db)
@@ -264,7 +303,7 @@ def list_projects(db: Session) -> list[dict[str, Any]]:
             .group_by(Dataset.project_id)
         ).all()
     )
-    items = dict(db.execute(select(Item.project_id, func.count(Item.id)).group_by(Item.project_id)).all())
+    items = project_images(db)
     return [
         {
             "id": p.id,
@@ -647,14 +686,14 @@ def import_node_problem(node: Node | None) -> None:
     if not node.enabled:
         raise ServiceError(400, f"{node.name}은(는) 작업을 받지 않도록 되어 있습니다.")
     if not registry.has_role(node, registry.STORES):
-        hint = "데이터가 있는 서버의 노드 설정에서 '데이터 서버용'을 켜세요"
+        hint = "데이터가 있는 서버의 설정에서 '데이터 서버용'을 켜세요"
         raise ServiceError(400, f"{node.name}은(는) 데이터 서버용 서버가 아닙니다. {hint}.")
 
 
 def _import_job(db: Session, node: Node, job_id: str) -> Job:
     job = db.get(Job, job_id)
     if job is None or job.node_id != node.id or job.type != "data.import" or job.status != "running":
-        raise ServiceError(404, "이 노드에서 실행 중인 가져오기 작업이 아닙니다.")
+        raise ServiceError(404, "이 서버에서 실행 중인 가져오기 작업이 아닙니다.")
     return job
 
 
@@ -2129,7 +2168,7 @@ def item_detail(
     member = db.get(ReleaseItem, (release_id, item_id))
     item = db.get(Item, item_id)
     if member is None or item is None:
-        raise ServiceError(404, "이 버전에 없는 항목입니다.")
+        raise ServiceError(404, "이 버전에 없는 이미지입니다.")
     spaces = {s.id: s for s in db.scalars(select(LabelSpace).where(LabelSpace.project_id == item.project_id))}
     revisions = db.scalars(select(LabelRevision).where(LabelRevision.item_id == item_id).order_by(LabelRevision.rev)).all()
     rev_numbers = {r.id: r.rev for r in revisions}
@@ -2504,7 +2543,7 @@ def new_release(
         if db.get(Dataset, other.dataset_id).project_id != project_id:
             raise ServiceError(400, "다른 프로젝트의 버전은 합칠 수 없습니다.")
         if other.label_space_id != first.label_space_id:
-            raise ServiceError(400, "클래스 목록(라벨 공간)이 다른 버전은 합칠 수 없습니다.")
+            raise ServiceError(400, "클래스 목록이 다른 버전은 합칠 수 없습니다.")
         if not task_names.same(release_task(db, other), dataset_task(first_dataset)):
             raise ServiceError(400, "태스크가 다른 버전은 합칠 수 없습니다.")
     if group_by not in (None, "", *division.BY):
@@ -2543,7 +2582,7 @@ def new_release(
     if dry_run:
         return {**summary, **({"division": divided.view} if divided is not None else {})}
     if not members:
-        raise ServiceError(400, "고른 조건에 맞는 항목이 없어 버전을 만들 수 없습니다.")
+        raise ServiceError(400, "고른 조건에 맞는 이미지가 없어 버전을 만들 수 없습니다.")
     how = ["restart"] if restart else []
     how += ["join"] if len(releases) > 1 else ["part"] if match else []
     how += ["classes"] if plan else []

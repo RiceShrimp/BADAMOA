@@ -275,7 +275,7 @@ def _counts(db: Session) -> dict[str, dict[str, int]]:
                 .group_by(Dataset.project_id)
             ).all()
         ),
-        "items": dict(db.execute(select(Item.project_id, func.count(Item.id)).group_by(Item.project_id)).all()),
+        "items": catalog.project_images(db),
         "runs": dict(
             db.execute(
                 select(Run.project_id, func.count(Run.id)).where(Run.deleted_at.is_(None)).group_by(Run.project_id)
@@ -563,7 +563,7 @@ def set_class_color(db: Session, release_id: str, class_id: int, color: str) -> 
     classes = [dict(c) for c in space.classes]
     found = next((c for c in classes if int(c["id"]) == class_id), None)
     if found is None:
-        raise ServiceError(404, "그 클래스가 이 버전의 라벨 공간에 없습니다.")
+        raise ServiceError(404, "그 클래스가 이 버전의 클래스 목록에 없습니다.")
     if color:
         found["color"] = color.lower()
     else:

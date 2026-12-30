@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { TagList } from "./Annotate";
 import { METRIC_LABEL, type Run, STAGE_LABEL, keyMetrics, metric } from "./trainTypes";
-import { Badge, STATUS_LABEL, duration, timeAgo } from "./ui";
+import { Badge, STATUS_LABEL, duration, timeAgo, openRow, pressed } from "./ui";
 
 /** Settings that are bookkeeping rather than a choice worth a column. */
 const HIDDEN_SETTINGS = new Set([
@@ -95,7 +95,7 @@ function columnsFor(runs: Run[], task: string): Column[] {
     { key: "i:template", label: "모델 종류", group: "정보", value: (r) => r.template.variant || r.template.title },
     {
       key: "i:node",
-      label: "노드",
+      label: "서버",
       group: "정보",
       value: (r) => r.node_name,
       cell: (r) => r.node_name ?? <span className="muted">배정 대기</span>,
@@ -295,7 +295,7 @@ export function RunTable({
     <th
       key={key}
       className={`sortable ${numeric ? "right" : ""}`}
-      onClick={() => sortBy(key)}
+      {...pressed(() => sortBy(key))}
       aria-sort={sort?.key === key ? (sort.dir === 1 ? "ascending" : "descending") : undefined}
       title="눌러서 정렬"
     >
@@ -337,7 +337,7 @@ export function RunTable({
             {rows.map((run) => {
               const slot = compared.indexOf(run.id) + 1;
               return (
-                <tr key={run.id} className="clickable" onClick={() => (window.location.hash = `#/training/${run.id}`)}>
+                <tr key={run.id} {...openRow(() => (window.location.hash = `#/training/${run.id}`))}>
                   {onCompare && (
                     <td onClick={(e) => e.stopPropagation()} className="pick">
                       <label

@@ -199,11 +199,11 @@ export function NewReleaseDialog({
     <Modal title="새 버전 만들기" onClose={onClose}>
       <form onSubmit={submit}>
         <p className="muted">
-          {release.dataset.name} {release.version}의 항목으로 새 버전을 만듭니다. 라벨은 이 버전의 것을 그대로 쓰고, 이미지는
+          {release.dataset.name} {release.version}의 이미지로 새 버전을 만듭니다. 라벨은 이 버전의 것을 그대로 쓰고, 이미지는
           옮기거나 복사하지 않습니다.
         </p>
         <label>
-          담을 항목
+          담을 이미지
           <select value={take} onChange={(e) => setTake(e.target.value as typeof take)}>
             <option value="all">이 버전 전체 ({total.toLocaleString()}개)</option>
             {filtering && (
@@ -334,10 +334,10 @@ export function NewReleaseDialog({
         </label>
         <div className="notice">
           {preview
-            ? `새 버전: 항목 ${preview.items.toLocaleString()}개 · ${splitText(divide && division ? division.splits : preview.splits)}${plan.body ? ` · 클래스 ${preview.classes}개` : ""}`
+            ? `새 버전: 이미지 ${preview.items.toLocaleString()}장 · ${splitText(divide && division ? division.splits : preview.splits)}${plan.body ? ` · 클래스 ${preview.classes}개` : ""}`
             : error
               ? null
-              : "항목 수를 세는 중…"}
+              : "이미지 수를 세는 중…"}
         </div>
         {error && <div className="error">{error}</div>}
         <div className="modal-actions">

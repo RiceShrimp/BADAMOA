@@ -343,7 +343,7 @@ def _clean_compare(value: Any, names: set[str]) -> dict[str, Any] | None:
 
 def _why_not_there(node: Node, settings: HubSettings) -> str:
     if not registry.has_role(node, registry.AUTOLABELS):
-        return f"{node.name}은(는) 오토라벨용 서버가 아닙니다. 노드 설정에서 '오토라벨용'을 켜세요."
+        return f"{node.name}은(는) 오토라벨용 서버가 아닙니다. 서버 설정에서 '오토라벨용'을 켜세요."
     if not asks.answers_questions(node.agent_version or "", SINCE):
         need = ".".join(str(n) for n in SINCE)
         return f"{node.name}의 MOA를 {need} 이상으로 업데이트해야 모듈을 돌릴 수 있습니다."
@@ -1009,7 +1009,7 @@ def _clean_row(row: Any, classes: int) -> tuple[dict[str, Any], list[dict[str, A
 def running_job(db: Session, node: Node, job_id: str) -> Job:
     job = db.get(Job, job_id)
     if job is None or job.node_id != node.id or job.type != "module.run" or job.status != "running":
-        raise ServiceError(404, "이 노드에서 실행 중인 모듈 작업이 아닙니다.")
+        raise ServiceError(404, "이 서버에서 실행 중인 모듈 작업이 아닙니다.")
     return job
 
 

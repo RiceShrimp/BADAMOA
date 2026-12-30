@@ -11,7 +11,7 @@ function problems(said: HiddenListed): string[] {
   if (said.unread) out.push(`읽지 못한 이미지의 ${n(said.unread)}곳은 넣지 못했습니다.`);
   if (said.twice) out.push(`같은 이미지가 폴더에 두 번 있어, 쓰지 않은 쪽의 ${n(said.twice)}곳은 넣지 않았습니다.`);
   if (said.unnamed) out.push(`클래스 목록에 없는 이름의 ${n(said.unnamed)}곳은 이름 없이 넣었습니다.${some(said.unnamed_examples)}`);
-  if (said.not_read) out.push(`서버의 노드(${said.not_read})가 가릴 곳 목록(hidden.json)을 읽을 줄 모릅니다. 폴더에 그 파일이 있으면 노드를 업데이트하고 다시 가져오세요.`);
+  if (said.not_read) out.push(`서버의 MOA(${said.not_read})가 가릴 곳 목록(hidden.json)을 읽을 줄 모릅니다. 폴더에 그 파일이 있으면 서버의 MOA를 업데이트하고 다시 가져오세요.`);
   return out;
 }
 
@@ -36,6 +36,8 @@ export function HiddenProblems({ said }: { said: HiddenListed | null | undefined
     </details>
   );
 }
+
+export const hiddenProblems = (stats: ReleaseStats): boolean => Boolean(stats.hidden_list && problems(stats.hidden_list).length);
 
 /** On a version imported from a folder: what its list of places to hide gave. */
 export function HiddenRecord({ stats }: { stats: ReleaseStats }) {
@@ -72,7 +74,7 @@ export function HiddenSurvey({ found, version }: { found?: { images?: number; pl
   if (version && major === 0 && minor < 124)
     return (
       <span className="muted small field-hint">
-        이 서버의 노드({version})는 가릴 곳 목록(hidden.json)을 읽지 못합니다. 폴더에 그 파일이 있으면 노드를 0.124.0 이상으로 업데이트한 뒤 가져오세요.
+        이 서버의 MOA({version})는 가릴 곳 목록(hidden.json)을 읽지 못합니다. 폴더에 그 파일이 있으면 서버의 MOA를 0.124.0 이상으로 업데이트한 뒤 가져오세요.
       </span>
     );
   if (!found) return null;

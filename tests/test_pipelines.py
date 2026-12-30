@@ -113,7 +113,7 @@ def test_steps_are_checked_before_anything_starts(hub, release):  # noqa: F811
     assert "1번째 단계(평가): 앞에 학습이나 탐색이 없으면 쓸 모델을 고르세요" in refused([EVAL, train])
     assert "쓸 모델을 고르세요" in refused([EXPORT])
     assert "쓸 모델을 고르세요" in refused([{"kind": "autolabel", "config": {}}])
-    assert "모델 이름과 alias" in refused([{"kind": "eval", "config": {"model": {"alias": "SOTA"}}}])
+    assert "모델 이름과 별칭" in refused([{"kind": "eval", "config": {"model": {"alias": "SOTA"}}}])
     # a promotion decides on the evaluation right before it, of the model made before that
     assert "2번째 단계(승격)" in refused([train, PROMOTE])
     assert "바로 앞의 평가" in refused([train, EVAL, train, PROMOTE])

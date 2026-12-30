@@ -617,7 +617,7 @@ def _servers(db: Session, settings: HubSettings, release: Release, set_id: str =
         if status_now != "online":
             why.append("응답 없음")
         if not registry.has_role(node, registry.AUTOLABELS):
-            why.append("오토라벨용 서버가 아님 (노드 설정에서 '오토라벨용'을 켭니다)")
+            why.append("오토라벨용 서버가 아님 (서버 설정에서 '오토라벨용'을 켭니다)")
         if not asks.answers_questions(node.agent_version or "", SINCE):
             why.append(f"MOA {'.'.join(str(n) for n in SINCE)} 이상 필요")
         transfer = node.id not in have

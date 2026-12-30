@@ -49,8 +49,8 @@ BUILTIN_JOB_TYPES: dict[str, JobTypeSpec] = {
             type="data.sync",
             title="이미지 받기",
             description=(
-                "학습 · 평가 · 오토라벨할 노드가 버전의 이미지(오토라벨은 그 묶음의 아직 안 한 이미지만)를 그 이미지가 있는 "
-                "노드에서 직접 받아 둡니다(Hub를 거치지 않음)."
+                "학습 · 평가 · 오토라벨할 서버가 버전의 이미지(오토라벨은 그 묶음의 아직 안 한 이미지만)를 그 이미지가 있는 "
+                "서버에서 직접 받아 둡니다(Hub를 거치지 않음)."
             ),
             hidden=True,
             # set_id: only a labeling set's images not labelled yet (a 오토라벨's)
@@ -60,7 +60,7 @@ BUILTIN_JOB_TYPES: dict[str, JobTypeSpec] = {
             type="data.check",
             title="받아 둔 이미지 확인",
             description=(
-                "다른 노드에서 받아 둔 이미지가 Hub의 기록과 맞는지 보고, clean이면 남길 버전이 쓰지 않는 사본을 지웁니다."
+                "다른 서버에서 받아 둔 이미지가 Hub의 기록과 맞는지 보고, clean이면 남길 버전이 쓰지 않는 사본을 지웁니다."
             ),
             hidden=True,
             params_schema={"type": "object", "properties": {"clean": {"type": "boolean", "default": False}}},
@@ -75,14 +75,14 @@ BUILTIN_JOB_TYPES: dict[str, JobTypeSpec] = {
         JobTypeSpec(
             type="data.frames",
             title="영상에서 뽑은 이미지 정리",
-            description="영상에서 뽑은 이미지 가운데 어느 데이터셋도 쓰지 않는 것을 노드에서 지웁니다.",
+            description="영상에서 뽑은 이미지 가운데 어느 데이터셋도 쓰지 않는 것을 서버에서 지웁니다.",
             hidden=True,
             params_schema={"type": "object", "properties": {"folders": {"type": "array", "default": []}}},
         ),
         JobTypeSpec(
             type="system.info",
             title="시스템 정보",
-            description="노드의 OS, CPU, 메모리, 디스크, GPU, 드라이버 정보를 수집합니다.",
+            description="서버의 OS, CPU, 메모리, 디스크, GPU, 드라이버 정보를 수집합니다.",
             params_schema={"type": "object", "properties": {}},
         ),
         JobTypeSpec(
@@ -95,7 +95,7 @@ BUILTIN_JOB_TYPES: dict[str, JobTypeSpec] = {
         JobTypeSpec(
             type="data.import",
             title="데이터셋 가져오기",
-            description="노드에 있는 YOLO/COCO 형식 데이터셋을 복사 없이 등록합니다. 영상 폴더는 이미지를 뽑아 등록합니다.",
+            description="서버에 있는 YOLO/COCO 형식 데이터셋을 복사 없이 등록합니다. 영상 폴더는 이미지를 뽑아 등록합니다.",
             hidden=True,
             params_schema={
                 "type": "object",
@@ -151,7 +151,7 @@ BUILTIN_JOB_TYPES: dict[str, JobTypeSpec] = {
             type="model.embed",
             title="이미지 임베딩",
             description=(
-                "이미지 탐색에 쓸 이미지마다의 벡터를 노드에서 만들어 Hub에 둡니다. 이미 만든 이미지(같은 내용)는 "
+                "이미지 탐색에 쓸 이미지마다의 임베딩을 서버에서 만들어 Hub에 둡니다. 이미 만든 이미지(같은 내용)는 "
                 "건너뜁니다."
             ),
             hidden=True,
@@ -171,7 +171,7 @@ BUILTIN_JOB_TYPES: dict[str, JobTypeSpec] = {
         JobTypeSpec(
             type="model.run",
             title="모델 작업",
-            description="등록된 모델을 평가하거나, 다른 형식으로 내보내거나, 올린 이미지로 테스트합니다.",
+            description="등록된 모델을 평가하거나, 다른 형식으로 내보내거나, 올린 이미지에 돌려 봅니다.",
             hidden=True,
             params_schema={
                 "type": "object",
@@ -257,7 +257,7 @@ BUILTIN_JOB_TYPES: dict[str, JobTypeSpec] = {
         JobTypeSpec(
             type="env.check",
             title="환경 확인",
-            description="노드에 있는 Python 환경이 실행되는지, 어떤 라이브러리가 들어 있는지 확인합니다.",
+            description="서버에 있는 Python 환경이 실행되는지, 어떤 라이브러리가 들어 있는지 확인합니다.",
             hidden=True,
             params_schema={
                 "type": "object",
@@ -296,7 +296,7 @@ BUILTIN_JOB_TYPES: dict[str, JobTypeSpec] = {
         JobTypeSpec(
             type="template.check",
             title="모델 종류 시험 실행",
-            description="새로 올린 모델 종류를 작은 합성 데이터로 짧게 학습 · 테스트 · 평가 · 내보내기 해 봅니다.",
+            description="새로 올린 모델 종류를 작은 합성 데이터로 짧게 학습 · 추론 · 평가 · 내보내기 해 봅니다.",
             hidden=True,
             params_schema={
                 "type": "object",

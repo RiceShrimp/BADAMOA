@@ -61,7 +61,7 @@ from .train_models import ModelJob, ModelVersion, Pipeline, PipelineRun, Run, Sw
 
 CHUNK = 800  # values bound at once; SQLite takes up to 999
 JOB_WHAT = {"train.run": "학습", "data.export": "내려받기", "data.sync": "서버로 이미지 보내기", "module.run": "모듈 실행"}
-OP_WHAT = {"eval": "평가", "autolabel": "오토라벨", "export": "모델 내보내기", "predict": "모델 테스트"}
+OP_WHAT = {"eval": "평가", "autolabel": "오토라벨", "export": "모델 내보내기", "predict": "모델 추론"}
 
 
 def _chunks(values: Iterable[Any], size: int = CHUNK) -> list[list[Any]]:

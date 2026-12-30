@@ -58,7 +58,7 @@ def start_export(
 def _export_job(db: Session, node: Node, job_id: str) -> Job:
     job = db.get(Job, job_id)
     if job is None or job.node_id != node.id or job.type != "data.export" or job.status != "running":
-        raise ServiceError(404, "이 노드에서 실행 중인 내보내기 작업이 아닙니다.")
+        raise ServiceError(404, "이 서버에서 실행 중인 내보내기 작업이 아닙니다.")
     return job
 
 

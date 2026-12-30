@@ -18,5 +18,5 @@ def script(name: str) -> Path:
     """The script of that name shipped here (nothing else may run)."""
     path = FOLDER / Path(name).name
     if path.suffix != ".py" or not path.is_file() or path.name == "__init__.py":
-        raise RuntimeError(f"이 노드의 MOA에는 임베딩 스크립트 {name}이 없습니다. 노드를 업데이트하세요.")
+        raise RuntimeError(f"이 서버의 MOA에는 임베딩 스크립트 {name}이 없습니다. 서버의 MOA를 업데이트하세요.")
     return path

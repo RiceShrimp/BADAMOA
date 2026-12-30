@@ -8,7 +8,7 @@ import { LayoutSwitch, layoutClass, useCardLayout } from "./CardLayout";
 import { type ApiTokenInfo, type JobPage, type NodeInfo, type User, api } from "./api";
 import { bytesLabel } from "./catalogTypes";
 import { METRIC_NAME, ProjectCard, type ProjectCardInfo } from "./DataBoard";
-import { Badge, Icon, STATUS_LABEL, Stat, VIA_LABEL, duration, gb, timeAgo, usePolling } from "./ui";
+import { Badge, Icon, STATUS_LABEL, Stat, VIA_LABEL, duration, gb, timeAgo, usePolling, openRow } from "./ui";
 
 /** A line of 최근 활동: a sentence for what was done, what to, and how often in a row. */
 interface Activity {
@@ -221,7 +221,7 @@ export function Home({ user, nodes }: { user: User; nodes: NodeInfo[] | null }) 
         <Stat icon="box" label="모델" value={n(totals?.models)} sub={`학습 ${n(totals?.runs)}회`} />
         <Stat
           icon="server"
-          label="온라인 노드"
+          label="온라인 서버"
           value={
             <>
               {online.length}
@@ -252,7 +252,7 @@ export function Home({ user, nodes }: { user: User; nodes: NodeInfo[] | null }) 
         </div>
         {home && home.projects.length === 0 ? (
           <div className="card empty-state">
-            <p className="muted">아직 프로젝트가 없습니다. 데이터 화면에서 프로젝트를 만들고 데이터셋을 가져오세요.</p>
+            <p className="muted">아직 프로젝트가 없습니다. 데이터셋 화면에서 프로젝트를 만들고 데이터셋을 가져오세요.</p>
           </div>
         ) : (
           <div className={`card-grid${layoutClass(layout)}`}>
@@ -279,7 +279,7 @@ export function Home({ user, nodes }: { user: User; nodes: NodeInfo[] | null }) 
                 </tr>
               )}
               {home?.runs.map((run) => (
-                <tr key={run.id} className="clickable" onClick={() => (location.hash = `#/training/${run.id}`)}>
+                <tr key={run.id} {...openRow(() => (location.hash = `#/training/${run.id}`))}>
                   <td>
                     <strong>{run.name}</strong>
                     <div className="muted small">{run.project.name}</div>

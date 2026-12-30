@@ -3,7 +3,7 @@ import { METRIC_NAME, SPLIT_COLOR } from "./DataBoard";
 import { api } from "./api";
 import { type ReleaseInfo, SPLIT_LABEL, STATE_LABEL, classColor } from "./catalogTypes";
 import { metric } from "./trainTypes";
-import { Icon, timeAgo, usePolling } from "./ui";
+import { Icon, timeAgo, usePolling, pressed } from "./ui";
 
 interface Charts {
   splits: Record<string, number>;
@@ -59,7 +59,8 @@ export function ClassesTab({
   const head = (key: typeof sort.key, label: string, right = false) => (
     <th
       className={`sortable ${right ? "right" : ""}`}
-      onClick={() => setSort(sort.key === key ? { key, dir: sort.dir === 1 ? -1 : 1 } : { key, dir: key === "name" || key === "id" ? 1 : -1 })}
+      {...pressed(() => setSort(sort.key === key ? { key, dir: sort.dir === 1 ? -1 : 1 } : { key, dir: key === "name" || key === "id" ? 1 : -1 }))}
+      aria-sort={sort.key === key ? (sort.dir === 1 ? "ascending" : "descending") : undefined}
     >
       {label}
       {sort.key === key ? (sort.dir === 1 ? " ↑" : " ↓") : ""}
@@ -80,7 +81,7 @@ export function ClassesTab({
         <div>
           <h3>클래스</h3>
           <div className="muted small">
-            {release.label_space.name} · 클래스 {release.label_space.classes.length}개 · {Object.keys(stats).length}개가 이 버전에 나옴
+            클래스 {release.label_space.classes.length}개 · {Object.keys(stats).length}개가 이 버전에 나옴
           </div>
         </div>
         <div className="head-actions">
@@ -118,7 +119,7 @@ export function ClassesTab({
                   <td>
                     <label className="swatch-pick" title="색 바꾸기 (화면에만 쓰임)">
                       <i style={{ background: color }} />
-                      <input type="color" value={toHex(color)} onChange={(e) => void paint(c.id, e.target.value)} />
+                      <input type="color" aria-label={`${c.name} 색`} value={toHex(color)} onChange={(e) => void paint(c.id, e.target.value)} />
                     </label>
                   </td>
                   <td className="num muted">{c.id}</td>
@@ -144,7 +145,7 @@ export function ClassesTab({
         </table>
       </div>
       <p className="muted small">
-        색은 화면에만 쓰이고 라벨이나 버전은 바뀌지 않습니다. 클래스를 합치거나 이름을 바꾸는 것은 새 버전을 만드는 방식으로 다음에 넣습니다.
+        색은 화면에만 쓰이고 라벨이나 버전은 바뀌지 않습니다. 클래스의 이름을 바꾸거나 합치거나 빼면 이 버전은 그대로 두고 새 버전을 만듭니다{onEditClasses ? " (위의 이름 바꾸기 · 합치기)" : ""}.
       </p>
     </section>
   );

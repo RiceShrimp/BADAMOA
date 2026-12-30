@@ -90,7 +90,7 @@ def root(home: Path, setting: str = "") -> tuple[Path, str]:
         wanted = Path(setting.strip())
         for ours in (home, places.of(home).work):  # they go with the node, the pictures must not
             if places.same(wanted, ours) or Path(os.path.normpath(ours)) in Path(os.path.normpath(wanted)).parents:
-                return wanted, f"{wanted}은(는) 노드 폴더나 작업 폴더 안이라 쓸 수 없습니다(노드를 지우면 함께 지워짐)."
+                return wanted, f"{wanted}은(는) 서버 폴더나 작업 폴더 안이라 쓸 수 없습니다(서버를 지우면 함께 지워짐)."
         return wanted, "" if places.writable(wanted) else f"관리자가 정한 데이터 폴더 {wanted}에 쓸 수 없습니다."
     saved = home / SAVED
     try:
@@ -110,10 +110,10 @@ def root(home: Path, setting: str = "") -> tuple[Path, str]:
 def of_job(home: Path) -> Path:
     """The data folder for a job of this node, made if it is not there. Raises when it cannot be written."""
     if os.environ.get(ERROR):
-        raise RuntimeError(f"{os.environ[ERROR]} 노드 설정의 '영상에서 뽑은 이미지 위치'를 확인하세요.")
+        raise RuntimeError(f"{os.environ[ERROR]} 서버 설정의 '영상에서 뽑은 이미지 위치'를 확인하세요.")
     folder = Path(os.environ[ENV]) if os.environ.get(ENV) else root(home)[0]
     if not places.writable(folder):
-        raise RuntimeError(f"데이터 폴더 {folder}에 쓸 수 없습니다. 노드 설정의 '영상에서 뽑은 이미지 위치'를 확인하세요.")
+        raise RuntimeError(f"데이터 폴더 {folder}에 쓸 수 없습니다. 서버 설정의 '영상에서 뽑은 이미지 위치'를 확인하세요.")
     return folder
 
 
@@ -287,7 +287,7 @@ def sweep(params: dict[str, Any]) -> dict[str, Any]:
         for text in params.get("folders") or []:
             folder = Path(text)
             if folder.resolve().parent not in bases or not (folder / MARKER).is_file():
-                print(f"이 노드가 영상에서 뽑은 이미지를 둔 폴더가 아니라 건너뜁니다: {folder}")
+                print(f"이 서버가 영상에서 뽑은 이미지를 둔 폴더가 아니라 건너뜁니다: {folder}")
                 continue
             with locked(folder):
                 kept = _registered(client, f"/api/agent/jobs/{job_id}/frames", text)

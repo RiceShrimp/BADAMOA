@@ -22,7 +22,7 @@ export interface CameInSaid {
   turned?: { images: number; by: string; at: string }; // those without a label file were made images to label here
 }
 
-interface CameInView extends CameInSaid {
+export interface CameInView extends CameInSaid {
   imported: boolean;
   /** Where changing what those images are goes: this version while nothing uses it, else the work in progress. */
   place?: { where: "here" | "draft" | ""; why: string; users: string[]; turned?: number; draft_id?: string };

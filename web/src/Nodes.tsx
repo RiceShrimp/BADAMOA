@@ -83,12 +83,12 @@ export function withoutSudo(node: { os?: string; account?: { name: string; admin
 
 export const WITHOUT_SUDO_HINT =
   "sudo 없이 설치되어 이 계정으로만 돕니다. 부팅 때는 이 계정의 crontab으로 켜지고, 방화벽(이미지 전송 포트 8475)과 " +
-  "Docker의 사내 레지스트리 허용 같은 서버 설정은 스스로 하지 못합니다. sudo로 쓰려면 노드 추가의 Linux 명령(sudo)을 " +
-  "이 서버에서 다시 실행하세요: 같은 노드로 이어받고, 이 계정의 노드는 멈춥니다(학습이 돌 때는 끝난 뒤에).";
+  "Docker의 사내 레지스트리 허용 같은 서버 설정은 스스로 하지 못합니다. sudo로 쓰려면 서버 추가의 Linux 명령(sudo)을 " +
+  "이 서버에서 다시 실행하세요: 같은 서버로 이어받고, 이 계정의 서버는 멈춥니다(학습이 돌 때는 끝난 뒤에).";
 
 /** The Hub PC's node runs inside the Hub, as the account that started it: nothing to reinstall, only root's setup. */
 export const HUB_WITHOUT_SUDO_HINT =
-  "Hub를 이 계정으로(sudo 없이) 띄워서, Hub 안에서 도는 이 PC의 노드도 이 계정으로 돕니다. 학습 · 오토라벨 · 임베딩은 " +
+  "Hub를 이 계정으로(sudo 없이) 띄워서, Hub 안에서 도는 이 PC의 서버도 이 계정으로 돕니다. 학습 · 오토라벨 · 임베딩은 " +
   "그대로 되고, 재부팅 자동 실행(설정 → Hub 실행)은 이 계정의 crontab으로 켜집니다. 방화벽(8470 · 이미지 전송 8475)을 " +
   "열거나 Docker의 사내 레지스트리를 허용하는 것 같은 서버 설정은 스스로 하지 못하니, 필요하면 관리자가 한 번 직접 합니다. " +
   "Hub를 sudo로 띄우지는 마세요: 데이터 폴더가 root의 것이 됩니다.";
@@ -141,7 +141,7 @@ export function Nodes({ isAdmin }: { isAdmin: boolean }) {
         <div>
           <h1>노드</h1>
           <p className="muted">
-            연결된 서버의 GPU를 한 판에 보여 줍니다. 칸이 차오른 높이는 GPU 메모리이고, 사람이 쓰는 GPU와 사람 전용으로 둔
+            MOA에 연결한 서버를 노드라고 합니다. 서버마다 GPU를 한 판에 보여 줍니다. 칸이 차오른 높이는 GPU 메모리이고, 사람이 쓰는 GPU와 사람 전용으로 둔
             GPU에는 작업을 보내지 않습니다.
           </p>
         </div>
@@ -151,7 +151,7 @@ export function Nodes({ isAdmin }: { isAdmin: boolean }) {
           {isAdmin && (
             <button className="primary" onClick={() => setAdding(true)}>
               <Icon name="plus" />
-              노드 추가
+              서버 추가
             </button>
           )}
         </div>
@@ -210,7 +210,7 @@ export function Nodes({ isAdmin }: { isAdmin: boolean }) {
       )}
 
       {error && <div className="error">{error}</div>}
-      {board && board.nodes.length === 0 && <div className="card empty">연결된 노드가 없습니다.</div>}
+      {board && board.nodes.length === 0 && <div className="card empty">연결된 서버가 없습니다.</div>}
       {board && board.nodes.length > 0 && (
         <section className="card board sort-list">
           <Sortable ids={order.ordered.map(nodeId)} onMove={order.move} list>
@@ -347,7 +347,7 @@ function ServerRow({
         )}
         {behind && (
           <div className="small warn-text">
-            노드 {node.agent_version} · Hub {hubVersion}
+            MOA {node.agent_version} · Hub {hubVersion}
             {updatesItself ? (
               " — 작업이 없을 때 스스로 업데이트"
             ) : isAdmin ? (
@@ -619,7 +619,7 @@ function WorkPlace({ node, value, onChange }: { node: BoardNode; value: string; 
           {work.moving ? " · 옮기는 중" : ""}
         </div>
       ) : (
-        <div className="muted small">이 노드의 MOA는 0.74.0부터 작업 폴더를 따로 둡니다(지금은 노드 폴더 안).</div>
+        <div className="muted small">이 서버의 MOA는 0.74.0부터 작업 폴더를 따로 둡니다(지금은 MOA 폴더 안).</div>
       )}
       {work?.error && <div className="small bad-text">{work.error}</div>}
     </>
@@ -633,7 +633,7 @@ function DataPlace({ node, value, onChange }: { node: BoardNode; value: string; 
     <>
       <div className="field-label">영상에서 뽑은 이미지 위치</div>
       <p className="muted small">
-        영상을 데이터셋으로 가져올 때 뽑은 이미지를 두는 곳입니다. 데이터셋의 원본이라 저장 공간 비우기나 노드 삭제로 지워지지 않습니다. 바꾸면
+        영상을 데이터셋으로 가져올 때 뽑은 이미지를 두는 곳입니다. 데이터셋의 원본이라 저장 공간 비우기나 서버 삭제로 지워지지 않습니다. 바꾸면
         새 영상 폴더부터 새 위치에 두고, 이미 뽑은 것은 있던 곳에 남습니다.
       </p>
       <FolderPick node={node} title="영상에서 뽑은 이미지 위치" folder="badamoa-data" current={data} value={value} onChange={onChange} />
@@ -643,7 +643,7 @@ function DataPlace({ node, value, onChange }: { node: BoardNode; value: string; 
           {data.free_gb != null ? ` · 그 디스크 남은 공간 ${data.free_gb.toLocaleString()} GB` : ""}
         </div>
       ) : (
-        <div className="muted small">이 노드의 MOA는 0.124.0부터 영상을 가져올 수 있습니다.</div>
+        <div className="muted small">이 서버의 MOA는 0.124.0부터 영상을 가져올 수 있습니다.</div>
       )}
       {data?.error && <div className="small bad-text">{data.error}</div>}
     </>
@@ -657,7 +657,7 @@ function CachePlace({ node, value, onChange }: { node: BoardNode; value: string;
     <>
       <div className="field-label">받은 이미지 보관 위치</div>
       <p className="muted small">
-        다른 노드에 있는 이미지로 이 노드에서 학습할 때, 그 이미지를 받아 두는 곳입니다(같은 이미지는 한 번만). 수백 GB가 될 수 있으니
+        다른 서버에 있는 이미지로 이 서버에서 학습할 때, 그 이미지를 받아 두는 곳입니다(같은 이미지는 한 번만). 수백 GB가 될 수 있으니
         여유 있는 디스크를 고르세요.
       </p>
       <FolderPick node={node} title="받은 이미지 보관 위치" folder="badamoa-cache" current={cache} value={value} onChange={onChange} />
@@ -667,7 +667,7 @@ function CachePlace({ node, value, onChange }: { node: BoardNode; value: string;
         {node.serve?.port ? ` · 이미지 전송 포트 ${node.serve.port}` : ""}
       </div>
       {node.serve && !node.serve.port && (
-        <div className="small bad-text">다른 노드가 이 노드의 이미지를 받을 수 없습니다: {node.serve.error || "이미지 전송 포트가 닫혀 있습니다"}</div>
+        <div className="small bad-text">다른 서버가 이 서버의 이미지를 받을 수 없습니다: {node.serve.error || "이미지 전송 포트가 닫혀 있습니다"}</div>
       )}
     </>
   );
@@ -731,10 +731,10 @@ export function AddNode({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Modal title="노드 추가" onClose={onClose}>
+    <Modal title="서버 추가" onClose={onClose}>
       {!join ? (
         <>
-          <p>추가할 서버의 이름과 맡을 역할을 정하세요. 둘 다 나중에 노드 설정에서 바꿀 수 있습니다.</p>
+          <p>추가할 서버의 이름과 맡을 역할을 정하세요. 둘 다 나중에 서버 설정에서 바꿀 수 있습니다.</p>
           <label>
             이름 <span className="muted small">(선택)</span>
             <input
@@ -761,7 +761,7 @@ export function AddNode({ onClose }: { onClose: () => void }) {
           <AddressNote where={join.address} onChange={create} />
           {!join.node_package.ready && (
             <div className="error">
-              노드 설치 파일(badamoa {join.node_package.version})이 Hub에 아직 없어 설치가 중간에 멈춥니다. Hub를 소스에서 실행하면 시작할 때
+              서버 설치 파일(badamoa {join.node_package.version})이 Hub에 아직 없어 설치가 중간에 멈춥니다. Hub를 소스에서 실행하면 시작할 때
               자동으로 만들어지니 잠시 뒤 다시 여세요. 설치본이라면 <code>badamoa hub publish-wheel &lt;wheel 파일&gt;</code>로 올리세요.
             </div>
           )}
@@ -777,7 +777,7 @@ export function AddNode({ onClose }: { onClose: () => void }) {
           <CopyBlock label="Ubuntu / Linux" text={join.commands.linux} />
           <CopyBlock label="Ubuntu / Linux — sudo 권한이 없을 때 (그 계정에만 설치)" text={join.commands.linux_user} />
           <CopyBlock label="Windows (관리자 PowerShell)" text={join.commands.windows} />
-          <p className="muted small">설치가 끝나면 노드 목록에 자동으로 나타나고, 서버를 재부팅해도 자동으로 다시 연결됩니다.</p>
+          <p className="muted small">설치가 끝나면 서버 목록에 자동으로 나타나고, 서버를 재부팅해도 자동으로 다시 연결됩니다.</p>
           <div className="modal-actions">
             <button onClick={onClose}>닫기</button>
           </div>
@@ -864,7 +864,7 @@ function AddressNote({ where, onChange }: { where: HubAddress; onChange: () => P
               취소
             </button>
           </div>
-          <div className="muted small">고른 주소는 저장되어 다음 노드 추가에도 쓰입니다.</div>
+          <div className="muted small">고른 주소는 저장되어 다음 서버 추가에도 쓰입니다.</div>
         </div>
       )}
       {error && <div className="error">{error}</div>}
@@ -884,15 +884,15 @@ function UpdateNode({ node, onClose }: { node: BoardNode; onClose: () => void })
   return (
     <Modal title={`${node.name} 업데이트`} onClose={onClose}>
       <p>
-        이 노드의 프로그램({node.agent_version})은 스스로 업데이트하는 기능이 생기기 전 버전입니다. 그 서버에서 아래 명령을 <strong>한 번만</strong>{" "}
-        실행하세요. 등록은 그대로라 같은 노드로 이어지고, 다음부터는 Hub를 올리면 노드가 스스로 따라 올라갑니다.
+        이 서버의 프로그램({node.agent_version})은 스스로 업데이트하는 기능이 생기기 전 버전입니다. 그 서버에서 아래 명령을 <strong>한 번만</strong>{" "}
+        실행하세요. 등록은 그대로라 같은 서버로 이어지고, 다음부터는 Hub를 올리면 서버가 스스로 따라 올라갑니다.
       </p>
       {error && <div className="error">{error}</div>}
       {info && (
         <>
           <CopyBlock label="Ubuntu / Linux" text={info.commands.linux} />
           <CopyBlock label="Windows (관리자 PowerShell)" text={info.commands.windows} />
-          <p className="muted small">설치 명령(노드 추가)을 다시 실행해도 됩니다. 이미 등록된 서버는 새로 등록하지 않고 업데이트만 합니다({info.version}부터).</p>
+          <p className="muted small">설치 명령(서버 추가)을 다시 실행해도 됩니다. 이미 등록된 서버는 새로 등록하지 않고 업데이트만 합니다({info.version}부터).</p>
         </>
       )}
       <div className="modal-actions">
@@ -958,11 +958,11 @@ function DeleteNode({ node, onBack, onDone }: { node: BoardNode; onBack: () => v
   if (left) {
     return (
       <Modal title={`${node.name} 삭제됨`} onClose={onDone}>
-        <p>Hub에서 노드를 지웠습니다. {left.reason} 그 서버에서 아래 명령을 실행하면 MOA가 지워집니다(데이터 폴더는 그대로).</p>
+        <p>Hub에서 서버를 지웠습니다. {left.reason} 그 서버에서 아래 명령을 실행하면 MOA가 지워집니다(데이터 폴더는 그대로).</p>
         <CopyBlock label="Ubuntu / Linux" text={left.commands.linux} />
-        <CopyBlock label="Ubuntu / Linux — sudo 없이 설치한 노드 (그 계정으로)" text={left.commands.linux_user} />
+        <CopyBlock label="Ubuntu / Linux — sudo 없이 설치한 서버 (그 계정으로)" text={left.commands.linux_user} />
         <CopyBlock label="Windows (관리자 PowerShell)" text={left.commands.windows} />
-        <p className="muted small">그냥 두어도 해는 없습니다. 지워진 노드는 5분에 한 번만 Hub를 확인하고 작업을 받지 않습니다.</p>
+        <p className="muted small">그냥 두어도 해는 없습니다. 지워진 서버는 5분에 한 번만 Hub를 확인하고 작업을 받지 않습니다.</p>
         <div className="modal-actions">
           <button onClick={onDone}>닫기</button>
         </div>
@@ -972,7 +972,7 @@ function DeleteNode({ node, onBack, onDone }: { node: BoardNode; onBack: () => v
   return (
     <Modal title={`${node.name} 삭제`} onClose={onBack}>
       <ul className="consequences">
-        <li>Hub의 노드 목록에서 사라지고 이 서버로 작업을 보내지 않습니다.</li>
+        <li>Hub의 서버 목록에서 사라지고 이 서버로 작업을 보내지 않습니다.</li>
         <li>이 서버에서 실행 중인 작업은 실패로 끝납니다.</li>
         <li>이 서버의 이미지로 등록한 데이터셋은 학습 · 내려받기를 할 수 없게 됩니다(등록 기록은 남음).</li>
       </ul>
@@ -1006,7 +1006,7 @@ function DeleteNode({ node, onBack, onDone }: { node: BoardNode; onBack: () => v
       )}
       {cleanup && !online && (
         <p className="muted small">
-          노드가 꺼져 있어 지금은 서버를 정리할 수 없습니다. 삭제한 뒤 그 서버에서 실행할 명령을 알려 드립니다(그 명령은 골라 남기지
+          서버가 꺼져 있어 지금은 정리할 수 없습니다. 삭제한 뒤 그 서버에서 실행할 명령을 알려 드립니다(그 명령은 골라 남기지
           않고 모두 지웁니다).
         </p>
       )}
@@ -1082,12 +1082,12 @@ function EditNode({ node, onClose }: { node: BoardNode; onClose: () => void }) {
       <CachePlace node={node} value={cacheDir} onChange={setCacheDir} />
       <WorkPlace node={node} value={workDir} onChange={setWorkDir} />
       <DataPlace node={node} value={dataDir} onChange={setDataDir} />
-      {node.is_local && <p className="muted small">Hub가 있는 이 PC의 노드는 삭제할 수 없습니다. 쓰지 않으려면 비활성화하세요.</p>}
+      {node.is_local && <p className="muted small">Hub가 있는 이 PC의 서버는 삭제할 수 없습니다. 쓰지 않으려면 비활성화하세요.</p>}
       {error && <div className="error">{error}</div>}
       <div className="modal-actions">
         {!node.is_local && (
           <button className="danger" onClick={() => setDeleting(true)}>
-            노드 삭제
+            서버 삭제
           </button>
         )}
         <span className="spacer" />

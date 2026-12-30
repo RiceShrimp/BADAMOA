@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { classColor } from "./catalogTypes";
 import { metric } from "./trainTypes";
+import { useDialogFocus, pressed } from "./ui";
 
 export interface MediaFile {
   name: string;
@@ -78,6 +79,9 @@ export function MediaPanel({ media, images }: { media: RunMedia[]; images: Recor
   );
 }
 
+/** What the templates that come along log, in words; anything else goes by the name its code gave it. */
+const MEDIA_LABEL: Record<string, string> = { val_predictions: "검증 이미지의 예측", per_image: "이미지마다의 결과", failures: "틀린 이미지" };
+
 function MediaKey({ entry, images }: { entry: RunMedia; images: Record<string, string> }) {
   const [picked, setPicked] = useState<number | null>(null); // null: follow the newest step
   const [view, setView] = useState<ViewChoice>(FIRST_VIEW);
@@ -89,7 +93,7 @@ function MediaKey({ entry, images }: { entry: RunMedia; images: Record<string, s
   return (
     <section className="card media-card">
       <div className="card-head">
-        <h3>{entry.key}</h3>
+        <h3 title={entry.key}>{MEDIA_LABEL[entry.key] ?? entry.key}</h3>
         <span className="muted small">
           step {at.step}
           {entry.steps.length > 1 ? ` · ${index + 1}/${entry.steps.length}` : ""}
@@ -267,6 +271,8 @@ function Lightbox({
   images: Record<string, string>;
   drawing: Drawing;
 }) {
+  const box = useRef<HTMLDivElement>(null);
+  useDialogFocus(box, false);
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
       if (e.key === "Escape") onAt(null);
@@ -280,7 +286,7 @@ function Lightbox({
   const cell = row?.[column];
   if (!row || !isOverlay(cell)) return null;
   return (
-    <div className="overlay-lightbox" role="dialog" aria-modal="true" aria-label="예측 크게 보기" onClick={() => onAt(null)}>
+    <div className="overlay-lightbox" ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label="예측 크게 보기" onClick={() => onAt(null)}>
       <div className="overlay-lightbox-body" onClick={(e) => e.stopPropagation()}>
         {images[cell.image] ? (
           <OverlayPicture key={cell.image} cell={cell} url={images[cell.image]} drawing={drawing} large />
@@ -498,7 +504,8 @@ function TableView({
                   <th
                     key={c}
                     className={`sortable${isNumeric(i) ? " right" : ""}`}
-                    onClick={() => setSort(sort?.col === i ? { col: i, dir: sort.dir === 1 ? -1 : 1 } : { col: i, dir: 1 })}
+                    {...pressed(() => setSort(sort?.col === i ? { col: i, dir: sort.dir === 1 ? -1 : 1 } : { col: i, dir: 1 }))}
+                    aria-sort={sort?.col === i ? (sort.dir === 1 ? "ascending" : "descending") : undefined}
                   >
                     {heads[i]}
                     {sort?.col === i ? (sort.dir === 1 ? " ↑" : " ↓") : ""}

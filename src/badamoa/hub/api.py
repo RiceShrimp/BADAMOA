@@ -412,10 +412,10 @@ def browse_node(
     """A node's folders (names, image counts, the dataset layout they look like), asked of the node itself."""
     node = services.get_node(db, node_id)
     if services.node_status(node, hub.settings) == "offline":
-        raise services.ServiceError(409, "노드가 꺼져 있어 폴더를 볼 수 없습니다. 경로를 직접 적으세요.")
+        raise services.ServiceError(409, "서버가 꺼져 있어 폴더를 볼 수 없습니다. 경로를 직접 적으세요.")
     if not asks.answers_questions(node.agent_version or ""):
         raise services.ServiceError(
-            409, f"이 노드의 프로그램({node.agent_version})은 폴더 보기를 모릅니다. 노드 화면에서 업데이트하세요."
+            409, f"이 서버의 프로그램({node.agent_version})은 폴더 보기를 모릅니다. 노드 화면에서 업데이트하세요."
         )
     db.close()  # nothing more from the database while waiting for the node
     return asks.ask(node.id, "browse", {"path": path, "hidden": hidden})
@@ -535,12 +535,12 @@ def delete_node(
     removed, reason = False, ""
     if cleanup and not node.is_local:
         if services.node_status(node, hub.settings) == "offline":
-            reason = "노드가 꺼져 있어 서버를 정리하지 못했습니다."
+            reason = "서버가 꺼져 있어 정리하지 못했습니다."
         elif not asks.answers_questions(node.agent_version or "", asks.REMOVE_SINCE):
-            reason = f"노드 프로그램({node.agent_version})이 스스로 정리하는 기능을 모릅니다."
+            reason = f"서버의 MOA({node.agent_version})가 스스로 정리하는 기능을 모릅니다."
         elif keep and not asks.answers_questions(node.agent_version or "", asks.KEEP_SINCE):
             since = ".".join(map(str, asks.KEEP_SINCE))
-            reason = f"노드 프로그램({node.agent_version})은 골라 지우지 못해(필요: {since}) 서버를 정리하지 않았습니다."
+            reason = f"서버의 MOA({node.agent_version})는 골라 지우지 못해(필요: {since}) 서버를 정리하지 않았습니다."
         else:
             try:
                 asks.ask(node.id, "remove", {"keep": keep}, wait=10)

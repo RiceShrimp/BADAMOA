@@ -221,7 +221,7 @@ def export_vision(checkpoint: str, folder: Path) -> None:
         return min(float(np.dot(v / (np.linalg.norm(v) or 1.0), w)) for v, w in zip(made, wanted, strict=True))
 
     if worst(full) < 0.98:
-        raise RuntimeError(f"Hub 방식으로 읽은 이미지 벡터가 원래와 다릅니다 (코사인 {worst(full):.4f}).")
+        raise RuntimeError(f"Hub 방식으로 읽은 이미지 임베딩이 원래와 다릅니다 (코사인 {worst(full):.4f}).")
     small = folder / "vision-int8.onnx"
     chosen = full
     try:
@@ -272,12 +272,12 @@ def main() -> None:
         parts += 1
         vectors = np.ascontiguousarray(np.concatenate(rows), dtype="<f2")
         if vectors.shape != (len(shas), dim):
-            raise RuntimeError(f"벡터 모양이 {vectors.shape}입니다 ({dim}차원이어야 함).")
+            raise RuntimeError(f"임베딩 모양이 {vectors.shape}입니다 ({dim}차원이어야 함).")
         head = json.dumps({"model": config["model"], "dim": dim, "shas": shas}).encode() + b"\n"
         temp = out / f"part-{parts:04d}.bin.tmp"
         temp.write_bytes(head + vectors.tobytes())
         temp.replace(out / f"part-{parts:04d}.bin")
-        print(f"벡터 {len(shas):,}개 완료 (모두 {done:,}/{len(items):,}장)", flush=True)
+        print(f"임베딩 {len(shas):,}개 완료 (모두 {done:,}/{len(items):,}장)", flush=True)
         shas, rows = [], []
 
     with torch.inference_mode():
@@ -299,7 +299,7 @@ def main() -> None:
     flush()
     took = time.monotonic() - started
     note = f" (읽지 못한 이미지 {failed:,}장)" if failed else ""
-    print(f"이미지 {done:,}장의 벡터를 {took:,.0f}초에 만들었습니다{note}", flush=True)
+    print(f"이미지 {done:,}장의 임베딩을 {took:,.0f}초에 만들었습니다{note}", flush=True)
     if config.get("export_text") or config.get("export_vision"):  # the encoders the Hub reads queries with
         del model
         if device == "cuda":

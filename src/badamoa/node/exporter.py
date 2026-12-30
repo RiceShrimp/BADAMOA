@@ -544,7 +544,7 @@ def write_archive(
             counts[split] = counts.get(split, 0) + 1
 
         if not counts:
-            raise ValueError("담을 항목이 없습니다. 버전의 라벨 상태와 이미지 파일 위치를 확인하세요.")
+            raise ValueError("담을 이미지가 없습니다. 버전의 라벨 상태와 이미지 파일 위치를 확인하세요.")
         ordered = [names[cid] for cid in sorted(names)]
         if fmt == "yolo":
             lines = [f"{s}: images/{s}" for s in SPLITS if counts.get(s)]
@@ -569,9 +569,9 @@ def write_archive(
         readme = [
             f"{header['dataset']} {header['version']} — MOA에서 내보냄",
             f"형식: {fmt}{what}",
-            "항목: " + ", ".join(f"{s} {counts[s]}" for s in SPLITS if counts.get(s)),
+            "이미지: " + ", ".join(f"{s} {counts[s]}" for s in SPLITS if counts.get(s)),
             f"클래스 {len(ordered)}개: " + ", ".join(ordered),
-            f"빠진 항목: 미라벨 {skipped['unlabelled']}개, 파일이 바뀌었거나 없음 {skipped['missing']}개",
+            f"빠진 이미지: 아직 안 함 {skipped['unlabelled']}장, 파일이 바뀌었거나 없음 {skipped['missing']}개",
         ]
         if painted:
             readme.append(f"애매한 곳을 회색으로 칠한 이미지: {painted}개 (파일은 .jpg, files.csv의 sha256은 원본의 것)")

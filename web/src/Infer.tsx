@@ -842,7 +842,7 @@ function ImageSide({
           )}
         </Stage>
       )}
-      {bad && <p className="bad-text small">원본을 받지 못했습니다. 이미지가 있는 노드가 꺼져 있거나 파일이 바뀌었을 수 있습니다.</p>}
+      {bad && <p className="bad-text small">원본을 받지 못했습니다. 이미지가 있는 서버가 꺼져 있거나 파일이 바뀌었을 수 있습니다.</p>}
       <TaskNote task={task} model={model} onAgain={onAgain} />
       {top && <Top model={model} top={top} colour={colour} />}
     </figure>

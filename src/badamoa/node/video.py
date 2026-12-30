@@ -426,7 +426,7 @@ def run(
         if need > free - KEEP_FREE:
             raise RuntimeError(
                 f"뽑은 이미지를 둘 공간이 모자랍니다: 많으면 {count:,}장 · {_gb(need)}, 남은 공간 {_gb(free)} ({folder}). "
-                "간격을 늘리거나 영상마다 최대 장수를 줄이거나, 노드 설정에서 '영상에서 뽑은 이미지 위치'를 바꾸세요."
+                "간격을 늘리거나 영상마다 최대 장수를 줄이거나, 서버 설정에서 '영상에서 뽑은 이미지 위치'를 바꾸세요."
             )
         if new:
             print(f"많으면 {count:,}장 · {_gb(need)} (남은 공간 {_gb(free)})", flush=True)
