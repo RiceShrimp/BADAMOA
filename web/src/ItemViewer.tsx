@@ -419,10 +419,12 @@ export function ItemViewer({
         setInSet(page.items[0].set ? { state: page.items[0].set.state, note: page.items[0].set.note } : null);
         const found = page.items[0];
         setGroups(
-          run && found.qa // (a run's findings have a panel of their own)
+          run?.picks.length && found.qa // (a run's findings have a panel of their own)
             ? []
             : found.qa_by
-            ? Object.entries(found.qa_by).filter(([key]) => !(run && key.startsWith("model:"))).map(([key, qa]) => ({ ...qa, key, check: key.split(":")[1] ?? key, title: qaTitles?.[key] ?? key }))
+              ? Object.entries(found.qa_by)
+                  .filter(([key]) => !(run && key.startsWith("model:")))
+                  .map(([key, qa]) => ({ ...qa, key, check: key.split(":")[1] ?? key, title: qaTitles?.[key] ?? key }))
             : found.qa
               ? [{ ...found.qa, key: qaCheck ?? "check", check: qaCheck ?? "", title: qaTitle ?? "" }]
               : [],
@@ -921,7 +923,7 @@ export function ItemViewer({
     if (Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 4) return;
     const p = pointOn(e);
     if (run && found.press(p, editing)) return;
-    if (!p || editing || !shapes || !shownRevision) return;
+    if (!p || editing || compare || !shapes || !shownRevision) return;
     // only looking: the smallest label there is picked, as a press on its row does
     const at = shownRevision.boxes
       .map((b, i) => ({ b, i }))
