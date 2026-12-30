@@ -320,9 +320,12 @@ function RestartDialog({ from, onClose, onDone }: { from: VersionRow; onClose: (
             <li>{words ? `새 버전은 ${withWa(seen.newest.version)} 비교해 ${words}입니다.` : `${withWa(seen.newest.version)} 내용이 같습니다.`}</li>
             {seen.draft && (
               <li>
-                <strong>작업 중(고친 이미지 {n(seen.draft.edited)}장)도 그대로 남습니다.</strong> 다만 새 버전에서 라벨을 고치려면 작업 중을 먼저 정리해야
-                합니다: 작업 중 화면에서 버전으로 확정하거나
-                {seen.draft.fits ? `, 바탕을 새 버전으로 옮기세요${seen.draft.missing ? ` (${from.version}에 없는 이미지 ${n(seen.draft.missing)}장의 고친 라벨은 옮겨지지 않습니다)` : ""}.` : ` 모두 되돌리세요 (클래스 목록이 달라 새 버전으로 옮길 수는 없습니다).`}
+                <strong>작업 중(고친 이미지 {n(seen.draft.edited)}장)도 그대로 남습니다.</strong> 고친 것을 버전으로 남기려면 먼저 작업 중을 확정하고 다시 시작하는 것이 가장
+                쉽습니다. 나중에 확정하면 {seen.newest.version}에서 이어진 그 버전이 다시 최신이 됩니다.{" "}
+                {seen.draft.fits
+                  ? `새 버전으로 바탕을 옮겨 고친 라벨을 가져갈 수도 있습니다${seen.draft.missing ? ` (${from.version}에 없는 이미지 ${n(seen.draft.missing)}장은 빠집니다)` : ""}.`
+                  : "클래스 목록이 달라 새 버전으로 옮길 수는 없습니다."}{" "}
+                그 전까지 새 버전에서는 라벨을 고칠 수 없습니다.
               </li>
             )}
           </ul>
