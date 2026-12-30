@@ -572,7 +572,7 @@ def test_registered_environment_and_project_default(hub, release):
     for job_id in hub.post(f"/api/environments/{env['id']}/check").json()["jobs"]:
         assert _wait(hub, job_id)["status"] == "failed"
     failed = hub.get("/api/environments").json()[0]["nodes"][0]
-    assert failed["ok"] is False and "종료 코드" in failed["detail"]["error"]
+    assert failed["ok"] is False and "/no/such/python" in failed["detail"]["error"]  # why, not a number
     bad = hub.post(
         "/api/runs", json={"release_id": release["id"], "template": "dummy", "environment": "lab-conda", "gpus": 0}
     ).json()
