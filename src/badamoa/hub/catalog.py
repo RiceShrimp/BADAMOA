@@ -1957,6 +1957,9 @@ def list_items(
         order = [findings.order_of(run.id, mistake).desc(), ReleaseItem.item_id]
     elif suspect and run is None:
         op = checks.check_of(db, release, suspect)
+        by_box = mistake == "shifted" or "model:shifted" in (picks or [])
+        if by_box and counting and counting.get("box_conf", 0) > checks.BOX_CONF:
+            checks.ready(db, release, wait=True)
         query = query.join(
             ItemPrediction, and_(ItemPrediction.op_id == op.id, ItemPrediction.item_id == ReleaseItem.item_id)
         )

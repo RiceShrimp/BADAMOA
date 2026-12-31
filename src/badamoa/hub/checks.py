@@ -12,6 +12,9 @@ evaluated release's label space; an evaluation is offered on the versions of the
 from __future__ import annotations
 
 import json
+import logging
+import threading
+import time
 from typing import Any
 
 from sqlalchemy import and_, case, delete, func, insert, or_, select, update
@@ -29,10 +32,12 @@ from .catalog_models import (
     Release,
     ReleaseItem,
 )
-from .db import iso
+from .db import iso, write_lock
 from .models import HubSetting, Job
 from .services import ServiceError
 from .train_models import ModelJob, ModelVersion
+
+log = logging.getLogger("badamoa.hub")
 
 CHUNK = 2000
 
@@ -158,7 +163,8 @@ RULE_VERSION = 6
 # the model put nothing near it; 0.95 would take about every unpaired label, as FiftyOne flags them)
 # ``box_iou``: a label and a prediction of one object that overlap less than this (``_eased_iou``): the box is off;
 # ``box_inside``: 0 leaves out the pairs where one box lies nearly inside the other (often the whole object against
-# its visible part: another way to draw, not a mistake)
+# its visible part: another way to draw, not a mistake); ``box_conf``: how sure the model must be of its box (one of
+# ``BOX_CONFS``)
 DEFAULT_RULE = {
     "conf": 0.95,
     "reclass_conf": 0.95,
@@ -166,6 +172,7 @@ DEFAULT_RULE = {
     "min_area": 0.0,
     "box_iou": 0.7,
     "box_inside": 1.0,
+    "box_conf": 0.5,
 }
 # 모델 박스가 더 맞는 라벨 (``fit``). ``fit_conf``: how sure one model must be when no other kind of model says the same;
 # ``fit_same`` · ``fit_off``: how far a side may be from the middle one, as a share of the object's width or height, for
@@ -183,6 +190,10 @@ INSIDE_SHARE = 0.9  # so much of the smaller box in the other: one lies in the o
 INSIDE_IOU = 0.2
 TAKEN_IN = 0.5
 BOX_CONF = 0.5  # under this the model's own boxes are loose: they say nothing of a label's box
+# The surer the model is of its box, the likelier it is the label that is off. Of 5,500 such pairs held against a third
+# model, the label was the wrong one in 15% at 0.5 to 0.6, 28% at 0.7 to 0.8, 49% at 0.8 to 0.9; how little the two
+# overlap told nothing more (under IoU 0.7). So the surest come first, and it can be asked for: these steps
+BOX_CONFS = (0.5, 0.6, 0.7, 0.8, 0.9)
 EASE_PX = 2.0  # each edge may be this many pixels off (a hand's or a model's wobble) ...
 EASE_SHARE = 1 / 640  # ... or this much of the image's long side, when that is more
 BOX_IOU_LEVELS = (0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
@@ -205,6 +216,7 @@ def rule(
     fit_levels: str = "",
     fit_apart: bool = False,
     others: str = "",
+    box_conf: float | None = None,
 ) -> dict[str, Any]:
     """How sure the model must be of an object no label has (``conf``) and of another class on a label
     (``reclass_conf``), and how big a label must be (``min_area``, a share of the image): FiftyOne's by default; a
@@ -220,6 +232,7 @@ def rule(
         "min_area": DEFAULT_RULE["min_area"] if min_area is None else min(0.1, max(0.0, float(min_area))),
         "box_iou": DEFAULT_RULE["box_iou"] if box_iou is None else min(BOX_IOU_MAX, max(0.1, float(box_iou))),
         "box_inside": 0.0 if box_inside is False else 1.0,
+        "box_conf": max((c for c in BOX_CONFS if box_conf is not None and c <= box_conf + 1e-6), default=BOX_CONF),
         "fit_conf": FIT_RULE["fit_conf"] if fit_conf is None else min(0.99, max(0.5, float(fit_conf))),
         "fit_same": FIT_RULE["fit_same"] if fit_same is None else min(0.1, max(0.01, float(fit_same))),
         "fit_off": FIT_RULE["fit_off"] if fit_off is None else min(0.3, max(0.04, float(fit_off))),
@@ -349,9 +362,9 @@ def _pairing(
     (label, score) paired with another class; ``missed``: (label, its share of the image) no prediction even
     touches (IoU under 0.1). ``known``: the classes the model learned, a label of another is not its to judge.
     ``hidden``: the image's places to hide; a prediction there that no label backs is not counted.
-    ``shifted``: (label, prediction, how far they overlap, which lies in the other) of one object whose boxes differ,
-    the model sure enough of it (``BOX_CONF``): pairs, and what was left over on both sides but is one object
-    (``_same_objects``) — that is then neither ``extra`` nor ``missed``. ``size``: the image's, in pixels.
+    ``shifted``: (label, prediction, how far they overlap, which lies in the other, how sure the model is) of one
+    object whose boxes differ, the model sure enough of it (``BOX_CONF``): pairs, and what was left over on both sides
+    but is one object (``_same_objects``) — that is then neither ``extra`` nor ``missed``. ``size``: the image's, in pixels.
     ``joined``: (prediction, label) of the latter; ``pairs``: of every pair, whatever its classes and however near the
     boxes. ``scored``: (score, right) of every prediction judged, for how often
     the model is right (``precision``): one whose box is that far from the label's is not; ``labels``: the
@@ -381,7 +394,7 @@ def _pairing(
             return
         a, b = predicted[i][1:5], truth[j][1:5]
         if (overlap := _eased_iou(a, b, ease)) < BOX_IOU_MAX:
-            out["shifted"].append((j, i, round(overlap, 4), _inside(a, b)))
+            out["shifted"].append((j, i, round(overlap, 4), _inside(a, b), score[i]))
 
     for i in sorted(range(len(predicted)), key=lambda i: -score[i]):
         best, at = MATCH_IOU, None
@@ -433,8 +446,8 @@ def judge(
                  may be wrong;
     ``missed``   a label no prediction even touches, big enough to see (``min_area`` of the image): it may be
                  spurious (FiftyOne flags every unpaired label; most are objects too small for the model);
-    ``shifted``  a label and a prediction of one object whose boxes overlap less than ``box_iou``, the least first:
-                 the label's box may be off;
+    ``shifted``  a label and a prediction of one object whose boxes overlap less than ``box_iou``, the model at least
+                 ``box_conf`` sure of its own, the surest first: the label's box may be off;
     ``found``    pairs of the same class.
     Indices: ``extra`` into the predictions, the rest into the labels (``pairs``: of each shifted label, the
     prediction, their overlap and which box lies in the other)."""
@@ -443,22 +456,42 @@ def judge(
     reclass_conf = counting.get("reclass_conf", conf)
     missed_iou = counting.get("missed_iou", DEFAULT_RULE["missed_iou"])
     paired = _pairing(predicted, scores, truth, known, hidden, size)
-    off = sorted((row for row in paired["shifted"] if _is_off(row, counting)), key=lambda row: row[2])
+    off = sorted((row for row in paired["shifted"] if _is_off(row, counting)), key=lambda row: (-row[4], row[2]))
     return {
         "found": paired["found"],
         "extra": [i for i, s in paired["extra"] if s > conf],
         "reclass": [j for j, s in paired["reclass"] if s > reclass_conf],
         "missed": [j for j, area, near in paired["missed"] if area >= min_area and near < missed_iou],
         "shifted": [j for j, *_ in off],
-        "pairs": [(i, overlap, inside) for _, i, overlap, inside in off],
+        "pairs": [(i, overlap, inside) for _, i, overlap, inside, _ in off],
     }
 
 
-def _is_off(row: tuple[int, int, float, int], counting: dict[str, Any]) -> bool:
-    _, _, overlap, inside = row
-    return overlap < counting.get("box_iou", DEFAULT_RULE["box_iou"]) and (
-        not inside or bool(counting.get("box_inside", 1.0))
+def _is_off(row: tuple[int, int, float, int, float], counting: dict[str, Any]) -> bool:
+    _, _, overlap, inside, sure = row
+    return (
+        overlap < counting.get("box_iou", DEFAULT_RULE["box_iou"])
+        and sure >= counting.get("box_conf", BOX_CONF)
+        and (not inside or bool(counting.get("box_inside", 1.0)))
     )
+
+
+def _box_key(which: str, sure: float) -> str:
+    """The stored value a row keeps for boxes the model is at least this sure of: ``box_near`` at 0.5, else apart."""
+    return f"box_{which}" if sure <= BOX_CONF else f"box_{which}_{round(sure * 100)}"
+
+
+def _boxes_off(paired: dict[str, list[Any]]) -> dict[str, float]:
+    """The least a label overlapped the prediction of its object (1: none off), at each of ``BOX_CONFS``; apart, those
+    one box of which lies in the other."""
+    return {
+        _box_key(which, c): min(
+            (over for *_, over, inside, sure in paired["shifted"] if sure >= c and bool(inside) == (which == "inside")),
+            default=1.0,
+        )
+        for which in ("near", "inside")
+        for c in BOX_CONFS
+    }
 
 
 def _stored(paired: dict[str, list[Any]]) -> dict[str, Any]:
@@ -481,11 +514,13 @@ def _stored(paired: dict[str, list[Any]]) -> dict[str, Any]:
         ),
         # the least any unpaired label was overlapped (1: none unpaired): under a threshold, the image has one
         "missed_near": min((near for *_, near in paired["missed"]), default=1.0),
-        # the least a label overlapped the prediction of its object (1: none off); apart, those one box of which lies
-        # in the other
-        "box_near": min((overlap for *_, overlap, inside in paired["shifted"] if not inside), default=1.0),
-        "box_inside": min((overlap for *_, overlap, inside in paired["shifted"] if inside), default=1.0),
+        **_boxes_off(paired),
     }
+
+
+def _box_columns(counting: dict[str, Any] | None = None, sure: float | None = None) -> tuple[Any, Any]:
+    sure = (counting or {}).get("box_conf", BOX_CONF) if sure is None else sure
+    return getattr(ItemPrediction, _box_key("near", sure)), getattr(ItemPrediction, _box_key("inside", sure))
 
 
 def over(kind: str, counting: dict[str, Any]) -> Any:
@@ -495,10 +530,10 @@ def over(kind: str, counting: dict[str, Any]) -> Any:
     if kind == "reclass":
         return ItemPrediction.reclass_top > counting.get("reclass_conf", counting["conf"])
     if kind == "shifted":
-        limit = counting.get("box_iou", DEFAULT_RULE["box_iou"])
+        limit, (box_near, box_inside) = counting.get("box_iou", DEFAULT_RULE["box_iou"]), _box_columns(counting)
         if not counting.get("box_inside", 1.0):
-            return ItemPrediction.box_near < limit
-        return or_(ItemPrediction.box_near < limit, ItemPrediction.box_inside < limit)
+            return box_near < limit
+        return or_(box_near < limit, box_inside < limit)
     near = ItemPrediction.missed_near < counting.get("missed_iou", DEFAULT_RULE["missed_iou"])
     if counting.get("min_area"):  # a size cut an older screen asks for
         return and_(near, ItemPrediction.missed_area >= counting["min_area"])
@@ -507,18 +542,22 @@ def over(kind: str, counting: dict[str, Any]) -> Any:
 
 def only_inside(counting: dict[str, Any]) -> Any:
     """SQL: an image whose boxes that are off at this threshold all lie one in the other."""
-    limit = counting.get("box_iou", DEFAULT_RULE["box_iou"])
-    return and_(ItemPrediction.box_near >= limit, ItemPrediction.box_inside < limit)
+    limit, (box_near, box_inside) = counting.get("box_iou", DEFAULT_RULE["box_iou"]), _box_columns(counting)
+    return and_(box_near >= limit, box_inside < limit)
 
 
 def order_of(kind: str, counting: dict[str, Any] | None = None) -> Any:
-    """SQL (descending): the surest (or, for labels nothing touches, the biggest; for boxes that are off, the
-    farthest off) first, as FiftyOne sorts by mistakenness."""
+    """SQL (descending): the surest (or, for labels nothing touches, the biggest) first, as FiftyOne sorts by
+    mistakenness; for boxes that are off by how sure the model is of its own (in the steps of ``BOX_CONFS``), and of
+    those alike the farthest off."""
     if kind == "shifted":
-        near, inside = ItemPrediction.box_near, ItemPrediction.box_inside
-        if counting and not counting.get("box_inside", 1.0):
-            return -near
-        return -case((near < inside, near), else_=inside)
+        counting = counting or DEFAULT_RULE
+        limit, steps = counting.get("box_iou", DEFAULT_RULE["box_iou"]), []
+        for n, sure in reversed(list(enumerate(BOX_CONFS))):
+            near, inside = _box_columns(sure=sure)
+            least = near if not counting.get("box_inside", 1.0) else case((near < inside, near), else_=inside)
+            steps.append((least < limit, n + 1 - least))
+        return case(*steps, else_=0.0)
     return {"extra": ItemPrediction.extra_top, "reclass": ItemPrediction.reclass_top}.get(kind, ItemPrediction.missed_area)
 
 
@@ -605,6 +644,110 @@ def recount(db: Session, op: ModelJob) -> int:
     return total
 
 
+_FILLING: dict[str, dict[str, Any]] = {}  # dataset → how far, in this process
+_FILL_LOCK = threading.Lock()
+AT_ONCE = 3000  # so few images are counted while one waits
+
+
+def _uncounted(db: Session, release: Release) -> list[str]:
+    """The version's evaluations from before 0.133.0: no values yet of the boxes the model is surer of."""
+    ops = [op.id for op in _offered(db, release)]
+    curves = {c.op_id: c.data or {} for c in db.scalars(select(CheckCurve).where(CheckCurve.op_id.in_(ops)))}
+    old = [op for op in ops if not curves.get(op, {}).get("by_conf")]
+    return [op for op in old if db.scalar(select(ItemPrediction.item_id).where(ItemPrediction.op_id == op).limit(1))]
+
+
+def _fill(db: Session, op_id: str, state: dict[str, Any]) -> None:
+    """An evaluation's ``box_near_60`` … from its predictions, a chunk at a time: the others get at the database."""
+    op, last = db.get(ModelJob, op_id), 0
+    if op is None:
+        return
+    known, fields = _known(db, op), ("near", "inside")
+    while True:
+        rows = db.execute(
+            select(ItemPrediction.item_id, ItemPrediction.labels, ItemPrediction.scores)
+            .where(ItemPrediction.op_id == op_id, ItemPrediction.item_id > last)
+            .order_by(ItemPrediction.item_id)
+            .limit(CHUNK)
+        ).all()
+        if not rows:
+            break
+        ids = [i for i, *_ in rows]
+        truths, covers = _truths(db, op.release_id or "", ids), _hidden(db, op.release_id or "", ids)
+        sizes, changed = _sizes(db, ids), []
+        for i, labels, scores in rows:
+            paired = _pairing(labels or [], scores or [], truths.get(i, []), known, covers.get(i), sizes.get(i))
+            values = _boxes_off(paired)
+            changed.append(
+                {"op_id": op_id, "item_id": i, **{(k := _box_key(f, c)): values[k] for f in fields for c in BOX_CONFS[1:]}}
+            )
+        db.commit()  # (nothing is held while it is worked out)
+        write_lock(db)
+        db.execute(update(ItemPrediction), changed)
+        db.commit()
+        last = ids[-1]
+        state["done"] += len(rows)
+        time.sleep(0.01)
+    write_lock(db)
+    curve = db.get(CheckCurve, op_id)
+    if curve is None:
+        recount(db, op)
+    else:
+        curve.data = {**curve.data, "by_conf": True}
+    db.commit()
+
+
+def ready(db: Session, release: Release, wait: bool = False) -> dict[str, int] | None:
+    """The version's evaluations have what ``box_conf`` and the order by it need: None. Those from before 0.133.0 are
+    filled in when first asked for: many images in the background, and how far that is (``done`` of ``total``);
+    ``wait``: only then come back. Commits."""
+    key = release.dataset_id
+    while True:
+        ops = _uncounted(db, release)
+        with _FILL_LOCK:
+            going = _FILLING.get(key)
+            if going is None:
+                if not ops:
+                    return None
+                state = _FILLING[key] = {"done": 0, "total": 0, "over": threading.Event()}
+                break
+        if not wait:
+            return {"done": going["done"], "total": going["total"]}
+        db.commit()
+        going["over"].wait()
+
+    def work(own: Session) -> None:
+        try:
+            for op_id in ops:
+                _fill(own, op_id, state)
+        finally:
+            with _FILL_LOCK:
+                _FILLING.pop(key, None)
+            state["over"].set()
+
+    try:
+        count = select(func.count()).select_from(ItemPrediction).where(ItemPrediction.op_id.in_(ops))
+        state["total"] = db.scalar(count) or 0
+    except BaseException:
+        with _FILL_LOCK:
+            _FILLING.pop(key, None)
+        state["over"].set()
+        raise
+    if wait or state["total"] <= AT_ONCE:
+        work(db)
+        return None
+
+    def behind(bind: Any) -> None:
+        try:
+            with Session(bind, expire_on_commit=False) as own:
+                work(own)
+        except Exception:
+            log.exception("검수: 박스가 어긋난 라벨을 확신도별로 세다가 멈췄습니다")
+
+    threading.Thread(target=behind, args=(db.get_bind(),), name="qa-boxes", daemon=True).start()
+    return {"done": 0, "total": state["total"]}
+
+
 def recount_all(db: Session) -> int:
     """Every evaluation counted again; marked done with the way it was counted."""
     total = 0
@@ -626,10 +769,8 @@ def recount_if_needed(db: Session) -> int:
     counted = ((row.value or {}) if row is not None else {}).get("counted") or {}
     if counted == {"version": RULE_VERSION}:
         return 0
-    import logging
-
     total = recount_all(db)
-    logging.getLogger("badamoa.hub").info("검수: 모델 검사 %d장을 FiftyOne 방식으로 다시 셌습니다", total)
+    log.info("검수: 모델 검사 %d장을 FiftyOne 방식으로 다시 셌습니다", total)
     return total
 
 
@@ -700,7 +841,12 @@ def flagged(
                 "ious": [overlap for _, overlap, _ in pairs],
                 "inside": [inside for *_, inside in pairs],
                 "covers": covering,
-                "note": _off_note([(o, 3 if c else inside) for (_, o, inside), c in zip(pairs, covering, strict=True)]),
+                "note": _off_note(
+                    [
+                        (o, 3 if c else inside, scores[i] if i < len(scores) else 0.0)
+                        for (i, o, inside), c in zip(pairs, covering, strict=True)
+                    ]
+                ),
             }
             continue
         if mistake == "reclass":  # what the model is sure each one is
@@ -724,10 +870,11 @@ def flagged(
     return out
 
 
-def _off_note(pairs: list[tuple[float, int]]) -> str:
-    """The boxes that are off, the farthest first, in a few words: how far they overlap, and those one in the other."""
+def _off_note(pairs: list[tuple[float, int, float]]) -> str:
+    """The boxes that are off, the surest of the model's first, in a few words: how sure it is, how far they overlap,
+    and those one in the other."""
     words = {0: "", 1: "(모델 박스가 라벨 안)", 2: "(라벨이 모델 박스 안)", 3: "(모델 박스가 옆 물체까지)"}
-    said = [f"겹침 {overlap:.2f}{words[inside]}" for overlap, inside in pairs[:3]]
+    said = [f"모델 {sure:.2f} 겹침 {overlap:.2f}{words[inside]}" for overlap, inside, sure in pairs[:3]]
     return " · ".join(said) + (f" 외 {len(pairs) - 3}" if len(pairs) > 3 else "")
 
 
@@ -789,7 +936,7 @@ SPARSE = 0.9  # even the surest predictions match a label less often than this: 
 
 
 def _empty_curve() -> dict[str, Any]:
-    return {"right": [0] * BINS, "all": [0] * BINS, "labels": 0}
+    return {"right": [0] * BINS, "all": [0] * BINS, "labels": 0, "by_conf": True}
 
 
 def _tally(curve: dict[str, Any], paired: dict[str, list[Any]]) -> None:
@@ -805,7 +952,8 @@ def _curve_of(db: Session, op_id: str) -> dict[str, Any]:
     row = db.get(CheckCurve, op_id)
     if row is None or not row.data:
         return _empty_curve()
-    return {"right": list(row.data["right"]), "all": list(row.data["all"]), "labels": row.data["labels"]}
+    kept = {"right": list(row.data["right"]), "all": list(row.data["all"]), "labels": row.data["labels"]}
+    return {**kept, **({"by_conf": True} if row.data.get("by_conf") else {})}  # (``ready``)
 
 
 def _keep_curve(db: Session, op_id: str, curve: dict[str, Any]) -> None:

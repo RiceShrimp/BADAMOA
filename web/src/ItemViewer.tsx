@@ -2001,7 +2001,13 @@ export function ItemViewer({
                           <span className="qa-number">{p.n}</span>
                           <i className="class-dot" style={{ background: colorOf(b[0]) }} />
                           <strong>{className(b[0])}</strong>
-                          {p.fit ? <FitTag found={p.fit} /> : <span className="muted small">겹침 {p.iou.toFixed(2)}</span>}
+                          {p.fit ? (
+                            <FitTag found={p.fit} />
+                          ) : (
+                            <span className="muted small">
+                              모델 {Math.round(p.score * 100)}% · 겹침 {p.iou.toFixed(2)}
+                            </span>
+                          )}
                           {item.edit.allowed && (
                             <button
                               className="small qa-swap"

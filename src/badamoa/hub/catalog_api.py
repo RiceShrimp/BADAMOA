@@ -478,6 +478,7 @@ def item_filters(
     missed_iou: float | None = None,
     box_iou: float | None = None,  # 박스가 어긋난 라벨: a label and a prediction of one object overlapping less
     box_inside: bool = True,  # ... also where one box lies nearly inside the other (the whole against its visible part)
+    box_conf: float | None = None,  # ... the model at least this sure of its box (``checks.BOX_CONFS``)
     fit_conf: float | None = None,  # 모델 박스가 더 맞는 라벨: how sure one model must be (``checks.FIT_RULE``)
     fit_same: float | None = None,  # ... how near the sides opinions draw must be
     fit_off: float | None = None,  # ... how far a label's side must be from them
@@ -513,7 +514,7 @@ def item_filters(
         "classes": [int(c) for c in classes.split(",") if c.strip().lstrip("-").isdigit()],
         "counting": checks.rule(
             conf, min_area, reclass_conf, missed_iou, box_iou, box_inside,
-            fit_conf, fit_same, fit_off, fit_levels, fit_apart, others,
+            fit_conf, fit_same, fit_off, fit_levels, fit_apart, others, box_conf,
         ),
         "at": qa.limits(rules),
         "picks": [p for p in picks.split(",") if p.strip()],
@@ -1057,6 +1058,7 @@ def label_checks(
     missed_iou: float | None = None,
     box_iou: float | None = None,
     box_inside: bool = True,
+    box_conf: float | None = None,
     rules: str = "",
     basis: str = "",
     least: str = "",
@@ -1070,7 +1072,7 @@ def label_checks(
     also says how often its model is right by threshold and which one suits it (``precision``: ``checks.recommend``).
     ``basis``: an 오토라벨 run of ``runs`` instead: what it found is in ``run`` (at ``least``, e.g. ``extra:0.5``), its
     images ``items?suspect=<run>&mistake=<check>``; ``only_run``: the rule checks on its images only."""
-    counting = checks.rule(conf, min_area, reclass_conf, missed_iou, box_iou, box_inside)
+    counting = checks.rule(conf, min_area, reclass_conf, missed_iou, box_iou, box_inside, box_conf=box_conf)
     release = catalog.get_release(db, release_id)
     result = qa.summary(db, release, counting, qa.limits(rules), basis, findings.floors(least), only_run)
     db.commit()

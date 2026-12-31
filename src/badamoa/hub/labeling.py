@@ -75,7 +75,7 @@ def _chosen(db: Session, release: Release, wanted: dict[str, Any]) -> Any:
         picks=picks,
         classes=catalog.class_ids(wanted.get("classes")),
         counting=checks.rule(
-            **{key: number(key) for key in ("conf", "min_area", "reclass_conf", "missed_iou", "box_iou")},
+            **{key: number(key) for key in ("conf", "min_area", "reclass_conf", "missed_iou", "box_iou", "box_conf")},
             box_inside=wanted.get("box_inside") not in (False, "false"),
             **{key: number(key) for key in ("fit_conf", "fit_same", "fit_off")},
             fit_levels=str(wanted.get("fit_levels") or ""),

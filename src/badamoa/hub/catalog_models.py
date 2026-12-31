@@ -358,6 +358,16 @@ class ItemPrediction(Base):
     # the least where one box lies in the other: 박스가 어긋난 라벨 at any threshold is one query
     box_near: Mapped[float] = mapped_column(Float, default=1.0)
     box_inside: Mapped[float] = mapped_column(Float, default=1.0)
+    # the same of the model's boxes it is at least this sure of (``checks.BOX_CONFS``; the two above: 0.5). None: an
+    # evaluation from before 0.133.0 nobody has looked at since (``checks.ready`` fills it in)
+    box_near_60: Mapped[float | None] = mapped_column(Float, nullable=True)
+    box_near_70: Mapped[float | None] = mapped_column(Float, nullable=True)
+    box_near_80: Mapped[float | None] = mapped_column(Float, nullable=True)
+    box_near_90: Mapped[float | None] = mapped_column(Float, nullable=True)
+    box_inside_60: Mapped[float | None] = mapped_column(Float, nullable=True)
+    box_inside_70: Mapped[float | None] = mapped_column(Float, nullable=True)
+    box_inside_80: Mapped[float | None] = mapped_column(Float, nullable=True)
+    box_inside_90: Mapped[float | None] = mapped_column(Float, nullable=True)
     labels: Mapped[list[list[float]]] = mapped_column(JSON, default=list)
     scores: Mapped[list[float]] = mapped_column(JSON, default=list)
 

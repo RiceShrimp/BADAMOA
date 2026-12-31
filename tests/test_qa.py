@@ -427,6 +427,7 @@ def test_a_model_checks_counts_move_with_the_thresholds(hub, settings, tmp_path)
     fiftyone = hub.get(f"/api/releases/{v1}/qa").json()
     # FiftyOne's: no size cut for a label the model did not find (0.95.0)
     defaults = {"conf": 0.95, "reclass_conf": 0.95, "missed_iou": 0.01, "min_area": 0.0, "box_iou": 0.7, "box_inside": 1.0}
+    defaults["box_conf"] = 0.5
     assert fiftyone["rule"] == {**defaults, "defaults": defaults}
     first = fiftyone["evaluations"][0]
     assert (first["extra"], first["reclass"], first["missed"]) == (0, 0, 0)
@@ -537,7 +538,7 @@ def test_boxes_that_are_off_are_listed_let_be_and_handed_out(hub, settings, tmp_
     marks = listed[1]["qa"]
     assert marks["boxes"] == [0] and marks["predicted"] == [[0, 0.62, 0.5, 0.3, 0.3]] and marks["scores"] == [0.8]
     assert (marks["covers"], marks["inside"]) == ([False], [0])
-    assert 0.4 < marks["ious"][0] < 0.5 and marks["note"].startswith("겹침 0.4")
+    assert 0.4 < marks["ious"][0] < 0.5 and marks["note"].startswith("모델 0.80 겹침 0.4")
     assert listed[0]["qa"]["inside"] == [1] and "모델 박스가 라벨 안" in listed[0]["qa"]["note"]
     assert listed[1]["check"]["shifted"] == 1
     # by class, and picked together with another check
@@ -583,6 +584,92 @@ def test_boxes_that_are_off_are_listed_let_be_and_handed_out(hub, settings, tmp_
     assert one["id"] == off and one["qa"]["ious"] == marks["ious"]
     call("let_be_label_check", item_id=off, check="shifted")
     assert seen()["shifted"] == 0
+
+
+def test_boxes_that_are_off_come_by_how_sure_the_model_is(hub, settings, tmp_path, monkeypatch):  # noqa: F811
+    """박스가 어긋난 라벨: the surest of the model's boxes first, whatever the overlap, and from how sure on can be asked
+    for. Evaluations from before that are filled in when they are looked at: in the background when they are many."""
+    import json
+
+    from sqlalchemy import select, update
+
+    from badamoa.hub import checks
+    from badamoa.hub.catalog_models import CheckCurve, Item, ItemPrediction, Release, ReleaseItem
+    from badamoa.hub.db import Database
+    from badamoa.hub.train_models import ModelJob, ModelVersion
+
+    root = make_yolo(tmp_path / "ds")  # 320×240
+    text = "0 0.3 0.5 0.3 0.3\n0 0.8 0.5 0.2 0.3\n"
+    for n in range(6):
+        (root / "labels" / "train" / f"train_{n:04d}.txt").write_text(text, encoding="utf-8")
+    right, far, near = [0, 0.8, 0.5, 0.2, 0.3], [0, 0.41, 0.5, 0.3, 0.3], [0, 0.37, 0.5, 0.3, 0.3]  # IoU 0.46, 0.62
+    said = {
+        "train_0000.jpg": ([far, right], [0.55, 0.9]),
+        "train_0001.jpg": ([near, right], [0.93, 0.9]),
+        "train_0002.jpg": ([far, right], [0.75, 0.9]),
+        "train_0003.jpg": ([near, right], [0.78, 0.9]),
+        "train_0004.jpg": ([far, [0, 0.86, 0.5, 0.2, 0.3]], [0.62, 0.85]),  # both off
+        "train_0005.jpg": ([far, right], [0.4, 0.9]),  # not sure at all
+    }
+    project = hub.post("/api/projects", json={"name": "확신도"}).json()
+    v1 = _import(hub, project["id"], root, "v1")
+    database = Database(settings.database_url)
+    with database.session() as db:
+        of_version = select(Item).join(ReleaseItem, ReleaseItem.item_id == Item.id).where(ReleaseItem.release_id == v1)
+        by_name = {i.file_name: (i.id, i.sha256) for i in db.scalars(of_version)}
+        model = ModelVersion(project_id=project["id"], name="m", version=1, blob="0" * 64, trainer="yolo", task="detect")
+        db.add(model)
+        db.flush()
+        op = ModelJob(model_id=model.id, kind="eval", release_id=v1, params={"split": "train"})
+        db.add(op)
+        db.flush()
+        images = [{"image": by_name[n][1], "labels": boxes, "scores": scores} for n, (boxes, scores) in said.items()]
+        checks.ingest(db, op, json.dumps({"images": images}).encode())
+        op_id = op.id
+    names = {i: n for n, (i, _) in by_name.items()}
+
+    def listed(**limits):
+        found = hub.get(f"/api/releases/{v1}/items", params={"suspect": op_id, "mistake": "shifted", **limits}).json()
+        return [names[i["id"]][6:10] for i in found["items"]]
+
+    def told(**limits):
+        found = hub.get(f"/api/releases/{v1}/qa", params=limits).json()
+        return found["evaluations"][0], found["filling"]
+
+    # by tenths of how sure it is, and of those alike the farthest off
+    order = ["0001", "0004", "0002", "0003", "0000"]
+    assert listed() == order
+    assert listed(box_conf=0.7) == order[:4] and listed(box_conf=0.9) == order[:1]
+    assert listed(box_conf=0.7, box_iou=0.5) == ["0002"]
+    first, filling = told()
+    assert first["shifted"] == 5 and first["box_confs"] == [[0.5, 5], [0.6, 4], [0.7, 4], [0.8, 2], [0.9, 1]] and not filling
+    strict, _ = told(box_conf=0.8)
+    assert strict["shifted"] == 2 and dict(map(tuple, strict["levels"]["shifted"]))[0.5] == 0
+    two = hub.get(f"/api/releases/{v1}/items", params={"suspect": op_id, "mistake": "shifted", "q": "train_0004"}).json()
+    marks = two["items"][0]["qa"]
+    assert marks["boxes"] == [1, 0] and marks["scores"] == [0.85, 0.62] and marks["note"].startswith("모델 0.85 겹침 0.5")
+    body = {"release_id": v1, "name": "확실한 것", "filter": {"suspect": op_id, "mistake": "shifted", "box_conf": 0.8}}
+    assert hub.post("/api/label-sets", json=body).json()["items"] == 2
+
+    def before():  # as an evaluation of an older version left it
+        with database.session() as db:
+            blank = {f"box_{which}_{sure}": None for which in ("near", "inside") for sure in (60, 70, 80, 90)}
+            db.execute(update(ItemPrediction).values(**blank))
+            curve = db.get(CheckCurve, op_id)
+            curve.data = {k: v for k, v in curve.data.items() if k != "by_conf"}
+
+    before()
+    assert listed()[-1] == "0003"  # by the overlap only, until it is filled in
+    assert listed(box_conf=0.8) == order[:2]  # asked for by how sure it is: filled in first
+    before()
+    assert told() == (first, None) and listed() == order  # few images: at once
+    before()
+    monkeypatch.setattr(checks, "AT_ONCE", 1)
+    assert told()[1] == {"done": 0, "total": 6}
+    with database.session() as db:
+        assert checks.ready(db, db.get(Release, v1), wait=True) is None
+    assert told() == (first, None) and listed() == order
+    database.engine.dispose()
 
 
 def test_the_checks_tell_how_far_they_got(hub, tmp_path, settings, monkeypatch):  # noqa: F811

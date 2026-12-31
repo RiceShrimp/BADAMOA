@@ -493,6 +493,8 @@ def _model_counts(db: Session, release_id: str, op_id: str, counting: dict[str, 
         wanted += [(kind, checks.over(kind, checks.at_level(kind, counting, v))) for v in checks.levels(kind)]
     inside = len(wanted)
     wanted.append(("shifted", checks.only_inside(counting)))  # its boxes all one in the other: often no mistake
+    # the same check by how sure the model must be, at the overlap asked for
+    wanted += [("shifted", checks.over("shifted", {**counting, "box_conf": c})) for c in checks.BOX_CONFS]
     base = (
         select(*[func.coalesce(func.sum(case((cond, 1), else_=0)), 0) for _, cond in wanted])
         .select_from(ItemPrediction)
@@ -511,6 +513,7 @@ def _model_counts(db: Session, release_id: str, op_id: str, counting: dict[str, 
         kept = [int(n) if of == kind else was for n, was, (of, _) in zip(judged, kept, wanted, strict=True)]
     left = [n - gone for n, gone in zip(every, kept, strict=True)]
     found: dict[str, Any] = {"levels": {}, "shifted_inside": left[inside]}
+    found["box_confs"] = [[c, n] for c, n in zip(checks.BOX_CONFS, left[inside + 1 :], strict=True)]
     at = 0
     for kind in checks.MISTAKES:
         steps = checks.levels(kind)
@@ -545,6 +548,7 @@ def summary(
     counts = check_counts(db, release.id, within)
     scored = _scored_counts(db, release.id, at, within)  # the box checks at the thresholds asked for
     draft = release if release.status == "draft" else None
+    filling = checks.ready(db, release)  # evaluations from before 0.133.0: by how sure the model is of its boxes
     evaluations = []
     for check in checks.release_checks(db, release):
         found = _model_counts(db, release.id, check["id"], counting)
@@ -566,6 +570,7 @@ def summary(
         "pending": checks.pending(db, release),  # evaluations still going: the model's view comes when they end
         # the thresholds counted at, and FiftyOne's
         "rule": {**{k: counting[k] for k in checks.DEFAULT_RULE}, "defaults": checks.DEFAULT_RULE},
+        "filling": filling,  # still being worked out: how far
         "runs": findings.bases(db, release),
         "run": found_run,
         # the work in progress itself: how many images it changed, and those with something put in that nobody saw

@@ -60,6 +60,7 @@ _ADDED_COLUMNS = [
     ("item_predictions", "shifted", "INTEGER DEFAULT 0"),
     ("item_predictions", "box_near", "REAL DEFAULT 1"),
     ("item_predictions", "box_inside", "REAL DEFAULT 1"),
+    *(("item_predictions", f"box_{which}_{sure}", "REAL") for which in ("near", "inside") for sure in (60, 70, 80, 90)),
     ("items", "mtime_ns", "INTEGER DEFAULT 0"),
     ("model_versions", "source", "JSON DEFAULT '{}'"),
     ("label_revisions", "hidden", "JSON DEFAULT '[]'"),

@@ -622,6 +622,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         missed_iou: float | None = None,
         box_iou: float | None = None,
         box_inside: bool = True,
+        box_conf: float | None = None,
         fit_levels: str = "",
         fit_apart: bool = False,
         others: str = "",
@@ -638,8 +639,9 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         no면 없는 이미지만. 이미지의 hidden이 그 자리입니다. versus: 다른 버전의 id — 그 버전과 다른 이미지만(changed:
         added · removed · moved · reclassed · hidden 라벨이 그렇게 바뀐 것, in 그 버전에 없는 이미지, split 나눔이 다른 것).
         edited와 함께 쓰는 changed도 같습니다. mistake로 볼 때의 기준: conf(extra) · reclass_conf(reclass) ·
-        missed_iou(missed) · box_iou(shifted), 안 주면 기본값. shifted의 qa에는 라벨 번호(boxes)마다 같은 물체의 예측
-        박스(predicted)와 겹친 정도(ious), 한쪽이 다른 쪽 안에 있는지(inside: 1 예측이 라벨 안, 2 라벨이 예측 안)가
+        missed_iou(missed) · box_iou · box_conf(shifted), 안 주면 기본값. shifted는 모델이 확신한 것부터 나오고, qa에는 라벨
+        번호(boxes)마다 같은 물체의 예측 박스(predicted)와 겹친 정도(ious), 한쪽이 다른 쪽 안에 있는지(inside: 1 예측이
+        라벨 안, 2 라벨이 예측 안)가
         있습니다. inside는 가려진 물체를 그리는 기준이 다른 것일 수 있고, box_inside=false면 빼고 봅니다.
         mistake=fit(모델 박스가 더 맞는 라벨)은 여러 모델이 같게 그린 박스와 변이 어긋난 라벨이고, 확실한 것부터 나옵니다.
         fit_levels: 볼 등급 3(확실) · 2(유력) · 1(참고), 예: "32". fit_apart=true면 따로 둔 것(다른 라벨과 겹친 물체 등)도.
@@ -657,7 +659,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
                 offset=offset, limit=limit, hidden=hidden, versus=versus, changed=changed,
                 counting=checks.rule(
                     conf, None, reclass_conf, missed_iou, box_iou, box_inside,
-                    fit_levels=fit_levels, fit_apart=fit_apart, others=others,
+                    fit_levels=fit_levels, fit_apart=fit_apart, others=others, box_conf=box_conf,
                 ),
                 least=findings.floors(least), only_run=only_run,
             )
@@ -672,6 +674,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         missed_iou: float | None = None,
         box_iou: float | None = None,
         box_inside: bool = True,
+        box_conf: float | None = None,
         basis: str = "",
         least: str = "",
         only_run: bool = False,
@@ -682,7 +685,9 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         shifted(박스가 어긋난 라벨: 라벨과 예측이 같은 물체인데 위치나 크기가 다름) 이미지 수. 이미지는 list_release_items의
         check=<검사 id>, 또는 suspect=<평가 id> + mistake=extra|missed|reclass|shifted로 봅니다. "문제 없음"으로 둔 이미지는
         세지 않고 따로 let_be(규칙) · extra_let_be 등(모델)으로 셉니다. 기준은 conf(extra) · reclass_conf · missed_iou ·
-        box_iou(shifted)로 바꿉니다. 점수의 뜻은 모델마다 다릅니다: 평가마다 precision.best가 이 모델에 맞는 확신도 추천값
+        box_iou(shifted: 두 박스가 이보다 덜 겹침) · box_conf(shifted: 모델이 제 박스를 이 이상 확신함, 0.5 · 0.6 · 0.7 ·
+        0.8 · 0.9. 높을수록 라벨이 틀렸을 가능성이 큼. 값마다의 수는 box_confs)로 바꿉니다. 점수의 뜻은 모델마다
+        다릅니다: 평가마다 precision.best가 이 모델에 맞는 확신도 추천값
         {conf, precision(그 값 이상인 예측이 라벨과 맞은 비율), recall(찾은 라벨의 비율)}이니 conf · reclass_conf에 쓰세요.
         라벨이 덜 달린 데이터에서는 precision이 실제보다 낮게 나옵니다(sparse=true면 그럴 가능성이 큼).
         fit(모델 박스가 더 맞는 라벨)은 가장 최근 평가를 기준으로, 다른 모델의 평가 · 오토라벨(opinions)과 같게 그린 박스에
@@ -697,8 +702,9 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         잠시 뒤에 부르세요. 작업 중이면 draft에 바뀐 이미지 수(edited)와 아무도 안 본 이미지 수(left)가 있습니다."""
         user_of(ctx)
         with hub.db.session() as db:
-            counting = checks.rule(conf, None, reclass_conf, missed_iou, box_iou, box_inside)
+            counting = checks.rule(conf, None, reclass_conf, missed_iou, box_iou, box_inside, box_conf=box_conf)
             release = catalog.get_release(db, release_id)
+            checks.ready(db, release, wait=counting["box_conf"] > checks.BOX_CONF)
             found = qa.summary(db, release, counting, None, basis, findings.floors(least), only_run)
             if found["evaluations"] and fit.offered(db, release):
                 found["fit"] = fit.summary(db, release, found["evaluations"][0]["id"], counting)
