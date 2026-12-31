@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
-from . import catalog, embeddings, item_lists, services, vector_store
+from . import catalog, embeddings, item_lists, services, stars, vector_store
 from .deps import Hub, admin_user, bearer_token, current_node, current_user, db_session, get_hub
 from .models import Node, User
 from .services import ServiceError
@@ -177,10 +177,10 @@ def move_vector_store(
 
 @router.get("/projects/{project_id}/explore/versions")
 def explore_versions(
-    project_id: str, model: str = "", _: User = Depends(current_user), db: Session = Depends(db_session)
+    project_id: str, model: str = "", user: User = Depends(current_user), db: Session = Depends(db_session)
 ) -> list[dict[str, Any]]:
-    """Every version of the project with how far its images have vectors."""
-    return embeddings.project_versions(db, project_id, model)
+    """Every version of the project with how far its images have vectors, those of starred datasets first."""
+    return stars.first(user, embeddings.project_versions(db, project_id, model), lambda r: r["dataset_id"])
 
 
 @router.get("/releases/{release_id}/embeddings/places")

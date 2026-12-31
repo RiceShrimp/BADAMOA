@@ -10,6 +10,7 @@ import { NameFilter, type NameOption } from "./NameFilter";
 import type { ItemFilter } from "./ReleaseMaker";
 import { NewSetDialog } from "./NewLabelSet";
 import { OrderReset, SortHandle, SortItem, Sortable, useOrder } from "./Order";
+import { StarButton, useStars } from "./Star";
 import { Pager, usePaging } from "./Pager";
 import { AllProjects, useInProject, useProject } from "./ProjectPicker";
 import { colorFor } from "./ReleaseTabs";
@@ -360,7 +361,7 @@ function ProjectReviewCard({ group }: { group: ReviewProject }) {
   const t = totalsOf(datasets);
   const waiting = t.datasets - t.checked;
   const images = datasets.reduce((n, c) => n + c.items, 0);
-  const lines = useOrder(`review.datasets.${project.id}`, datasets, datasetId).ordered; // as on the project's own screen
+  const lines = useStars().first(useOrder(`review.datasets.${project.id}`, datasets, datasetId).ordered, datasetId); // as on the project's own screen
   return (
     <div className="data-card review-card">
       <a className="data-card-link" href={`#/review/project/${project.id}`}>
@@ -409,7 +410,7 @@ function ReviewProjectPage({ projectId }: { projectId: string }) {
   const order = useOrder(`review.datasets.${projectId}`, mine, datasetId);
   const [layout, setLayout] = useCardLayout("review");
   if (error && !board) return <div className="error">{error}</div>;
-  const datasets = order.ordered;
+  const datasets = useStars().first(order.ordered, datasetId); // 즐겨찾기 first, whatever was dragged
   const project = datasets[0]?.project ?? projects?.find((p) => p.id === projectId);
   return (
     <>
@@ -434,7 +435,7 @@ function ReviewProjectPage({ projectId }: { projectId: string }) {
       <ReviewStats totals={board ? totalsOf(datasets) : undefined} />
       {!board && <p className="muted">불러오는 중…</p>}
       {board && datasets.length === 0 && <div className="card empty">이 프로젝트에는 검사할 데이터셋 버전이 없습니다.</div>}
-      <Sortable ids={datasets.map(datasetId)} onMove={order.move}>
+      <Sortable ids={datasets.map(datasetId)} onMove={(ids) => order.move(ids, datasets.map(datasetId))}>
         <div className={`card-grid review-grid${layoutClass(layout)}`}>
           {datasets.map((c) => (
             <SortItem key={c.dataset.id} id={c.dataset.id}>
@@ -453,7 +454,11 @@ function DatasetReviewCard({ card: c }: { card: ReviewCard }) {
       <Collage shots={c.collage} colorOf={classColor} title={c.flagged_shots ? "검사에 걸린 이미지" : undefined} />
       <div className="data-card-body">
         <div className="data-card-title">
-          <span className="with-grip"><SortHandle /><strong title={c.dataset.name}>{c.dataset.name}</strong></span>
+          <span className="with-grip">
+            <SortHandle />
+            <strong title={c.dataset.name}>{c.dataset.name}</strong>
+            <StarButton id={c.dataset.id} name={c.dataset.name} />
+          </span>
           {c.release.draft && <span className="tag accent">작업 중</span>}
         </div>
         <div className="muted small">

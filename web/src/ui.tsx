@@ -160,6 +160,7 @@ const ICONS: Record<string, ReactNode> = {
   tiles: <path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" />,
   rows: <path d="M4 5h16v5H4zM4 14h16v5H4z" />,
   edit: <path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" />,
+  star: <path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.6 9.7l5.8-.8z" />,
   disk: (
     <>
       <rect x="3" y="4" width="18" height="16" rx="2" />

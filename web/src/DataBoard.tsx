@@ -18,6 +18,7 @@ import { Places } from "./Hidden";
 import { MoveDatasetDialog } from "./DatasetMove";
 import { ImportProgress, useImports } from "./Imports";
 import { OrderReset, SortHandle, SortItem, Sortable, useOrder } from "./Order";
+import { StarButton, useStars } from "./Star";
 import { Icon, Modal, Stat, timeAgo, usePolling } from "./ui";
 import { composing } from "./keys";
 
@@ -1168,6 +1169,7 @@ export function ProjectPage({ projectId, onImport, isAdmin }: { projectId: strin
     (i) => i.project.id === projectId && (i.status === "queued" || i.status === "running"),
   );
   const order = useOrder(`datasets.datasets.${projectId}`, page?.dataset_cards, cardId);
+  const datasets = useStars().first(order.ordered, cardId); // 즐겨찾기 first, whatever was dragged
   const [layout, setLayout] = useCardLayout("datasets");
   if (error && !page) return <div className="error">{error}</div>;
   if (!page) return <div className="muted">불러오는 중…</div>;
@@ -1271,7 +1273,7 @@ export function ProjectPage({ projectId, onImport, isAdmin }: { projectId: strin
         </PickBar>
       )}
       <div className="project-layout">
-        <Sortable ids={order.ordered.map(cardId)} onMove={order.move} disabled={picking.on}>
+        <Sortable ids={datasets.map(cardId)} onMove={(ids) => order.move(ids, datasets.map(cardId))} disabled={picking.on}>
           <div className={`card-grid${layoutClass(layout)}`}>
             {importing.map((i) => (
               <a key={i.job_id} className="data-card data-card-link importing" href={i.release_id ? `#/datasets/${i.release_id}` : undefined}>
@@ -1291,14 +1293,14 @@ export function ProjectPage({ projectId, onImport, isAdmin }: { projectId: strin
                 </div>
               </a>
             ))}
-            {order.ordered.map((d) => {
+            {datasets.map((d) => {
               const pick = picking.on ? { selected: picking.ids.includes(d.id), onToggle: () => picking.toggle(d.id) } : null;
               const body = (
                 <>
                 <Collage shots={d.collage} colorOf={colorOf(d)} more={d.items} />
                 <div className="data-card-body">
                   <div className="data-card-title">
-                    <span className="with-grip"><SortHandle /><strong title={d.name}>{d.name}</strong></span>
+                    <span className="with-grip"><SortHandle /><strong title={d.name}>{d.name}</strong>{!pick && <StarButton id={d.id} name={d.name} />}</span>
                     <span className="title-tags">
                       <span className="tag task-tag" title={TASK_HINT_TEXT(d.task)}>
                         {taskLabel(d.task)}

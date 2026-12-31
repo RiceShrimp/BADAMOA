@@ -19,12 +19,12 @@ from typing import Any
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
-from . import catalog, drafts, samples, training
+from . import catalog, drafts, samples, stars, training
 from .catalog_models import Dataset, Item, LabelRevision, LabelSpace, Project, Release, ReleaseItem
 from .config import HubSettings
 from .db import iso
 from .infer_models import InferLook
-from .models import Job
+from .models import Job, User
 from .services import ServiceError
 from .train_models import ModelJob, ModelVersion, Run, Sweep
 
@@ -194,9 +194,10 @@ def _labelled_classes(db: Session, project: Project) -> list[dict[str, Any]]:
     return sorted((e for e in found.values() if e["labels"] > 0), key=lambda e: (-e["labels"], e["name"]))
 
 
-def _recent_datasets(db: Session, project: Project) -> tuple[list[dict[str, Any]], int]:
-    """The project's datasets by their newest version, the newest first: the first few as lines, and how many
-    datasets have a version. Only the columns a line needs are read (a version's stats can be large)."""
+def _recent_datasets(db: Session, project: Project, user: User | None = None) -> tuple[list[dict[str, Any]], int]:
+    """The project's datasets by their newest version, those ``user`` starred and then the newest first: the first few
+    as lines, and how many datasets have a version. Only the columns a line needs are read (a version's stats can be
+    large)."""
     rows = db.execute(
         select(Release.id, Release.dataset_id, Release.version, Release.created_at, Dataset.name, Dataset.task)
         .join(Dataset, Dataset.id == Release.dataset_id)
@@ -206,7 +207,7 @@ def _recent_datasets(db: Session, project: Project) -> tuple[list[dict[str, Any]
     newest: dict[str, Any] = {}
     for row in rows:
         newest.setdefault(row.dataset_id, row)  # the first seen is the newest version
-    shown = list(newest.values())[:RECENT_DATASETS]
+    shown = stars.first(user, newest.values(), lambda row: row.dataset_id)[:RECENT_DATASETS]
     stats = dict(db.execute(select(Release.id, Release.stats).where(Release.id.in_([r.id for r in shown]))).all())
     return [
         {
@@ -220,7 +221,9 @@ def _recent_datasets(db: Session, project: Project) -> tuple[list[dict[str, Any]
     ], len(newest)
 
 
-def _project_card(db: Session, settings: HubSettings, project: Project, counts: dict[str, dict[str, int]]) -> dict[str, Any]:
+def _project_card(
+    db: Session, settings: HubSettings, project: Project, counts: dict[str, dict[str, int]], user: User | None = None
+) -> dict[str, Any]:
     newest = db.scalar(
         select(Release)
         .join(Dataset, Dataset.id == Release.dataset_id)
@@ -231,7 +234,7 @@ def _project_card(db: Session, settings: HubSettings, project: Project, counts: 
     moments = [project.created_at, newest.created_at if newest else None]
     last_run = db.scalar(select(func.max(Run.created_at)).where(Run.project_id == project.id, Run.deleted_at.is_(None)))
     moments.append(last_run)
-    recent, with_version = _recent_datasets(db, project)
+    recent, with_version = _recent_datasets(db, project, user)
     return {
         "id": project.id,
         "name": project.name,
@@ -251,7 +254,7 @@ def _project_card(db: Session, settings: HubSettings, project: Project, counts: 
         "best": _best_model(db, project, tasks or ["detect"]),  # the same order as the project page
         "collage": _collage(db, settings, newest),
         "classes": _labelled_classes(db, project),
-        "recent": recent,  # its datasets, the newest version first: a line each under the card
+        "recent": recent,  # its datasets, the starred and then the newest version first: a line each under the card
         "recent_total": with_version,  # how many datasets have a version (the lines say "N개 더" past them)
     }
 
@@ -294,15 +297,15 @@ def _counts(db: Session) -> dict[str, dict[str, int]]:
 # ---- screens -------------------------------------------------------------------------
 
 
-def project_cards(db: Session, settings: HubSettings) -> list[dict[str, Any]]:
+def project_cards(db: Session, settings: HubSettings, user: User | None = None) -> list[dict[str, Any]]:
     projects = db.scalars(select(Project).where(Project.deleted_at.is_(None)).order_by(Project.name)).all()
     counts = _counts(db)
-    return [_project_card(db, settings, p, counts) for p in projects]
+    return [_project_card(db, settings, p, counts, user) for p in projects]
 
 
-def project_page(db: Session, settings: HubSettings, project_id: str) -> dict[str, Any]:
+def project_page(db: Session, settings: HubSettings, project_id: str, user: User | None = None) -> dict[str, Any]:
     project = catalog.get_project(db, project_id)
-    card = _project_card(db, settings, project, _counts(db))
+    card = _project_card(db, settings, project, _counts(db), user)
     datasets = db.scalars(select(Dataset).where(Dataset.project_id == project.id).order_by(Dataset.name)).all()
     cards = [c for c in (dataset_card(db, settings, d) for d in datasets) if c is not None]
     tasks = card["tasks"] or ["detect"]
@@ -321,9 +324,9 @@ def project_page(db: Session, settings: HubSettings, project_id: str) -> dict[st
     }
 
 
-def home(db: Session, settings: HubSettings) -> dict[str, Any]:
+def home(db: Session, settings: HubSettings, user: User | None = None) -> dict[str, Any]:
     """The first screen: totals over live projects, the projects touched last, the latest runs."""
-    cards = project_cards(db, settings)
+    cards = project_cards(db, settings, user)
     live = [c["id"] for c in cards]
     dataset_ids = db.scalars(
         select(func.distinct(Release.dataset_id))

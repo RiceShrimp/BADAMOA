@@ -53,6 +53,7 @@ import {
   type PredictionRun,
   runName,
 } from "./catalogTypes";
+import { StarButton } from "./Star";
 import { Badge, Icon, Modal, timeAgo, usePolling, openRow } from "./ui";
 
 /**
@@ -309,6 +310,7 @@ function ReleaseView({
             </span>
             {release.status === "building" && <Badge kind="running">등록 중</Badge>}
             {isDraft && <Badge kind="queued">아직 버전 아님</Badge>}
+            <StarButton id={release.dataset.id} name={release.dataset.name} size={17} />
             <button className="icon-btn title-edit" onClick={() => setRenaming(true)} title="데이터셋 · 버전 이름 바꾸기" aria-label="이름 바꾸기">
               <Icon name="edit" size={15} />
             </button>

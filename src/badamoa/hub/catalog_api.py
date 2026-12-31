@@ -33,6 +33,7 @@ from . import (
     qa,
     review,
     services,
+    stars,
     tidy,
     versions,
 )
@@ -222,31 +223,34 @@ def delete_folder(name: str, user: User = Depends(current_user), db: Session = D
 
 @router.get("/project-cards")
 def project_cards(
-    _: User = Depends(current_user), db: Session = Depends(db_session), hub: Hub = Depends(get_hub)
+    user: User = Depends(current_user), db: Session = Depends(db_session), hub: Hub = Depends(get_hub)
 ) -> list[dict[str, Any]]:
     """Every project as a card: collage, task, counts, the best model."""
-    return overview.project_cards(db, hub.settings)
+    return overview.project_cards(db, hub.settings, user)
 
 
 @router.get("/home")
-def home(_: User = Depends(current_user), db: Session = Depends(db_session), hub: Hub = Depends(get_hub)) -> dict[str, Any]:
+def home(
+    user: User = Depends(current_user), db: Session = Depends(db_session), hub: Hub = Depends(get_hub)
+) -> dict[str, Any]:
     """Totals, the projects touched last and the latest runs, for the home screen."""
-    return overview.home(db, hub.settings)
+    return overview.home(db, hub.settings, user)
 
 
 @router.get("/projects/{project_id}/overview")
 def project_page(
-    project_id: str, _: User = Depends(current_user), db: Session = Depends(db_session), hub: Hub = Depends(get_hub)
+    project_id: str, user: User = Depends(current_user), db: Session = Depends(db_session), hub: Hub = Depends(get_hub)
 ) -> dict[str, Any]:
     """A project with its datasets as cards and its best models."""
-    return overview.project_page(db, hub.settings, project_id)
+    return overview.project_page(db, hub.settings, project_id, user)
 
 
 @router.get("/projects/{project_id}/datasets")
 def project_tree(
-    project_id: str, trash: bool = False, _: User = Depends(current_user), db: Session = Depends(db_session)
+    project_id: str, trash: bool = False, user: User = Depends(current_user), db: Session = Depends(db_session)
 ) -> list[dict[str, Any]]:
-    return catalog.tree(db, project_id, include_deleted=trash)
+    """A project's datasets with their versions, by name, those this person starred first."""
+    return stars.first(user, catalog.tree(db, project_id, include_deleted=trash), lambda d: d["id"])
 
 
 # ---- import ------------------------------------------------------------------------

@@ -25,6 +25,7 @@ from . import (
     resources,
     samples,
     services,
+    stars,
 )
 from .db import iso
 from .deps import Hub, admin_user, bearer_token, current_user, db_session, get_hub
@@ -172,8 +173,8 @@ def set_my_order(
     orders.pop(key, None)  # a screen dragged again goes last: the oldest are let go first
     if body.ids:
         orders[key] = [str(i)[:64] for i in dict.fromkeys(body.ids)]
-    while len(orders) > ORDER_KEYS:
-        orders.pop(next(iter(orders)))
+    while len(orders) > ORDER_KEYS:  # (what is starred is no screen's order: never let go)
+        orders.pop(next(k for k in orders if k != stars.KEY))
     user.orders = orders  # a new dict: a JSON column changed in place is not saved
     db.commit()
     return orders

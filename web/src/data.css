@@ -1517,6 +1517,25 @@ tr.clickable:hover td {
   min-width: 0;
 }
 
+/* 즐겨찾기 */
+.star-btn {
+  flex: none;
+  color: var(--muted);
+}
+.with-grip > .star-btn {
+  margin-left: auto;
+  padding: 2px;
+}
+.star-btn.on {
+  color: var(--star, #d99a00);
+}
+.star-btn.on .icon path {
+  fill: currentColor;
+}
+.data-card-title > .with-grip:first-child {
+  display: flex;
+}
+
 /* a running import's 일시정지 beside 중지, and a paused one's 이어하기 · 버리기 */
 .import-pause {
   margin-left: auto;
