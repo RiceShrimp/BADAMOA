@@ -659,8 +659,9 @@ def test_boxes_that_are_off_come_by_how_sure_the_model_is(hub, settings, tmp_pat
             curve.data = {k: v for k, v in curve.data.items() if k != "by_conf"}
 
     before()
-    assert listed()[-1] == "0003"  # by the overlap only, until it is filled in
-    assert listed(box_conf=0.8) == order[:2]  # asked for by how sure it is: filled in first
+    assert listed() == order  # few images: filled in as they are listed
+    before()
+    assert listed(box_conf=0.8) == order[:2]
     before()
     assert told() == (first, None) and listed() == order  # few images: at once
     before()
@@ -931,3 +932,113 @@ def test_what_the_checks_found_is_written_a_step_at_a_time(hub, tmp_path, settin
         db.rollback()
         db.expire_all()
         assert db.get(QaRun, v1).fingerprint == "older labels"
+
+
+def test_what_is_fixed_leaves_a_model_checks_list_by_itself(hub, settings, tmp_path, monkeypatch):  # noqa: F811
+    """A model's findings are of the labels as they are in the version looked at, not of those it was evaluated with:
+    fixed and saved, an image leaves the lists and the counts of the work in progress (and of the version made of it)
+    without 문제 없음; the version evaluated stays as it was; a label made wrong since is found."""
+    import json
+
+    from sqlalchemy import func, select
+
+    from badamoa.hub import checks
+    from badamoa.hub.catalog_models import Item, ItemRecheck, Release, ReleaseItem
+    from badamoa.hub.db import Database
+    from badamoa.hub.train_models import ModelJob, ModelVersion
+
+    root = make_yolo(tmp_path / "ds")  # 320×240
+    truth, extra = "0 0.5 0.5 0.3 0.3\n", "1 0.1 0.1 0.1 0.1\n"
+    for n, text in enumerate([truth, truth + extra, truth, truth]):
+        (root / "labels" / "train" / f"train_{n:04d}.txt").write_text(text, encoding="utf-8")
+    drawn = [0, 0.5, 0.5, 0.3, 0.3]
+    said = {
+        "train_0000.jpg": [[0, 0.62, 0.5, 0.3, 0.3]],  # the label's box is off
+        "train_0001.jpg": [drawn],  # a label it does not find
+        "train_0002.jpg": [drawn, [1, 0.1, 0.1, 0.1, 0.1]],  # an object without a label
+        "train_0003.jpg": [drawn],  # nothing
+    }
+    project = hub.post("/api/projects", json={"name": "고친 것"}).json()
+    v1 = _import(hub, project["id"], root, "v1")
+    database = Database(settings.database_url)
+    with database.session() as db:
+        of_version = select(Item).join(ReleaseItem, ReleaseItem.item_id == Item.id).where(ReleaseItem.release_id == v1)
+        by_name = {i.file_name: (i.id, i.sha256) for i in db.scalars(of_version)}
+        model = ModelVersion(project_id=project["id"], name="m", version=1, blob="0" * 64, trainer="yolo", task="detect")
+        db.add(model)
+        db.flush()
+        op = ModelJob(model_id=model.id, kind="eval", release_id=v1, params={"split": "train"})
+        db.add(op)
+        db.flush()
+        images = [{"image": by_name[n][1], "labels": boxes, "scores": [0.97] * len(boxes)} for n, boxes in said.items()]
+        checks.ingest(db, op, json.dumps({"images": images}).encode())
+        op_id = op.id
+    off, stray, bare, fine = (by_name[f"train_{n:04d}.jpg"][0] for n in range(4))
+
+    def listed(release, **asked):
+        found = hub.get(f"/api/releases/{release}/items", params={"suspect": op_id, **asked}).json()
+        assert found["total"] == len(found["items"])
+        # whatever is listed has something to show
+        assert not (asked.get("mistake") or asked.get("picks")) or all(i.get("qa") or i.get("qa_by") for i in found["items"])
+        return {i["id"] for i in found["items"]}
+
+    def counts(release):
+        found = hub.get(f"/api/releases/{release}/qa").json()["evaluations"][0]
+        return {kind: found[kind] for kind in ("shifted", "missed", "extra")}
+
+    def fix(release, item, boxes):
+        at = hub.get(f"/api/releases/{release}/items/{item}").json()["edit"]["revision_id"]
+        body = {"boxes": boxes, "hidden": [], "parent_revision_id": at}
+        res = hub.put(f"/api/releases/{release}/items/{item}/labels", json=body)
+        assert res.status_code == 200, res.text
+        return res.json()["release_id"]
+
+    kinds = {"shifted": off, "missed": stray, "extra": bare}
+    assert counts(v1) == {"shifted": 1, "missed": 1, "extra": 1}
+    draft = fix(v1, off, [[0, 0.61, 0.5, 0.3, 0.3]])
+    assert counts(draft) == {"shifted": 0, "missed": 1, "extra": 1} and listed(draft, mistake="shifted") == set()
+    assert listed(draft, picks="model:shifted,model:missed") == {stray}  # several checks at once
+    fix(draft, stray, [drawn])
+    fix(draft, bare, [drawn, [1, 0.1, 0.1, 0.1, 0.1]])
+    assert counts(draft) == {"shifted": 0, "missed": 0, "extra": 0}
+    for kind, item in kinds.items():
+        assert listed(draft, mistake=kind) == listed(draft, mistake=kind, classes="0,1") == set()
+        assert listed(v1, mistake=kind) == {item}  # its labels are as they were
+    assert counts(v1) == {"shifted": 1, "missed": 1, "extra": 1}
+
+    # a label made wrong since is found, and handed out; put right again it is gone
+    fix(draft, fine, [[0, 0.62, 0.5, 0.3, 0.3]])
+    assert counts(draft)["shifted"] == 1 and listed(draft, mistake="shifted") == {fine}
+    assert listed(draft, mistake="shifted", classes="0") == {fine} and listed(draft, mistake="shifted", classes="1") == set()
+    body = {"release_id": draft, "name": "묶음", "filter": {"suspect": op_id, "mistake": "shifted"}}
+    assert hub.post("/api/label-sets", json=body).json()["items"] == 1
+    hub.put(f"/api/releases/{draft}/items/{fine}/let-be", json={"check": "shifted"})  # judged right: of these labels only
+    assert counts(draft)["shifted"] == 0 and listed(draft, mistake="shifted", let_be=True) == {fine}
+    fix(draft, fine, [[0, 0.61, 0.5, 0.3, 0.3]])
+    assert counts(draft)["shifted"] == 1
+
+    # many at once go in the background; the old list stays on screen until then
+    with database.session() as db:
+        checks.forget(db, [op_id])
+    monkeypatch.setattr(checks, "AT_ONCE", 1)
+    assert hub.get(f"/api/releases/{draft}/qa").json()["filling"] == {"done": 0, "total": 4}
+    with database.session() as db:
+        assert checks.ready(db, db.get(Release, draft), wait=True) is None
+    assert counts(draft) == {"shifted": 1, "missed": 0, "extra": 0}
+
+    # made a version, it counts the same, also once the evaluation is sent again (split by split)
+    made = hub.post(f"/api/releases/{draft}/confirm", json={"version": "v2"})
+    assert made.status_code in (200, 201), made.text
+    assert counts(draft) == {"shifted": 1, "missed": 0, "extra": 0} and listed(draft, mistake="shifted") == {fine}
+    monkeypatch.setattr(checks, "AT_ONCE", 100)
+    with database.session() as db:
+        for part in (images[:2], images[2:]):
+            checks.ingest(db, db.get(ModelJob, op_id), json.dumps({"images": part}).encode())
+            db.commit()
+            assert checks.ready(db, db.get(Release, draft)) is None
+    assert counts(draft) == {"shifted": 1, "missed": 0, "extra": 0} and listed(draft, mistake="missed") == set()
+    # the evaluation deleted, nothing of it is left
+    assert hub.delete(f"/api/model-ops/{op_id}").status_code in (200, 204)
+    with database.session() as db:
+        assert db.scalar(select(func.count()).select_from(ItemRecheck)) == 0
+    database.engine.dispose()

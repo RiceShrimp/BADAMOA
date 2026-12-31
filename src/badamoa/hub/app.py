@@ -202,6 +202,7 @@ def create_app(settings: HubSettings) -> FastAPI:
         registry.sync_builtin(session)
         template_checks.mark_legacy(session)
         fit.start(session)
+        checks.tidy(session)
         checks.recount_if_needed(session)  # model checks counted the way and with the settings the Hub has now
         admin.load_gpu_busy(session, settings)
         address.load(session, settings)

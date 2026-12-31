@@ -28,12 +28,14 @@ def test_a_models_finding_in_a_hidden_place_is_not_listed_as_missing(hub, releas
         return {i["id"]: i["check"]["extra"] for i in listed}
 
     assert missing(draft) == {val[1]: 1}  # the same finding on both: only where nothing is hidden is a label missing
-    # in the work in progress the list stays the evaluation's, as after any fix; each image is judged as it is now
+    # hidden in the work in progress, it is no finding there any more; the version evaluated stays as it was
     later = _save(hub, draft, val[1], hidden=[PLACE])["release_id"]
-    assert missing(later) == {val[1]: 0} and missing(draft) == {val[1]: 1}
+    assert missing(later) == {} and missing(draft) == {val[1]: 1}
     assert missing(later, classes="0") == {} and missing(draft, classes="0") == {val[1]: 1}
     _save(hub, later, val[1], boxes=[AWAY, [0, 0.5, 0.5, 0.2, 0.2]], hidden=[])  # a label there does the same
-    assert missing(later) == {val[1]: 0}
+    assert missing(later) == {}
+    _save(hub, later, val[1], boxes=[AWAY], hidden=[])  # neither: found again
+    assert missing(later) == {val[1]: 1}
 
 
 def test_a_labeling_set_keeps_the_places(hub, release):  # noqa: F811

@@ -17,7 +17,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from . import checks, drafts, labeling, qa
-from .catalog_models import ItemPrediction, LabelRevision, QaDismissal, QaResult, Release, ReleaseItem
+from .catalog_models import LabelRevision, QaDismissal, QaResult, Release, ReleaseItem
 from .db import iso, utcnow
 from .models import User
 
@@ -88,10 +88,7 @@ def record(db: Session, draft: Release) -> dict[str, Any]:
     model = None
     newest = checks.newest(db, base) if base is not None else None
     if newest is not None:
-        flagged = select(ItemPrediction.item_id).where(
-            ItemPrediction.op_id == newest["id"],
-            or_(*(getattr(ItemPrediction, kind) > 0 for kind in checks.MISTAKES)),
-        )
+        flagged = checks.found_on(base.id, newest["id"], or_(*(checks.now(kind) > 0 for kind in checks.MISTAKES)))
         in_draft = select(ReleaseItem.item_id, ReleaseItem.revision_id).where(
             ReleaseItem.release_id == draft.id, ReleaseItem.item_id.in_(flagged)
         )

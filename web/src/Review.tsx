@@ -98,7 +98,7 @@ interface Summary {
       precision: Precision;
     })[];
   rule?: ModelRule;
-  filling?: { done: number; total: number } | null; // older evaluations: ``box_confs`` still being worked out
+  filling?: { done: number; total: number } | null; // what the evaluations found is still being held against these labels
   pending: { id: string; job_id: string; status: string; split: string; model: CheckModel | null; created_at: string }[];
   runs: RunChoice[]; // the 오토라벨 runs that can be the basis instead of an evaluation, newest first
   run: RunSummary | null; // what the one picked found
@@ -609,14 +609,29 @@ function ReviewPage({ releaseId, basis }: { releaseId: string; basis?: string })
   );
 }
 
+/** What is looked at in a version, carried to its work in progress (작업 중에서 이어서 검수). */
+let carried: {
+  to: string;
+  op: string;
+  byRun: boolean;
+  confs: Partial<Record<ConfKind, number>>;
+  withInside: boolean;
+  boxConf: number | null;
+  picks: Pick[];
+} | null = null;
+
 /** ``basis``: the 오토라벨 run the address names (from its page): opened on what it found, its images only. */
 function ReviewRelease({ releaseId, basis }: { releaseId: string; basis?: string }) {
   const { data: release, refresh: refreshRelease } = usePolling(() => api<ReleaseInfo>(`/releases/${releaseId}`), 0, [releaseId]);
   const [watching, setWatching] = useState(false); // an evaluation is going: look again until it ends
   // how sure the model must be: FiftyOne's until moved from a model card's gear (the counts, images, frames follow)
-  const [confs, setConfs] = useState<Partial<Record<ConfKind, number>>>({});
-  const [withInside, setWithInside] = useState(true); // 박스가 어긋난 라벨: also where one box lies in the other
-  const [boxConf, setBoxConf] = useState<number | null>(null); // ... how sure the model must be of its box
+  const [from] = useState(() => (carried?.to === releaseId ? carried : null)); // come here from the version it is based on
+  useEffect(() => {
+    carried = null;
+  }, []);
+  const [confs, setConfs] = useState<Partial<Record<ConfKind, number>>>(from?.confs ?? {});
+  const [withInside, setWithInside] = useState(from?.withInside ?? true); // 박스가 어긋난 라벨: also where one box lies in the other
+  const [boxConf, setBoxConf] = useState<number | null>(from?.boxConf ?? null); // ... how sure the model must be of its box
   const [confTuning, setConfTuning] = useState<ConfKind | null>(null); // the card whose confidence dialog is open
   const confQuery = (params: URLSearchParams) => {
     if (confs.extra != null) params.set("conf", String(confs.extra));
@@ -632,8 +647,8 @@ function ReviewRelease({ releaseId, basis }: { releaseId: string; basis?: string
     .map(([check, value]) => `${check}:${value}`)
     .join(",");
   // the basis: an evaluation of a model, or an 오토라벨 run
-  const [op, setOp] = useState(basis ?? "");
-  const [byRun, setByRun] = useState(Boolean(basis));
+  const [op, setOp] = useState(basis ?? from?.op ?? "");
+  const [byRun, setByRun] = useState(Boolean(basis) || Boolean(from?.byRun));
   const [onlyRun, setOnlyRun] = useState(Boolean(basis)); // 이번 오토라벨만 보기
   const [doubt, setDoubt] = useState(0); // from how doubtful on its findings count
   const runQuery = (params: URLSearchParams, findings: boolean) => {
@@ -697,7 +712,7 @@ function ReviewRelease({ releaseId, basis }: { releaseId: string; basis?: string
   const fit = useFit(releaseId, op, hasFit && Boolean(summary?.evaluations.some((e) => e.id === op)), summary, () => void refreshItems());
   const [fitting, setFitting] = useState(false); // its gear's dialog
   // The checks picked: one by a click, more with Ctrl (⌘) or Shift held. ``pick``: the first, for what one shows.
-  const [picks, setPicks] = useState<Pick[]>([]);
+  const [picks, setPicks] = useState<Pick[]>(from?.picks ?? []);
   const pick = picks[0] ?? null;
   const multi = picks.length > 1;
   const isPicked = (p: Pick) => picks.some((q) => pickKey(q) === pickKey(p));
@@ -969,6 +984,17 @@ function ReviewRelease({ releaseId, basis }: { releaseId: string; basis?: string
           데이터셋에서 보기
         </a>
       </p>
+      {release.status === "ready" && release.fixable && release.draft && release.draft.edited > 0 && (
+        <p className="notice small review-to-draft">
+          확정한 버전은 바뀌지 않아서, 여기서 고친 이미지도 이 목록에는 그대로 남습니다. 고친 것은 작업 중에 모입니다(지금{" "}
+          {release.draft.edited.toLocaleString()}장). <a
+            href={`#/review/${release.draft.id}`}
+            onClick={() => (carried = { to: release.draft!.id, op, byRun, confs, withInside, boxConf, picks })}
+          >
+            작업 중에서 이어서 검수
+          </a>
+        </p>
+      )}
       <MixNotice release={release} />
       <section className="card model-basis">
         <div className="model-basis-head">
@@ -1042,6 +1068,13 @@ function ReviewRelease({ releaseId, basis }: { releaseId: string; basis?: string
               </div>
             )}
           </>
+        ) : evaluation && summary.filling ? (
+          <div className="run-judging small">
+            <span className="muted num">
+              바뀐 라벨과 맞춰 세는 중 {summary.filling.done.toLocaleString()} / {summary.filling.total.toLocaleString()}장. 끝나면 숫자와 목록이 지금 라벨대로 바뀝니다
+            </span>
+            <progress value={summary.filling.done} max={summary.filling.total || 1} />
+          </div>
         ) : evaluation ? (
           <div className="model-basis-line">
             <ModelName model={evaluation.model} />
@@ -1259,6 +1292,7 @@ function ReviewRelease({ releaseId, basis }: { releaseId: string; basis?: string
           onSaved={() => {
             void refresh();
             void refreshItems();
+            if (release.status !== "draft") void refreshRelease(); // the first fix starts the work in progress
           }}
           onClose={() => setViewing(null)}
         />
@@ -1754,7 +1788,7 @@ function ConfThreshold({
           </label>
           <p className="muted small">
             {filling
-              ? `예전 평가를 확신도별로 세는 중입니다 ${filling.done.toLocaleString()} / ${filling.total.toLocaleString()}장. 끝나면 이 막대를 쓸 수 있고, 목록도 확신한 것부터 나옵니다.`
+              ? `지금 라벨과 맞춰 세는 중입니다 ${filling.done.toLocaleString()} / ${filling.total.toLocaleString()}장. 끝나면 이 막대를 쓸 수 있고, 목록도 확신한 것부터 나옵니다.`
               : "모델이 확신할수록 라벨이 틀렸을 가능성이 커서 확신한 것부터 보여 줍니다. 올리면 볼 이미지는 크게 줄지만 놓치는 것도 늘어납니다."}
           </p>
         </>

@@ -82,6 +82,8 @@ interface Props {
 type QaGroup = { key: string; check: string; title: string } & Flagged;
 /** 박스가 어긋난 라벨: a label and the model's box of the same object. */
 type BoxPair = { key: string; i: number; b: number[]; score: number; iou: number; inside: number; covers: boolean; open: boolean; n: number; fit?: FitFound };
+/** The checks that hold a model's predictions against the labels: each says what it found there. */
+const MODEL_CHECKS = ["extra", "missed", "reclass", "shifted", "fit"] as const;
 
 export interface LabelingMode {
   setId: string;
@@ -1059,6 +1061,7 @@ export function ItemViewer({
     else if (key === "h") setShowPlaces((v) => !v);
     else if (key === "q") setShowFlagged((v) => !v);
     else if (key === "d") setShowDiff((v) => !v);
+    else if (key === "o" && allDone) void nextFixed();
     else if (key === "o" && theOne) void judge(theOne);
   };
   useEffect(() => {
@@ -1286,6 +1289,36 @@ export function ItemViewer({
     }
   };
   const letBeWord = dirty ? "저장하고 문제 없음" : "문제 없음";
+  /** Everything the check found here is fixed: save it and show the next one, in the same place and by the same key as
+   * "문제 없음". In the work in progress the image leaves the list by itself; one a check still points at (the model
+   * draws it otherwise all the same) was just looked at and fixed by hand: kept as right, so it does not come again. */
+  const nextFixed = async () => {
+    if (!item || judging || saving) return;
+    if (editing && sketch.length > 0 && !window.confirm("그리던 윤곽을 닫지 않았습니다. 버리고 넘어갈까요?")) return;
+    setJudging(true);
+    try {
+      let looked = item.edit.allowed ? item.edit.revision_id : null;
+      if (dirty && !(looked = await save())) return; // it says why, and the fixes stay on the screen
+      if (inDraft) {
+        const page = await api<ItemPage>(`/releases/${releaseId}/items?${filterQuery}&offset=${index}&limit=1`);
+        const there = page.items[0];
+        if (there?.id === item.id) {
+          const left = qaCheck ? [qaCheck] : Object.keys(there.qa_by ?? {}).map((key) => key.split(":")[1] ?? key);
+          for (const check of left)
+            await api(`/releases/${releaseId}/items/${item.id}/let-be`, { method: "PUT", body: { check, note: "", revision_id: looked } });
+          onSaved?.();
+        }
+        if (total <= 1) onClose(); // (nothing is unsaved here)
+        else if (index >= total - 1) setIndex(index - 1);
+        else setReloads((n) => n + 1);
+      } else if (index >= total - 1) setNote({ kind: "saved", text: "목록의 마지막 이미지입니다." });
+      else setIndex(index + 1);
+    } catch (e) {
+      setNote({ kind: "error", text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setJudging(false);
+    }
+  };
   const className = (id: number) => (classes.find((c) => c.id === id) ?? item?.versus?.gone_classes.find((c) => c.id === id))?.name ?? String(id);
   // What the checks found, numbered across the image in the panel's order (the model's boxes first in a group). Each
   // is judged again on the labels as they are now (being fixed, or saved in the work in progress), so what was
@@ -1352,6 +1385,9 @@ export function ItemViewer({
   /** The check 문제 없음 (O) is about: the one picked, or of several the only one that still finds something here. */
   const openGroups = numbered.filter((g) => g.left > 0);
   const theOne = qaCheck ?? (qaTitles && !run && openGroups.length === 1 ? openGroups[0].group.check : undefined);
+  /** Nothing the checks found is left (or a model's check finds nothing on the labels as they are by now): O goes on. */
+  const foundNothing = groups.length === 0 && (MODEL_CHECKS as readonly string[]).includes(qaCheck ?? "");
+  const allDone = !run && !qaLetBe && (allSolved || foundNothing);
   /** What the checks found: a thick yellow frame around each with its number and class over it (where the
    * labels shown have it); the panel lists the same numbers. */
   const drawChecks = (labels: number[][] | null) =>
@@ -2156,7 +2192,21 @@ export function ItemViewer({
                 )}
               </p>
             )}
-            {qaCheck && groups.length <= 1 && (qaLetBe || !allSolved) && (
+            {allDone && (
+              <div className="qa-judge">
+                <span className="muted small">{foundNothing ? "지금 라벨에서는 걸린 것이 없습니다" : "걸린 것을 모두 고쳤습니다"}</span>
+                <span className="spacer" />
+                <button
+                  className="small"
+                  onClick={() => void nextFixed()}
+                  disabled={judging || saving}
+                  title={`${dirty ? "작업 중에 저장하고 " : ""}다음 이미지로 넘어갑니다.${inDraft ? " 이 이미지는 목록에서 빠집니다" : ""}`}
+                >
+                  <Icon name="check" size={12} /> {dirty ? "저장하고 다음" : "다음"} <kbd>O</kbd>
+                </button>
+              </div>
+            )}
+            {qaCheck && groups.length <= 1 && !allDone && (qaLetBe || !allSolved) && (
               qaLetBe ? (
                 <div className="qa-judge">
                   <span className="small">

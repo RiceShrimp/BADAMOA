@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 from . import catalog, checks
 from .catalog_models import (
     ItemPrediction,
+    ItemRecheck,
     LabelSpace,
     QaDismissal,
     QaResult,
@@ -499,6 +500,7 @@ def _model_counts(db: Session, release_id: str, op_id: str, counting: dict[str, 
         select(*[func.coalesce(func.sum(case((cond, 1), else_=0)), 0) for _, cond in wanted])
         .select_from(ItemPrediction)
         .join(ReleaseItem, ReleaseItem.item_id == ItemPrediction.item_id)
+        .outerjoin(ItemRecheck, checks.SINCE)
         .where(ItemPrediction.op_id == op_id, ReleaseItem.release_id == release_id)
     )
     every = [int(n) for n in db.execute(base).one()]
@@ -548,7 +550,7 @@ def summary(
     counts = check_counts(db, release.id, within)
     scored = _scored_counts(db, release.id, at, within)  # the box checks at the thresholds asked for
     draft = release if release.status == "draft" else None
-    filling = checks.ready(db, release)  # evaluations from before 0.133.0: by how sure the model is of its boxes
+    filling = checks.ready(db, release)  # what the evaluations found, on the labels as they are now
     evaluations = []
     for check in checks.release_checks(db, release):
         found = _model_counts(db, release.id, check["id"], counting)

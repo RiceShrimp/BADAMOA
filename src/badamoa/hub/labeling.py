@@ -21,7 +21,6 @@ from sqlalchemy.orm import Session
 from . import catalog, checks, drafts, findings, fit, qa, services
 from .catalog_models import (
     Dataset,
-    ItemPrediction,
     LabelSet,
     LabelSetItem,
     LabelSetPart,
@@ -91,7 +90,7 @@ def _chosen(db: Session, release: Release, wanted: dict[str, Any]) -> Any:
         return select(ReleaseItem.item_id).where(false())
     by_run = bool(suspect) and findings.is_run(db, suspect)
     if suspect and not by_run and not picks and mistake not in (*checks.MISTAKES, fit.CHECK):  # those it got wrong
-        query = query.where(ItemPrediction.wrong > 0)
+        query = query.where(checks.now("wrong") > 0)
     return query.with_only_columns(ReleaseItem.item_id)
 
 

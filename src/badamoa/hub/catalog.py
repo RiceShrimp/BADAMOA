@@ -49,6 +49,7 @@ from .catalog_models import (
     ImageEmbedding,
     Item,
     ItemPrediction,
+    ItemRecheck,
     LabelRevision,
     LabelSetItem,
     LabelSpace,
@@ -1958,12 +1959,12 @@ def list_items(
     elif suspect and run is None:
         op = checks.check_of(db, release, suspect)
         by_box = mistake == "shifted" or "model:shifted" in (picks or [])
-        if by_box and counting and counting.get("box_conf", 0) > checks.BOX_CONF:
-            checks.ready(db, release, wait=True)
+        by_conf = by_box and counting and counting.get("box_conf", 0) > checks.BOX_CONF
+        checks.ready(db, release, wait=bool(by_conf) or not page, only=op.id)
         query = query.join(
             ItemPrediction, and_(ItemPrediction.op_id == op.id, ItemPrediction.item_id == ReleaseItem.item_id)
-        )
-        order = [ItemPrediction.wrong.desc(), ItemPrediction.missed.desc(), ReleaseItem.item_id]
+        ).outerjoin(ItemRecheck, checks.SINCE)
+        order = [checks.now("wrong").desc(), checks.now("missed").desc(), ReleaseItem.item_id]
         if mistake == fit.CHECK:
             asked = fit.ask(db, release, suspect, counting)
             fit.ready(db, asked, wait=not page)
@@ -2188,9 +2189,7 @@ def picks_condition(
             )
         else:
             assert op is not None
-            found = ReleaseItem.item_id.in_(
-                select(ItemPrediction.item_id).where(ItemPrediction.op_id == op.id, checks.over(key, counting))
-            )
+            found = ReleaseItem.item_id.in_(checks.found_on(release.id, op.id, checks.over(key, counting)))
             if classes:
                 mine = checks.mistakes_of_classes(db, release, op.id, key, classes, counting)
                 found = and_(found, ReleaseItem.item_id.in_(list(mine)))

@@ -18,7 +18,7 @@ import time
 from typing import Any
 
 from sqlalchemy import and_, case, delete, func, insert, or_, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from badamoa.core import tasks as task_names
 
@@ -27,12 +27,13 @@ from .catalog_models import (
     Dataset,
     Item,
     ItemPrediction,
+    ItemRecheck,
     LabelRevision,
     QaDismissal,
     Release,
     ReleaseItem,
 )
-from .db import iso, write_lock
+from .db import insert_new, iso, write_lock
 from .models import HubSetting, Job
 from .services import ServiceError
 from .train_models import ModelJob, ModelVersion
@@ -105,6 +106,7 @@ def ingest(db: Session, op: ModelJob, raw: bytes) -> int:
         if rows:
             db.execute(insert(ItemPrediction), rows)
             matched += len(rows)
+    _SAME.clear()  # images more to hold against the labels of other versions (a split at a time)
     if replaced:  # images it had counted before: the curve again from all of them
         from . import fit  # noqa: PLC0415  (it reads this)
 
@@ -518,25 +520,49 @@ def _stored(paired: dict[str, list[Any]]) -> dict[str, Any]:
     }
 
 
+# SQL: an evaluation's findings on an image's labels as they are in the version looked at, when those are not the labels
+# it was evaluated with. Joined (outer) wherever ``now`` is read, beside ``ItemPrediction`` and ``ReleaseItem``
+SINCE = and_(
+    ItemRecheck.op_id == ItemPrediction.op_id,
+    ItemRecheck.item_id == ItemPrediction.item_id,
+    ItemRecheck.revision_id == ReleaseItem.revision_id,
+)
+
+
+def now(name: str) -> Any:
+    """SQL: a stored count or value (``Compared``) for the labels of the version looked at (needs ``SINCE``)."""
+    return func.coalesce(getattr(ItemRecheck, name), getattr(ItemPrediction, name))
+
+
+def found_on(release_id: str, op_id: str, condition: Any) -> Any:
+    """SQL: the version's images (ids) an evaluation's findings are so on (``over``, ``now``)."""
+    return (
+        select(ItemPrediction.item_id)
+        .join(ReleaseItem, and_(ReleaseItem.release_id == release_id, ReleaseItem.item_id == ItemPrediction.item_id))
+        .outerjoin(ItemRecheck, SINCE)
+        .where(ItemPrediction.op_id == op_id, condition)
+    )
+
+
 def _box_columns(counting: dict[str, Any] | None = None, sure: float | None = None) -> tuple[Any, Any]:
     sure = (counting or {}).get("box_conf", BOX_CONF) if sure is None else sure
-    return getattr(ItemPrediction, _box_key("near", sure)), getattr(ItemPrediction, _box_key("inside", sure))
+    return now(_box_key("near", sure)), now(_box_key("inside", sure))
 
 
 def over(kind: str, counting: dict[str, Any]) -> Any:
-    """SQL: an image an evaluation found ``kind`` on, at these thresholds."""
+    """SQL: an image an evaluation found ``kind`` on, at these thresholds (needs ``SINCE``)."""
     if kind == "extra":
-        return ItemPrediction.extra_top > counting["conf"]
+        return now("extra_top") > counting["conf"]
     if kind == "reclass":
-        return ItemPrediction.reclass_top > counting.get("reclass_conf", counting["conf"])
+        return now("reclass_top") > counting.get("reclass_conf", counting["conf"])
     if kind == "shifted":
         limit, (box_near, box_inside) = counting.get("box_iou", DEFAULT_RULE["box_iou"]), _box_columns(counting)
         if not counting.get("box_inside", 1.0):
             return box_near < limit
         return or_(box_near < limit, box_inside < limit)
-    near = ItemPrediction.missed_near < counting.get("missed_iou", DEFAULT_RULE["missed_iou"])
+    near = now("missed_near") < counting.get("missed_iou", DEFAULT_RULE["missed_iou"])
     if counting.get("min_area"):  # a size cut an older screen asks for
-        return and_(near, ItemPrediction.missed_area >= counting["min_area"])
+        return and_(near, now("missed_area") >= counting["min_area"])
     return near
 
 
@@ -558,7 +584,7 @@ def order_of(kind: str, counting: dict[str, Any] | None = None) -> Any:
             least = near if not counting.get("box_inside", 1.0) else case((near < inside, near), else_=inside)
             steps.append((least < limit, n + 1 - least))
         return case(*steps, else_=0.0)
-    return {"extra": ItemPrediction.extra_top, "reclass": ItemPrediction.reclass_top}.get(kind, ItemPrediction.missed_area)
+    return now({"extra": "extra_top", "reclass": "reclass_top"}.get(kind, "missed_area"))
 
 
 def levels(kind: str) -> tuple[float, ...]:
@@ -657,6 +683,96 @@ def _uncounted(db: Session, release: Release) -> list[str]:
     return [op for op in old if db.scalar(select(ItemPrediction.item_id).where(ItemPrediction.op_id == op).limit(1))]
 
 
+_SAME: set[tuple[str, str]] = set()  # (version, evaluation): nothing left to hold against the version's labels
+
+
+def _changed(release: Release, op: ModelJob) -> Any:
+    """SQL: the version's images whose labels are not those of the version evaluated, nor held against its predictions
+    yet: (image, revision)."""
+    was = aliased(ReleaseItem)
+    return (
+        select(ItemPrediction.item_id, ReleaseItem.revision_id)
+        .join(ReleaseItem, and_(ReleaseItem.release_id == release.id, ReleaseItem.item_id == ItemPrediction.item_id))
+        .outerjoin(was, and_(was.release_id == op.release_id, was.item_id == ItemPrediction.item_id))
+        .outerjoin(ItemRecheck, SINCE)
+        .where(
+            ItemPrediction.op_id == op.id,
+            ItemRecheck.item_id.is_(None),
+            or_(was.revision_id.is_(None), was.revision_id != ReleaseItem.revision_id),
+        )
+    )
+
+
+def _relabelled(db: Session, release: Release, only: str = "") -> list[tuple[ModelJob, int]]:
+    """The version's evaluations (or the one) with images of such labels, and how many."""
+    out = []
+    for op in _offered(db, release):
+        if op.release_id == release.id or (only and op.id != only) or (release.id, op.id) in _SAME:
+            continue
+        images = db.scalar(select(func.count()).select_from(_changed(release, op).subquery())) or 0
+        if images:
+            out.append((op, images))
+        elif release.status == "ready":  # its labels do not change any more
+            _SAME.add((release.id, op.id))
+    return out
+
+
+def forget(db: Session, ops: Any) -> None:
+    """These evaluations' predictions (ids, or a select of them) are gone or replaced."""
+    db.execute(delete(ItemRecheck).where(ItemRecheck.op_id.in_(ops)))
+    _SAME.clear()
+
+
+def tidy(db: Session) -> None:
+    """At the Hub's start: what is of evaluations, or of labels, that are gone."""
+    db.execute(
+        delete(ItemRecheck).where(
+            or_(
+                ItemRecheck.op_id.not_in(select(ModelJob.id)), ItemRecheck.revision_id.not_in(select(LabelRevision.id))
+            )
+        )
+    )
+
+
+def _hold(db: Session, release: Release, op_id: str, state: dict[str, Any]) -> None:
+    """An evaluation's predictions against the labels changed since, a chunk at a time."""
+    op, last = db.get(ModelJob, op_id), 0
+    if op is None:
+        return
+    known, query = _known(db, op), _changed(release, op).order_by(ItemPrediction.item_id).limit(CHUNK)
+    while rows := db.execute(query.where(ItemPrediction.item_id > last)).all():
+        ids, revisions = [i for i, _ in rows], [r for _, r in rows]
+        labels = {
+            r: (boxes or [], hidden or [])
+            for r, boxes, hidden in db.execute(
+                select(LabelRevision.id, LabelRevision.boxes, LabelRevision.hidden).where(LabelRevision.id.in_(revisions))
+            )
+        }
+        drawn = {
+            i: (boxes or [], scores or [])
+            for i, boxes, scores in db.execute(
+                select(ItemPrediction.item_id, ItemPrediction.labels, ItemPrediction.scores).where(
+                    ItemPrediction.op_id == op_id, ItemPrediction.item_id.in_(ids)
+                )
+            )
+        }
+        sizes, found = _sizes(db, ids), []
+        for i, r in rows:
+            if r not in labels or i not in drawn:
+                continue
+            paired = _pairing(*drawn[i], labels[r][0], known, labels[r][1], sizes.get(i))
+            found.append({"op_id": op_id, "item_id": i, "revision_id": r, **_stored(paired)})
+        db.commit()  # (nothing is held while it is worked out)
+        write_lock(db)
+        if db.scalar(select(ModelJob.id).where(ModelJob.id == op_id)) is None:  # deleted meanwhile
+            return db.commit()
+        insert_new(db, ItemRecheck, found, ["op_id", "item_id", "revision_id"])
+        db.commit()
+        last = ids[-1]
+        state["done"] += len(rows)
+        time.sleep(0.01)
+
+
 def _fill(db: Session, op_id: str, state: dict[str, Any]) -> None:
     """An evaluation's ``box_near_60`` … from its predictions, a chunk at a time: the others get at the database."""
     op, last = db.get(ModelJob, op_id), 0
@@ -697,43 +813,43 @@ def _fill(db: Session, op_id: str, state: dict[str, Any]) -> None:
     db.commit()
 
 
-def ready(db: Session, release: Release, wait: bool = False) -> dict[str, int] | None:
-    """The version's evaluations have what ``box_conf`` and the order by it need: None. Those from before 0.133.0 are
-    filled in when first asked for: many images in the background, and how far that is (``done`` of ``total``);
-    ``wait``: only then come back. Commits."""
+def ready(db: Session, release: Release, wait: bool = False, only: str = "") -> dict[str, int] | None:
+    """What the version's evaluations found is counted for its labels as they are: None. Labels changed since an
+    evaluation (fixed in the work in progress, say) are held against its predictions, so that a finding fixed leaves
+    the lists by itself; evaluations from before 0.133.0 are filled in with what ``box_conf`` and the order by it need.
+    A few images are done at once; many in the background, and how far that is (``done`` of ``total``); ``wait``: only
+    then come back. ``only``: the labels for this evaluation. Commits."""
     key = release.dataset_id
     while True:
-        ops = _uncounted(db, release)
+        old, changed = _uncounted(db, release), _relabelled(db, release, only)
+        if not old and not changed:
+            return None
+        count = select(func.count()).select_from(ItemPrediction).where(ItemPrediction.op_id.in_(old))
+        total = (db.scalar(count) or 0 if old else 0) + sum(n for _, n in changed)
         with _FILL_LOCK:
             going = _FILLING.get(key)
             if going is None:
-                if not ops:
-                    return None
-                state = _FILLING[key] = {"done": 0, "total": 0, "over": threading.Event()}
+                state = _FILLING[key] = {"done": 0, "total": total, "over": threading.Event()}
                 break
-        if not wait:
+        if not wait and going["total"] > AT_ONCE:
             return {"done": going["done"], "total": going["total"]}
         db.commit()
         going["over"].wait()
+    ops, release_id = [op.id for op, _ in changed], release.id
 
     def work(own: Session) -> None:
         try:
-            for op_id in ops:
+            for op_id in old:
                 _fill(own, op_id, state)
+            here = own.get(Release, release_id)
+            for op_id in ops if here is not None else ():
+                _hold(own, here, op_id, state)
         finally:
             with _FILL_LOCK:
                 _FILLING.pop(key, None)
             state["over"].set()
 
-    try:
-        count = select(func.count()).select_from(ItemPrediction).where(ItemPrediction.op_id.in_(ops))
-        state["total"] = db.scalar(count) or 0
-    except BaseException:
-        with _FILL_LOCK:
-            _FILLING.pop(key, None)
-        state["over"].set()
-        raise
-    if wait or state["total"] <= AT_ONCE:
+    if wait or total <= AT_ONCE:
         work(db)
         return None
 
@@ -742,15 +858,17 @@ def ready(db: Session, release: Release, wait: bool = False) -> dict[str, int] |
             with Session(bind, expire_on_commit=False) as own:
                 work(own)
         except Exception:
-            log.exception("검수: 박스가 어긋난 라벨을 확신도별로 세다가 멈췄습니다")
+            log.exception("검수: 모델이 본 것을 지금 라벨에 맞춰 세다가 멈췄습니다")
 
     threading.Thread(target=behind, args=(db.get_bind(),), name="qa-boxes", daemon=True).start()
-    return {"done": 0, "total": state["total"]}
+    return {"done": 0, "total": total}
 
 
 def recount_all(db: Session) -> int:
     """Every evaluation counted again; marked done with the way it was counted."""
     total = 0
+    db.execute(delete(ItemRecheck))  # held against the labels again when they are looked at
+    _SAME.clear()
     for op in db.scalars(select(ModelJob).where(ModelJob.kind == "eval", ModelJob.release_id.is_not(None))):
         if db.scalar(select(ItemPrediction.item_id).where(ItemPrediction.op_id == op.id).limit(1)) is not None:
             total += recount(db, op)
@@ -889,6 +1007,7 @@ def mistakes_of_classes(
     rows = db.execute(
         select(ItemPrediction.item_id, ItemPrediction.labels, ItemPrediction.scores, ReleaseItem.revision_id)
         .join(ReleaseItem, and_(ReleaseItem.release_id == release.id, ReleaseItem.item_id == ItemPrediction.item_id))
+        .outerjoin(ItemRecheck, SINCE)
         .where(ItemPrediction.op_id == op_id, over(mistake, counting))
     ).all()
     revisions: dict[str, list[list[float]]] = {}
@@ -1143,12 +1262,15 @@ def release_checks(db: Session, release: Release) -> list[dict[str, Any]]:
     for op in _offered(db, release):
         mine = (ItemPrediction.op_id == op.id, ReleaseItem.release_id == release.id)
         base = (
-            select(func.count()).select_from(ItemPrediction).join(ReleaseItem, ReleaseItem.item_id == ItemPrediction.item_id)
+            select(func.count())
+            .select_from(ItemPrediction)
+            .join(ReleaseItem, ReleaseItem.item_id == ItemPrediction.item_id)
+            .outerjoin(ItemRecheck, SINCE)
         )
         images = db.scalar(base.where(*mine)) or 0
         if not images:
             continue
-        wrong = db.scalar(base.where(*mine, ItemPrediction.wrong > 0)) or 0
+        wrong = db.scalar(base.where(*mine, now("wrong") > 0)) or 0
         model = db.get(ModelVersion, op.model_id)
         evaluated = db.get(Release, op.release_id)
         out.append(
@@ -1171,7 +1293,10 @@ def newest(db: Session, release: Release) -> dict[str, Any] | None:
     for op in _offered(db, release):
         mine = (ItemPrediction.op_id == op.id, ReleaseItem.release_id == release.id)
         base = (
-            select(func.count()).select_from(ItemPrediction).join(ReleaseItem, ReleaseItem.item_id == ItemPrediction.item_id)
+            select(func.count())
+            .select_from(ItemPrediction)
+            .join(ReleaseItem, ReleaseItem.item_id == ItemPrediction.item_id)
+            .outerjoin(ItemRecheck, SINCE)
         )
         images = db.scalar(base.where(*mine)) or 0
         if not images:
@@ -1186,7 +1311,7 @@ def newest(db: Session, release: Release) -> dict[str, Any] | None:
                 kind: db.scalar(
                     base.where(
                         *mine,
-                        getattr(ItemPrediction, kind) > 0,
+                        now(kind) > 0,
                         ~let_be(kind, ItemPrediction.item_id, ReleaseItem.revision_id),
                     )
                 )

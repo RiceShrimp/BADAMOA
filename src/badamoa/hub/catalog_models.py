@@ -323,22 +323,10 @@ class ImageEmbedding(Base):
     row: Mapped[int] = mapped_column(Integer)
 
 
-class ItemPrediction(Base):
-    """What a model predicted for one image in one evaluation (``model_jobs.id``), and how it compared with the
-    labels then: found, missed (labels it did not find) and extra (predictions no label backs). Many mistakes
-    on an image often mean its labels are wrong; the dataset screen sorts by them.
+class Compared:
+    """What an evaluation found on an image held against its labels, as counts and as the values any threshold counts by
+    (``checks._stored``)."""
 
-    ``labels`` are in the evaluated release's label space: ``[[class_id, cx, cy, w, h, …]]`` like a revision.
-    """
-
-    __tablename__ = "item_predictions"
-    __table_args__ = (
-        Index("ix_item_predictions_wrong", "op_id", "wrong", "item_id"),
-        Index("ix_item_predictions_item", "item_id"),  # an image deleted: its rows found at once
-    )
-
-    op_id: Mapped[str] = mapped_column(String(32), primary_key=True)
-    item_id: Mapped[int] = mapped_column(ForeignKey("items.id", ondelete="CASCADE"), primary_key=True)
     found: Mapped[int] = mapped_column(Integer, default=0)
     missed: Mapped[int] = mapped_column(Integer, default=0)
     extra: Mapped[int] = mapped_column(Integer, default=0)
@@ -368,8 +356,39 @@ class ItemPrediction(Base):
     box_inside_70: Mapped[float | None] = mapped_column(Float, nullable=True)
     box_inside_80: Mapped[float | None] = mapped_column(Float, nullable=True)
     box_inside_90: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
+class ItemPrediction(Compared, Base):
+    """What a model predicted for one image in one evaluation (``model_jobs.id``), and how it compared with the
+    labels then, those of the version it evaluated (with labels changed since: ``ItemRecheck``): found, missed (labels
+    it did not find) and extra (predictions no label backs). Many mistakes on an image often mean its labels are
+    wrong; the dataset screen sorts by them.
+
+    ``labels`` are in the evaluated release's label space: ``[[class_id, cx, cy, w, h, …]]`` like a revision.
+    """
+
+    __tablename__ = "item_predictions"
+    __table_args__ = (
+        Index("ix_item_predictions_wrong", "op_id", "wrong", "item_id"),
+        Index("ix_item_predictions_item", "item_id"),  # an image deleted: its rows found at once
+    )
+
+    op_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id", ondelete="CASCADE"), primary_key=True)
     labels: Mapped[list[list[float]]] = mapped_column(JSON, default=list)
     scores: Mapped[list[float]] = mapped_column(JSON, default=list)
+
+
+class ItemRecheck(Compared, Base):
+    """An evaluation's predictions held against labels an image was given since (``revision_id``: not those of the version
+    it evaluated): a label fixed is no longer found, in any version that has it (``checks.ready`` works them out)."""
+
+    __tablename__ = "item_rechecks"
+    __table_args__ = (Index("ix_item_rechecks_item", "item_id"),)
+
+    op_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id", ondelete="CASCADE"), primary_key=True)
+    revision_id: Mapped[int] = mapped_column(Integer, primary_key=True)
 
 
 class CheckCurve(Base):

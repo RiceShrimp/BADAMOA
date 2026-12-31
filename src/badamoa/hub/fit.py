@@ -837,6 +837,7 @@ def _drop(db: Session, looks: list[int]) -> None:
 
 def forget(db: Session, ids: Any) -> None:
     """What was found with these evaluations or runs (ids, or a select of them) is of no use any more."""
+    checks.forget(db, ids)
     looks = db.scalars(select(BoxFitLook)).all()
     if not looks:
         return
