@@ -126,6 +126,30 @@ def test_let_be_follows_the_labels_and_versions_keep_their_review(hub, tmp_path)
     assert (check(v1, "duplicate")["images"], check(v1, "duplicate")["let_be"]) == (1, 0)
 
 
+def test_let_be_while_fixing_holds_for_the_labels_fixed_too(hub, tmp_path):  # noqa: F811
+    """An image fixed in part and judged right for the rest, seen from the version: neither the version nor the work in
+    progress asks again. Labels that are not the work in progress's are not judged with it."""
+    root = make_yolo(tmp_path / "ds")
+    for name, text in LABELS.items():
+        (root / "labels" / name.split("_")[0] / f"{name}.txt").write_text(text, encoding="utf-8")
+    project = hub.post("/api/projects", json={"name": "고치는 중"}).json()
+    v1 = _import(hub, project["id"], root, "v1")
+    asked = lambda release: _counts(hub, release)["duplicate"]  # noqa: E731
+    twice = hub.get(f"/api/releases/{v1}/items", params={"check": "duplicate"}).json()["items"][0]["id"]
+    # a third label added; the two on one object stay
+    boxes = [[0, 0.5, 0.5, 0.3, 0.3], [0, 0.505, 0.5, 0.3, 0.3], [1, 0.1, 0.1, 0.1, 0.1]]
+    saved = hub.put(f"/api/releases/{v1}/items/{twice}/labels", json={"boxes": boxes}).json()
+    draft, path = saved["release_id"], f"/api/releases/{v1}/items/{twice}/let-be"
+    assert (asked(v1), asked(draft)) == (1, 1)
+    # labels fixed again since by someone else: the ones looked at are not the work in progress's any more
+    hub.put(path, json={"check": "duplicate", "revision_id": saved["revision_id"] + 1000}).raise_for_status()
+    assert (asked(v1), asked(draft)) == (0, 1)
+    hub.put(path, json={"check": "duplicate", "revision_id": saved["revision_id"]}).raise_for_status()
+    assert (asked(v1), asked(draft)) == (0, 0)
+    hub.delete(path, params={"check": "duplicate", "revision_id": saved["revision_id"]}).raise_for_status()
+    assert (asked(v1), asked(draft)) == (1, 1)
+
+
 def test_the_class_filter_narrows_findings_by_their_own_class(hub, tmp_path):  # noqa: F811
     root = make_yolo(tmp_path / "ds")
     labels = {
@@ -671,6 +695,25 @@ def test_several_checks_at_once(hub, tmp_path):  # noqa: F811
     made = hub.post("/api/label-sets", json=body)
     assert made.status_code == 200, made.text
     assert made.json()["items"] == 2
+
+
+def test_an_image_two_checks_found_and_judged_right_for_one_stays_for_the_other(hub, tmp_path):  # noqa: F811
+    root = make_yolo(tmp_path / "ds")
+    for path in [*(root / "labels" / "train").iterdir(), *(root / "labels" / "val").iterdir()]:
+        path.write_text("", encoding="utf-8")
+    both = LABELS["train_0000"] + LABELS["train_0004"]  # an object boxed twice, and a box 1.6 pixels wide
+    (root / "labels" / "train" / "train_0000.txt").write_text(both, encoding="utf-8")
+    project = hub.post("/api/projects", json={"name": "둘에 걸림"}).json()
+    v1 = _import(hub, project["id"], root, "v1")
+
+    def found(**params):
+        page = hub.get(f"/api/releases/{v1}/items", params={"picks": "rule:duplicate,rule:tiny", **params}).json()
+        return [sorted(i["qa_by"]) for i in page["items"]]
+
+    assert found() == [["rule:duplicate", "rule:tiny"]] and found(let_be=True) == []
+    item = hub.get(f"/api/releases/{v1}/items", params={"check": "tiny"}).json()["items"][0]["id"]
+    hub.put(f"/api/releases/{v1}/items/{item}/let-be", json={"check": "duplicate"}).raise_for_status()
+    assert found() == [["rule:tiny"]] and found(let_be=True) == [["rule:duplicate"]]
 
 
 def test_box_checks_count_at_the_thresholds_asked_for(hub, tmp_path):  # noqa: F811

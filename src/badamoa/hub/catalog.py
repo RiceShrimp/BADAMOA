@@ -2043,7 +2043,9 @@ def list_items(
             marks = fit.flagged(db, fit.ask(db, release, suspect, counting), ids, picked)
         else:
             marks = checks.flagged(db, release, suspect, key, ids, counting)
-        found_each[f"{kind}:{key}"] = marks
+        # an image judged right for this check is listed for the others only (or, listing those judged, for this one)
+        judged_so = qa.judgements(db, release.id, key, ids)
+        found_each[f"{kind}:{key}"] = {i: m for i, m in marks.items() if (i in judged_so) == let_be}
     if chosen:
         found = {}
     elif check:

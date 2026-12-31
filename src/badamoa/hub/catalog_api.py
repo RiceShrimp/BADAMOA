@@ -936,6 +936,7 @@ def delete_dataset(dataset_id: str, user: User = Depends(admin_user), db: Sessio
 class LetBe(BaseModel):
     check: str  # a rule check's id, or extra / missed (what a model's evaluation found)
     note: str = ""
+    revision_id: int | None = None  # the labels looked at, when they are the work in progress's: kept for them too
 
 
 @router.put("/releases/{release_id}/items/{item_id}/let-be")
@@ -943,17 +944,24 @@ def let_be(
     release_id: str, item_id: int, body: LetBe, user: User = Depends(current_user), db: Session = Depends(db_session)
 ) -> dict[str, Any]:
     """What the check flagged on this image is right ("문제 없음"): kept for these labels, into later versions."""
-    result = qa.let_be(db, user, catalog.get_release(db, release_id), item_id, body.check, body.note)
+    release = catalog.get_release(db, release_id)
+    result = qa.let_be(db, user, release, item_id, body.check, body.note, revision_id=body.revision_id)
     db.commit()
     return result
 
 
 @router.delete("/releases/{release_id}/items/{item_id}/let-be")
 def take_back(
-    release_id: str, item_id: int, check: str, user: User = Depends(current_user), db: Session = Depends(db_session)
+    release_id: str,
+    item_id: int,
+    check: str,
+    revision_id: int | None = None,
+    user: User = Depends(current_user),
+    db: Session = Depends(db_session),
 ) -> dict[str, Any]:
     """Count it again."""
-    result = qa.let_be(db, user, catalog.get_release(db, release_id), item_id, check, undo=True)
+    release = catalog.get_release(db, release_id)
+    result = qa.let_be(db, user, release, item_id, check, undo=True, revision_id=revision_id)
     db.commit()
     return result
 

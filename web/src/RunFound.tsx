@@ -80,6 +80,7 @@ export function RunFound({
   onAll,
   onBack,
   onLetBe,
+  letBeWord = "문제 없음",
 }: {
   basis: RunBasis;
   rows: FoundRow[];
@@ -98,6 +99,7 @@ export function RunFound({
   onAll: (to: "in" | "out") => void;
   onBack: () => void;
   onLetBe?: (check: RunCheck) => void; // several cards picked: each let be by itself
+  letBeWord?: string; // what the button says: with unsaved fixes it saves them first
 }) {
   const [every, setEvery] = useState(false); // also those less doubtful than asked for
   const list = useRef<HTMLDivElement>(null);
@@ -222,7 +224,7 @@ export function RunFound({
                 </span>
                 {onLetBe && basis.picks.includes(check) && (
                   <button className="small" onClick={() => onLetBe(check)} title="이 검사에 대해서는 이 이미지의 라벨이 맞습니다">
-                    <Icon name="check" size={12} /> 문제 없음
+                    <Icon name="check" size={12} /> {letBeWord}
                   </button>
                 )}
               </div>

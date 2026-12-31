@@ -649,9 +649,10 @@ export function ItemViewer({
     if (item) setRevisionId(item.revision_id);
   };
 
-  /** Save this image's labels into the work in progress. ``force``: over a fix someone made in between. */
-  const save = async (force = false): Promise<boolean> => {
-    if (!item) return false;
+  /** Save this image's labels into the work in progress. ``force``: over a fix someone made in between.
+   * Returns the saved labels' revision, or 0 when nothing was saved. */
+  const save = async (force = false): Promise<number> => {
+    if (!item) return 0;
     setSaving(true);
     setNote(null);
     const [before, after, outline] = [undo, redo, sketch];
@@ -669,14 +670,14 @@ export function ItemViewer({
       setNote({ kind: "saved", text: `작업 중에 저장했습니다 · 고친 이미지 ${saved.edited.toLocaleString()}장` });
       found.saved({ index, item: item.id, name: item.file_name, release: saved.release_id, from: item.edit.revision_id, to: saved.revision_id });
       onSaved?.();
-      return true;
+      return saved.revision_id;
     } catch (e) {
       const text = e instanceof Error ? e.message : String(e);
       const status = e instanceof ApiError ? e.status : -1;
       if (status === 412) return await compareWithTheirs(item, text);
       if (status === 0) setNote({ kind: "away", text: "저장하지 못했습니다. Hub에 연결할 수 없습니다. 그린 것은 이 창에 그대로 있습니다." });
       else setNote({ kind: "error", text });
-      return false;
+      return 0;
     } finally {
       setSaving(false);
     }
@@ -698,7 +699,7 @@ export function ItemViewer({
   };
   /** The save was refused, for someone else saved first: their labels are laid over one's own, which stay as they
    * are. When both say the same (or it was this very save, whose answer was lost) there is nothing to choose. */
-  const compareWithTheirs = async (mine: ItemDetail, why: string): Promise<boolean> => {
+  const compareWithTheirs = async (mine: ItemDetail, why: string): Promise<number> => {
     try {
       const detail = await api<ItemDetail>(`/releases/${releaseId}/items/${mine.id}`);
       const rev = detail.revisions.find((r) => r.id === detail.edit.revision_id);
@@ -711,7 +712,7 @@ export function ItemViewer({
     } catch (e) {
       setNote({ kind: "error", text: `${why} ${e instanceof Error ? e.message : ""}`.trim() });
     }
-    return false;
+    return 0;
   };
   /** Theirs in place of one's own; one step of undo brings one's own back. */
   const takeTheirs = () => {
@@ -1058,7 +1059,7 @@ export function ItemViewer({
     else if (key === "h") setShowPlaces((v) => !v);
     else if (key === "q") setShowFlagged((v) => !v);
     else if (key === "d") setShowDiff((v) => !v);
-    else if (key === "o" && qaCheck) void judge();
+    else if (key === "o" && theOne) void judge(theOne);
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => keyRef.current(e);
@@ -1257,21 +1258,25 @@ export function ItemViewer({
   };
 
   /** "문제 없음": what the check flagged on this image is right (or, listing those, count it again). The image
-   * leaves the list it was in: the same place shows the next one. */
+   * leaves the list it was in: the same place shows the next one. While fixing too: what was fixed is saved first,
+   * and the judgement is of the labels as they are now, in the work in progress as well. */
   const judge = async (check: string | undefined = qaCheck) => {
-    if (!item || !check || judging || (!qaLetBe && allSolved)) return;
+    if (!item || !check || judging || saving || (!qaLetBe && allSolved)) return;
+    if (editing && sketch.length > 0 && !window.confirm("그리던 윤곽을 닫지 않았습니다. 버리고 넘어갈까요?")) return;
     setJudging(true);
     try {
+      let looked = item.edit.allowed ? item.edit.revision_id : null;
+      if (dirty && !(looked = await save())) return; // it says why, and the fixes stay on the screen
       const path = `/releases/${releaseId}/items/${item.id}/let-be`;
-      if (qaLetBe) await api(`${path}?check=${encodeURIComponent(check)}`, { method: "DELETE" });
-      else await api(path, { method: "PUT", body: { check, note: letBeNote } });
+      if (qaLetBe) await api(`${path}?check=${encodeURIComponent(check)}${looked ? `&revision_id=${looked}` : ""}`, { method: "DELETE" });
+      else await api(path, { method: "PUT", body: { check, note: letBeNote, revision_id: looked } });
       onSaved?.();
       if (groups.length > 1 || (run && !qaCheck)) {
         // several checks: the image stays while another of them still finds something here
         setReloads((n) => n + 1);
         return;
       }
-      if (total <= 1) close();
+      if (total <= 1) onClose(); // (nothing is unsaved here)
       else if (index >= total - 1) setIndex(index - 1);
       else setReloads((n) => n + 1);
     } catch (e) {
@@ -1280,6 +1285,7 @@ export function ItemViewer({
       setJudging(false);
     }
   };
+  const letBeWord = dirty ? "저장하고 문제 없음" : "문제 없음";
   const className = (id: number) => (classes.find((c) => c.id === id) ?? item?.versus?.gone_classes.find((c) => c.id === id))?.name ?? String(id);
   // What the checks found, numbered across the image in the panel's order (the model's boxes first in a group). Each
   // is judged again on the labels as they are now (being fixed, or saved in the work in progress), so what was
@@ -1343,6 +1349,9 @@ export function ItemViewer({
   const anyPairs = numbered.some((g) => g.pairs.some((p) => p.open));
   const anyFound = numbered.some((g) => g.left > 0);
   const allSolved = !anyFound && numbered.some((g) => g.solved > 0);
+  /** The check 문제 없음 (O) is about: the one picked, or of several the only one that still finds something here. */
+  const openGroups = numbered.filter((g) => g.left > 0);
+  const theOne = qaCheck ?? (qaTitles && !run && openGroups.length === 1 ? openGroups[0].group.check : undefined);
   /** What the checks found: a thick yellow frame around each with its number and class over it (where the
    * labels shown have it); the panel lists the same numbers. */
   const drawChecks = (labels: number[][] | null) =>
@@ -1934,7 +1943,8 @@ export function ItemViewer({
                 allowed={Boolean(item.edit.allowed && shapes)}
                 classes={classes}
                 colorOf={colorHere}
-                onLetBe={qaCheck || qaLetBe || editing ? undefined : (check) => void judge(check)}
+                onLetBe={qaCheck || qaLetBe ? undefined : (check) => void judge(check)}
+                letBeWord={letBeWord}
               />
             ) : (
               groups.length === 0 && <strong>{qaTitle}</strong>
@@ -1947,14 +1957,14 @@ export function ItemViewer({
                     {g.note && pairs.length === 0 && solved === 0 && <span className="muted"> · {g.note}</span>}
                     {solved > 0 && left > 0 && <span className="muted"> · 남은 것 {left}개</span>}
                   </span>
-                  {groups.length > 1 && !editing && left > 0 && (
+                  {!qaCheck && qaTitles && left > 0 && (
                     <button
                       className="small"
                       onClick={() => void judge(g.check)}
-                      disabled={judging}
+                      disabled={judging || saving}
                       title="이 검사에 대해서는 라벨이 맞습니다: 이 라벨이 그대로인 동안 다음 버전에서도 세지 않습니다"
                     >
-                      <Icon name="check" size={12} /> 문제 없음
+                      <Icon name="check" size={12} /> {letBeWord} {theOne === g.check && <kbd>O</kbd>}
                     </button>
                   )}
                 </div>
@@ -2140,7 +2150,7 @@ export function ItemViewer({
                 )}
               </p>
             )}
-            {qaCheck && groups.length <= 1 && !editing && (qaLetBe || !allSolved) && (
+            {qaCheck && groups.length <= 1 && (qaLetBe || !allSolved) && (
               qaLetBe ? (
                 <div className="qa-judge">
                   <span className="small">
@@ -2148,7 +2158,7 @@ export function ItemViewer({
                     {letBe?.note ? ` · ${letBe.note}` : ""}
                   </span>
                   <span className="spacer" />
-                  <button className="small" onClick={() => void judge()} disabled={judging} title="이 검사에 다시 걸리게 합니다">
+                  <button className="small" onClick={() => void judge()} disabled={judging || saving} title="이 검사에 다시 걸리게 합니다">
                     다시 검사에 넣기 <kbd>O</kbd>
                   </button>
                 </div>
@@ -2161,8 +2171,13 @@ export function ItemViewer({
                     placeholder="이유(선택): 예) 실제로 겹친 두 물체"
                     aria-label="문제 없음의 이유"
                   />
-                  <button className="small" onClick={() => void judge()} disabled={judging} title="라벨이 맞습니다: 이 라벨이 그대로인 동안 다음 버전에서도 세지 않습니다">
-                    <Icon name="check" size={12} /> 문제 없음 <kbd>O</kbd>
+                  <button
+                    className="small"
+                    onClick={() => void judge()}
+                    disabled={judging || saving}
+                    title={`${dirty ? "고친 것을 작업 중에 저장합니다. 남은 것은 라벨이" : "라벨이"} 맞습니다: 이 라벨이 그대로인 동안 다음 버전에서도 세지 않습니다`}
+                  >
+                    <Icon name="check" size={12} /> {letBeWord} <kbd>O</kbd>
                   </button>
                 </div>
               )

@@ -27,7 +27,6 @@ from sqlalchemy.orm import Session
 
 from . import catalog, checks
 from .catalog_models import (
-    Dataset,
     ItemPrediction,
     LabelSpace,
     QaDismissal,
@@ -699,9 +698,21 @@ def judgements(db: Session, release_id: str, check: str, item_ids: list[int]) ->
     return {d.item_id: {"note": d.note, "by": name, "at": iso(d.created_at)} for d, name in rows}
 
 
-def let_be(db: Session, user: User, release: Release, item_id: int, check: str, note: str = "", undo: bool = False) -> dict:
+def let_be(
+    db: Session,
+    user: User,
+    release: Release,
+    item_id: int,
+    check: str,
+    note: str = "",
+    undo: bool = False,
+    revision_id: int | None = None,
+) -> dict:
     """Judge what a check flagged on this image right ("문제 없음"), or take that back. Kept for the image's labels
-    as they are in this release: the next version keeps it while the labels stay the same."""
+    as they are in this release: the next version keeps it while the labels stay the same. ``revision_id``: the labels
+    looked at, when they are those of the dataset's work in progress (the image was fixed there): kept for them too,
+    or the work in progress would ask again."""
+    from .drafts import draft_of  # noqa: PLC0415  (it reads the checks)
     from .findings import CHECKS as BY_RUNS  # noqa: PLC0415  (it reads the checks)
 
     if check not in CHECKS and check not in BY_RUNS and check not in checks.FOUND:
@@ -709,19 +720,26 @@ def let_be(db: Session, user: User, release: Release, item_id: int, check: str, 
     member = db.get(ReleaseItem, (release.id, item_id))
     if member is None:
         raise ServiceError(404, "이 버전에 없는 이미지입니다.")
-    found = db.get(QaDismissal, (item_id, check, member.revision_id))
+    of = [member.revision_id]
+    if revision_id is not None and revision_id != member.revision_id:
+        draft = draft_of(db, release.dataset_id)
+        fixed = db.get(ReleaseItem, (draft.id, item_id)) if draft else None
+        if fixed is not None and fixed.revision_id == revision_id:  # else: fixed again since, by someone else
+            of.append(revision_id)
+    kept = [db.get(QaDismissal, (item_id, check, r)) for r in of]
     if undo:
-        if found is not None:
+        for found in filter(None, kept):
             db.delete(found)
+        if any(kept):
             audit(db, user.id, "ui", "qa.undo", release.id, item=item_id, check=check)
         db.flush()
         return {"item_id": item_id, "check": check, "let_be": None}
-    dataset = db.get(Dataset, release.dataset_id)
-    if found is None:
-        found = QaDismissal(item_id=item_id, check=check, revision_id=member.revision_id, dataset_id=dataset.id)
-        db.add(found)
-    found.note = note.strip()[:255]
-    found.created_by, found.created_at = user.id, utcnow()
+    for revision, found in zip(of, kept, strict=True):
+        if found is None:
+            found = QaDismissal(item_id=item_id, check=check, revision_id=revision, dataset_id=release.dataset_id)
+            db.add(found)
+        found.note = note.strip()[:255]
+        found.created_by, found.created_at = user.id, utcnow()
     audit(db, user.id, "ui", "qa.let_be", release.id, item=item_id, check=check)
     db.flush()
     judged = {"note": found.note, "by": user.username, "at": iso(found.created_at)}
