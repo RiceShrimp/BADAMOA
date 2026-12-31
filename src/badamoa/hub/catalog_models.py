@@ -179,6 +179,8 @@ class Dataset(Base):
     name: Mapped[str] = mapped_column(String(128))
     # What its labels are for: detect | segment | pose | classify, or a task a team named (badamoa.core.tasks)
     task: Mapped[str] = mapped_column(String(32), default="")
+    # the datasets it was put together from, when no rule says so (``origins``): their label changes come into this one
+    origins: Mapped[list[str]] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -293,6 +295,18 @@ class MixFix(Base):
     item_id: Mapped[int] = mapped_column(ForeignKey("items.id", ondelete="CASCADE"), primary_key=True)
     revision_id: Mapped[int] = mapped_column(Integer)
     was_id: Mapped[int] = mapped_column(Integer)
+
+
+class OriginSeen(Base):
+    """An image fixed in a dataset and changed in its original as well (``origins``): this dataset's labels were kept, with
+    the original's as they were then (``revision_id``). Told of again once those change."""
+
+    __tablename__ = "origin_seen"
+    __table_args__ = (Index("ix_origin_seen_item", "item_id"),)
+
+    dataset_id: Mapped[str] = mapped_column(ForeignKey("datasets.id", ondelete="CASCADE"), primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id", ondelete="CASCADE"), primary_key=True)
+    revision_id: Mapped[int] = mapped_column(Integer, primary_key=True)
 
 
 class EmbeddingPart(Base):

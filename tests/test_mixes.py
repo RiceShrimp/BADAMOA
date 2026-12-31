@@ -331,14 +331,18 @@ def test_labels_fixed_in_a_mix_go_into_the_next_and_into_their_datasets(client, 
     recipe = client.get(f"/api/releases/{v2}", headers=admin).json()["recipe"]
     assert recipe["from"] == {"release": w["mix1"], "version": "v1", "gone": False} and recipe["fixed"] == 3
 
+    # by itself they stay this dataset's own: in its next version, and in no other dataset
+    seen = _again(client, admin, w["mix1"], dry_run=True)["edits"]
+    assert (seen["images"], seen["going"], seen["datasets"]) == (3, 0, []) and "넣지 않습니다" in seen["words"][0]
     # looking at the version the rule made: what was fixed since comes along all the same
-    seen = _again(client, admin, w["mix1"], dry_run=True)
+    both = {"edits": "sources"}  # asked for: into the datasets they belong to as well
+    seen = _again(client, admin, w["mix1"], dry_run=True, **both)
     edits = seen["edits"]
     assert (edits["images"], edits["put"], edits["going"], edits["overlap"]) == (3, 3, 3, 0)
     assert edits["datasets"] == [{"name": "street", "images": 2}, {"name": "lot", "images": 1}]
     assert "street 2장 · lot 1장" in edits["words"][0] and seen["against"]["relabelled"] == 0
     assert w["db"].query(Release).filter_by(status="draft").count() == 0  # only told so far
-    made = _again(client, admin, w["mix1"])
+    made = _again(client, admin, w["mix1"], **both)
     assert made["version"] == "v3" and {d["name"] for d in made["edits"]["put_into"]} == {"street", "lot"}
     assert all(_boxes(w, made["release_id"], i) == FIXED for i in (one, two, gate))
     drafts = {d["name"]: d["draft"] for d in made["edits"]["put_into"]}
@@ -348,12 +352,12 @@ def test_labels_fixed_in_a_mix_go_into_the_next_and_into_their_datasets(client, 
     assert _boxes(w, w["s1"], one) != FIXED  # the version itself is what it was
 
     # not confirmed there yet: still remembered, and not put in twice
-    seen = _again(client, admin, made["release_id"], dry_run=True)["edits"]
+    seen = _again(client, admin, made["release_id"], dry_run=True, **both)["edits"]
     assert (seen["images"], seen["waiting"], seen["going"]) == (3, 3, 0)
     assert "이미 원래 데이터셋의 작업 중에" in seen["words"][0]
     client.post(f"/api/releases/{drafts['lot']}/discard", headers=admin)
     w["confirm"](drafts["street"], "v2")
-    after = _again(client, admin, made["release_id"])
+    after = _again(client, admin, made["release_id"], **both)
     assert after["edits"]["images"] <= 1  # street has its own by now
     assert after["against"]["relabelled"] == 0 and all(_boxes(w, after["release_id"], i) == FIXED for i in (one, two, gate))
 
@@ -385,10 +389,10 @@ def test_an_image_changed_in_both_places_is_told_of_and_neither_is_lost(client, 
         draft = w["fix"](w["mix1"], item)["release_id"]
     w["confirm"](draft, "v2")
     s2 = w["confirm"](w["fix"](w["s1"], one, theirs)["release_id"], "v2")
-    seen = _again(client, admin, w["mix1"], dry_run=True)["edits"]
+    seen = _again(client, admin, w["mix1"], dry_run=True, edits="sources")["edits"]
     assert (seen["overlap"], seen["put"], seen["overlap_examples"]) == (1, 1, ["3.jpg"])
     assert "겹칩니다" in seen["words"][1] and "그대로 둡니다" in seen["words"][1]
-    made = _again(client, admin, w["mix1"])  # nobody said which: the fix here, and theirs there
+    made = _again(client, admin, w["mix1"], edits="sources")  # nobody said which: the fix here, and theirs there
     assert _boxes(w, made["release_id"], one) == FIXED
     (put,) = made["edits"]["put_into"]
     assert put["images"] == 1 and _boxes(w, put["draft"], one) == theirs and _boxes(w, put["draft"], two) == FIXED
@@ -429,9 +433,9 @@ def test_a_rule_that_names_a_version_keeps_the_fixes_its_dataset_has_since(clien
     pinned = [{"dataset": w["street"], "release": w["s1"]}]
     v1 = _mix(client, admin, w, pinned, dataset="pinned", version="v1")["release_id"]
     v2 = w["confirm"](w["fix"](v1, one)["release_id"], "v2")
-    made = _again(client, admin, v2)
+    made = _again(client, admin, v2, edits="sources")
     w["confirm"](made["edits"]["put_into"][0]["draft"], "v2")  # street has it in a version the rule does not take
-    after = _again(client, admin, v2)
+    after = _again(client, admin, v2, edits="sources")
     assert (after["edits"]["kept"], after["edits"]["going"]) == (1, 0) and _boxes(w, after["release_id"], one) == FIXED
 
 
@@ -494,12 +498,10 @@ def test_a_pipeline_loses_no_label_fixed_in_the_mix(client, admin, mixed):
             pipelines.advance_all(client.app.state.hub.db)
         return client.get(f"/api/pipeline-runs/{started['id']}", headers=admin).json()["steps"][0]
 
-    step = run()  # the datasets are as they were: no version, and the fix goes where it belongs
-    assert step["made_release"]["id"] == v2 and "바뀐 것이 없어" in step["message"] and "street 1장" in step["message"]
-    street = db.query(Release).filter_by(dataset_id=w["street"], status="draft").one()
-    assert _boxes(w, street.id, one) == FIXED
-    w["fix"](w["s1"], w["ids"][7])
-    w["confirm"](street.id, "v2")
+    step = run()  # the datasets are as they were: no version, and the fix stays this one's own
+    assert step["made_release"]["id"] == v2 and "바뀐 것이 없어" in step["message"]
+    assert db.query(Release).filter_by(status="draft").count() == 0
+    w["confirm"](w["fix"](w["s1"], w["ids"][7])["release_id"], "v2")
     step = run()
     assert "라벨 바뀜 1" in step["message"] and _boxes(w, step["made_release"]["id"], one) == FIXED
 

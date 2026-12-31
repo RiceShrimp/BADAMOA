@@ -684,6 +684,20 @@ export function ItemViewer({
       setSaving(false);
     }
   };
+  /** This image's labels, fixed in this dataset, into its original as well: on purpose, one image at a time. */
+  const giveOrigin = async () => {
+    if (!item?.edit.own) return;
+    try {
+      const got = await api<{ images: number; words: string[] }>(`/releases/${releaseId}/origins/give`, { body: { items: [item.id] } });
+      setNote(
+        got.images > 0
+          ? { kind: "saved", text: `${item.edit.own.origin}의 작업 중에 넣었습니다. 거기서 확정하면 원본의 라벨이 됩니다.` }
+          : { kind: "error", text: got.words[0] ?? "원본에서도 고치는 중이거나 이미 넣은 라벨이라 넣지 않았습니다." },
+      );
+    } catch (e) {
+      setNote({ kind: "error", text: e instanceof Error ? e.message : String(e) });
+    }
+  };
   /** More classes, into the work in progress; what is being drawn stays. */
   const addClasses = async (names: string[]) => {
     if (!item) return;
@@ -2319,6 +2333,15 @@ export function ItemViewer({
                 </button>
               </p>
             )}
+            {item.edit.own && !labeling && (
+              <button
+                className="link small give-origin"
+                onClick={() => void giveOrigin()}
+                title={`이 이미지의 라벨을 원본(${item.edit.own.origin})의 작업 중에도 넣습니다. 그 원본으로 만든 다른 데이터셋에도 쓰일 라벨일 때만 누르세요`}
+              >
+                이 라벨을 원본({item.edit.own.origin})에도 넣기
+              </button>
+            )}
             {note && <div className={note.kind === "saved" ? "notice ok small" : "error small"}>{note.text}</div>}
             {item.embedded && item.project_id && (
               <a
@@ -2392,8 +2415,8 @@ export function ItemViewer({
             </p>
             {item.edit.home && (
               <p className="notice small mix-notice">
-                여러 데이터셋에서 골라 만든 버전입니다{item.edit.home.name ? ` (이 이미지는 ${item.edit.home.name}의 것)` : ""}. 여기서 고친 라벨은 "같은 규칙으로 다시"를 할 때
-                원래 데이터셋에도 넣습니다.
+                여러 데이터셋에서 골라 만든 버전입니다{item.edit.home.name ? ` (이 이미지는 ${item.edit.home.name}의 것)` : ""}. 여기서 고친 라벨은
+                이 데이터셋에만 있고, 원래 데이터셋에는 저절로 들어가지 않습니다.
               </p>
             )}
             {shapes && (

@@ -30,7 +30,7 @@ interface EditsHow {
   edits: "sources" | "keep" | "drop";
   overlaps: "here" | "sources" | "put";
 }
-const LOSE_NOTHING: EditsHow = { edits: "sources", overlaps: "here" };
+const LOSE_NOTHING: EditsHow = { edits: "keep", overlaps: "here" };
 
 /** Labels someone fixed in the versions picked before: how many, what becomes of them, and choosing otherwise. */
 function FixedLabels({ said, how, onChange }: { said: MixEdits; how: EditsHow; onChange: (how: EditsHow) => void }) {
@@ -42,8 +42,8 @@ function FixedLabels({ said, how, onChange }: { said: MixEdits; how: EditsHow; o
       <label className="inline-select">
         <span>고친 라벨</span>
         <select value={how.edits} onChange={(e) => onChange({ ...how, edits: e.target.value as EditsHow["edits"] })} aria-label="고친 라벨을 어떻게 할지">
+          <option value="keep">이 데이터셋에만 쓰기</option>
           <option value="sources">원래 데이터셋에도 넣기</option>
-          <option value="keep">그대로 두기 (이 데이터셋에만)</option>
           <option value="drop">쓰지 않기 (원래 데이터셋의 라벨로)</option>
         </select>
       </label>
@@ -73,8 +73,8 @@ export function MixNotice({ release }: { release: ReleaseInfo | null | undefined
   return (
     <p className="notice small mix-notice">
       <strong>여러 데이터셋에서 골라 만든 버전입니다.</strong> 라벨은 원래 데이터셋({names.slice(0, 5).join(", ")}
-      {names.length > 5 ? ` 외 ${names.length - 5}개` : ""})에서 고치는 것이 좋습니다. 여기서 고쳐도 됩니다. 확정한 뒤 "같은 규칙으로 다시"를 할 때 고친
-      라벨을 원래 데이터셋에도 넣습니다.
+      {names.length > 5 ? ` 외 ${names.length - 5}개` : ""})에서 고치면 여기로 가져올 수 있습니다. 여기서
+      고친 라벨은 이 데이터셋에만 있고, 원래 데이터셋에는 저절로 들어가지 않습니다.
     </p>
   );
 }
@@ -245,8 +245,8 @@ export function RecipeCard({ release }: { release: ReleaseInfo }) {
         {newer.length > 0 && <Badge kind="queued">원래 데이터셋의 새 버전 {newer.length}개</Badge>}
       </summary>
       <p className="muted small">
-        라벨은 원래 데이터셋에서 고치는 것이 좋습니다. 고친 것을 버전으로 확정한 뒤 "같은 규칙으로 다시"를 누르면 새 라벨이 들어옵니다. 이 데이터셋에서 고친
-        라벨은 그때 원래 데이터셋에도 넣습니다.
+        원래 데이터셋에서 라벨을 고쳐 버전으로 확정한 뒤 "같은 규칙으로 다시"를 누르면 이미지를 다시 고르고 새 라벨이 들어옵니다. 이미지는 그대로 두고 라벨만
+        받으려면 위의 "원본에서 가져오기"를 쓰세요. 이 데이터셋에서 고친 라벨은 새 버전에도 이어지고, 원래 데이터셋에는 들어가지 않습니다.
         {recipe.from && (
           <>
             {" "}

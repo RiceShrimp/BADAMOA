@@ -28,6 +28,7 @@ from . import (
     item_lists,
     mixes,
     originals,
+    origins,
     overview,
     purge,
     qa,
@@ -743,7 +744,7 @@ class NewMix(BaseModel):
     # labels fixed in the versions of ``dataset`` itself: "sources" (in the new version, and put into the datasets they
     # belong to), "keep" (in the new version only) or "drop"; ``overlaps``, of images changed there as well: "here"
     # (the fix, in the new version only), "sources" (that dataset's) or "put" (the fix, in both)
-    edits: str = "sources"
+    edits: str = "keep"
     overlaps: str = "here"
     based_on: str = ""  # the version whose rule this was, when it goes into a dataset of another name
     dry_run: bool = False
@@ -817,7 +818,7 @@ def training_data(
 class MixAgain(BaseModel):
     version: str = ""
     note: str = ""
-    edits: str = "sources"  # as in ``NewMix``
+    edits: str = "keep"  # as in ``NewMix``
     overlaps: str = "here"
     dry_run: bool = False
 
@@ -848,6 +849,69 @@ def put_back(
     """Labels fixed in the versions of a dataset picked by a rule, into the works in progress of the datasets they
     belong to; no version is made."""
     result = mixes.put_back(db, user, release_id, overlaps=body.overlaps, dry_run=body.dry_run, via="ui")
+    if not body.dry_run:
+        db.commit()
+    return result
+
+
+@router.get("/releases/{release_id}/origins")
+def release_origins(
+    release_id: str, _: User = Depends(current_user), db: Session = Depends(db_session)
+) -> dict[str, Any]:
+    """The datasets this one was put together from, and how many images' labels changed there since."""
+    return origins.view(db, release_id)
+
+
+@router.get("/datasets/{dataset_id}/origins")
+def offered_origins(
+    dataset_id: str, _: User = Depends(current_user), db: Session = Depends(db_session)
+) -> dict[str, Any]:
+    """To name a dataset's originals: the ones named, and the datasets it shares images with."""
+    dataset = db.get(Dataset, dataset_id)
+    if dataset is None:
+        raise services.ServiceError(404, "데이터셋을 찾을 수 없습니다.")
+    return {"origins": list(dataset.origins or []), "offered": origins.offered(db, dataset)}
+
+
+class Origins(BaseModel):
+    origins: list[str] = Field(max_length=origins.MOST)
+
+
+@router.put("/datasets/{dataset_id}/origins")
+def name_origins(
+    dataset_id: str, body: Origins, user: User = Depends(current_user), db: Session = Depends(db_session)
+) -> dict[str, Any]:
+    """Say which datasets it was put together from (none: it stands by itself)."""
+    dataset = origins.name(db, user, dataset_id, body.origins)
+    db.commit()
+    return {"origins": list(dataset.origins or [])}
+
+
+class TakeOrigins(BaseModel):
+    overlaps: str = "here"  # of images fixed here as well: here | sources
+
+
+@router.post("/releases/{release_id}/origins/take")
+def take_origins(
+    release_id: str, body: TakeOrigins, user: User = Depends(current_user), db: Session = Depends(db_session)
+) -> dict[str, Any]:
+    """The labels changed in the originals since, into this dataset's work in progress."""
+    result = origins.take(db, user, release_id, body.overlaps)
+    db.commit()
+    return result
+
+
+class GiveOrigins(BaseModel):
+    items: list[int] | None = Field(default=None, max_length=5000)
+    dry_run: bool = False
+
+
+@router.post("/releases/{release_id}/origins/give")
+def give_origins(
+    release_id: str, body: GiveOrigins, user: User = Depends(current_user), db: Session = Depends(db_session)
+) -> dict[str, Any]:
+    """On purpose: labels fixed in this dataset (or of these images), into the works in progress of its originals."""
+    result = origins.give(db, user, release_id, body.items, body.dry_run)
     if not body.dry_run:
         db.commit()
     return result

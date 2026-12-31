@@ -479,6 +479,7 @@ export interface ItemEdit {
   allowed: boolean;
   reason: string;
   home?: { id: string; name: string } | null; // of a version picked by a rule: the dataset the image is from
+  own?: { origin: string } | null; // its labels were fixed in this dataset, not in the original of that name
   latest: { id: string; version: string } | null;
   draft_id: string | null;
   classes?: LabelClass[]; // to label with: the work in progress may have more than this version

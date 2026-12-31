@@ -42,6 +42,7 @@ from . import (
     mixes,
     module_put,
     node_data,
+    origins,
     pipelines,
     presets,
     qa,
@@ -471,7 +472,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         again: str = "",
         version: str = "",
         note: str = "",
-        edits: str = "sources",
+        edits: str = "keep",
         overlaps: str = "here",
         dry_run: bool = False,
     ) -> dict[str, Any]:
@@ -493,8 +494,8 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         달라야 함). dry_run=true면 만들지 않고 데이터셋마다 몇 장을 고르는지, 앞 버전과 무엇이 다른지, 알아 둘 것(notes)만
         반환합니다. 먼저 dry_run으로 보여 주고 만드세요.
         고른 데이터셋의 버전에서 사람이 라벨을 고쳤으면 결과의 edits에 몇 장인지와 어떻게 되는지(words)가 있습니다.
-        꼭 사용자에게 알리세요. edits: "sources"(기본: 새 버전에 쓰고, 원래 데이터셋의 작업 중에도 넣음) |
-        "keep"(새 버전에만) | "drop"(쓰지 않음). overlaps(원래 데이터셋에서도 그 뒤에 바뀐 이미지):
+        꼭 사용자에게 알리세요. edits: "keep"(기본: 새 버전에만 쓰고 원래 데이터셋은 그대로) |
+        "sources"(원래 데이터셋의 작업 중에도 넣음) | "drop"(쓰지 않음). overlaps(원래 데이터셋에서도 그 뒤에 바뀐 이미지):
         "here"(기본: 새 버전에만 고친 라벨, 원래 것은 그대로) | "sources"(원래 데이터셋의 라벨) |
         "put"(고친 라벨을 둘 다에). 기본이 아닌 것은 사용자가 정했을 때만 쓰세요.
         """
@@ -508,6 +509,35 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
                 db, user, project_id, recipe or {}, dataset=dataset, version=version, note=note, edits=edits,
                 overlaps=overlaps, dry_run=dry_run, via="mcp",
             )  # fmt: skip
+
+    @mcp.tool(title="원본에서 라벨 가져오기", annotations=WRITE)
+    def take_origin_labels(
+        ctx: Context,
+        release_id: str,
+        overlaps: str = "here",
+        origins_of: list[str] | None = None,
+        dry_run: bool = True,
+    ) -> dict[str, Any]:
+        """여러 원본 데이터셋으로 만든 데이터셋에, 그 뒤 원본에서 바뀐 라벨(추가 · 삭제 · 고침)을 가져옵니다. 한 방향입니다:
+        이 데이터셋에서 고친 라벨은 원본에 넣지 않고, 덮어쓰지도 않습니다. 가져온 라벨은 이 데이터셋의 작업 중에 들어가며,
+        confirm_draft로 확정해야 버전이 됩니다. 원본에서 확정한 버전의 라벨만 가져옵니다.
+
+        dry_run=true(기본)면 가져오지 않고 알려만 줍니다. 먼저 이것을 사용자에게 보여 주세요: images(가져올 이미지),
+        overlap(원본에서도 이 데이터셋에서도 고친 이미지), own(이 데이터셋에서 고친 이미지), origins(원본마다의 수),
+        waiting(원본의 작업 중이라 아직 못 가져오는 것), blocked(지금 못 넣는 이유).
+        overlaps: "here"(기본: 겹친 이미지는 이 데이터셋의 라벨을 지킴) | "sources"(원본의 라벨로). "sources"는
+        사용자가 정했을 때만 쓰세요.
+        origins_of: 원본이 정해지지 않은 데이터셋(규칙 없이 만든 것)의 원본 데이터셋 id 목록. 사용자가 알려 준 것만
+        적으세요.
+        """
+        user = user_of(ctx)
+        with hub.db.session() as db:
+            if origins_of is not None:
+                release = catalog.get_release(db, release_id)
+                origins.name(db, user, release.dataset_id, origins_of, via="mcp")
+            if dry_run:
+                return origins.view(db, release_id)
+            return origins.take(db, user, release_id, overlaps, via="mcp")
 
     @mcp.tool(title="데이터셋 가져오기", annotations=WRITE)
     @guarded

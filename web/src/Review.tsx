@@ -6,6 +6,7 @@ import { Collage, SPLIT_COLOR, Shot } from "./DataBoard";
 import { ItemViewer } from "./ItemViewer";
 import { EvalPlaceFields, useEvalPlace, usePlaces } from "./ModelOps";
 import { MixNotice } from "./Mixes";
+import { OriginsNotice } from "./Origins";
 import { NameFilter, type NameOption } from "./NameFilter";
 import type { ItemFilter } from "./ReleaseMaker";
 import { NewSetDialog } from "./NewLabelSet";
@@ -1000,6 +1001,13 @@ function ReviewRelease({ releaseId, basis }: { releaseId: string; basis?: string
           </a>
         </p>
       )}
+      <OriginsNotice
+        release={release}
+        onTaken={() => {
+          void refreshRelease();
+          again();
+        }}
+      />
       <MixNotice release={release} />
       <section className="card model-basis">
         <div className="model-basis-head">

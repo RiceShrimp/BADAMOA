@@ -12,11 +12,11 @@ nothing of it was made when there was only one way, evenly over cameras, and is 
 What a source holds back for measuring stays out of training: images in val or test of any source's version are never
 picked for train, whichever dataset they are in.
 
-Labels are meant to be fixed in the datasets the images come from, but people fix them where they see them: in the
-version they trained on. Those fixes are kept beside every version of the mix (``MixFix``) and go into each next one;
-and they are put into the work in progress of the dataset they belong to (``edits``), whose next version then has them.
-An image whose labels were changed there as well is told of and left as each has it, until someone says which
-(``overlaps``).
+Labels go one way: what is fixed in the datasets the images come from comes into the next version (or, without one, into
+the work in progress: ``origins``). People also fix labels where they see them, in the version they trained on, and some of
+that is meant for this training only. Those fixes are kept beside every version of the mix (``MixFix``) and go into each
+next one; into the work in progress of the dataset they belong to only when asked for (``edits``). An image whose labels
+were changed there as well is told of and left as each has it, until someone says which (``overlaps``).
 """
 
 from __future__ import annotations
@@ -293,7 +293,7 @@ class _Mix:
         project_id: str,
         recipe: dict[str, Any],
         target: Dataset | None = None,
-        edits: str = "sources",
+        edits: str = "keep",
         overlaps: str = "here",
         only_fixes: bool = False,
         based_on: Dataset | None = None,
@@ -821,7 +821,7 @@ def make(
     dataset: str = "",
     version: str = "",
     note: str = "",
-    edits: str = "sources",
+    edits: str = "keep",
     overlaps: str = "here",
     based_on: str = "",
     dry_run: bool = False,
@@ -831,8 +831,8 @@ def make(
     """Apply a rule: a new version of ``dataset`` (made when there is none), or with ``dry_run`` what it would be
     (with ``settings``, some of its images to look at too). Fewer images than asked for are told of in ``notes``.
 
-    ``edits``: labels fixed in the versions of ``dataset`` there are — ``sources``: in the new version too, and put into
-    the work in progress of the datasets they belong to; ``keep``: in the new version only; ``drop``: left out.
+    ``edits``: labels fixed in the versions of ``dataset`` there are — ``keep``: in the new version only; ``sources``: in
+    the new version, and put into the work in progress of the datasets they belong to; ``drop``: left out.
     ``overlaps``: of images whose labels that dataset changed as well — ``here``: the fix, in the new version only;
     ``sources``: that dataset's; ``put``: the fix, in both. What nobody chose loses nothing (the defaults).
     ``based_on``: the version whose rule this was: labels fixed there come along into a dataset of another name."""
@@ -951,7 +951,7 @@ def again(
     *,
     version: str = "",
     note: str = "",
-    edits: str = "sources",
+    edits: str = "keep",
     overlaps: str = "here",
     dry_run: bool = False,
     via: str = "api",
@@ -1179,7 +1179,14 @@ def note_fixes(db: Session, base: Release | None, release: Release, by_hand: boo
                 ))
             )  # fmt: skip
     _remember(db, base, release, except_for=changed.with_only_columns(mine.item_id))
-    db.execute(insert(MixFix).from_select(FIX_COLUMNS, changed.where(mine.revision_id != was)))
+    # labels a dataset of the rule has (or had) for the image came from there (``origins.take``): no fix of this one
+    of_rule = [source["dataset"] for source in base.recipe["sources"]]
+    theirs_too = select(ReleaseItem.item_id).join(Release, Release.id == ReleaseItem.release_id)
+    theirs_too = theirs_too.where(
+        ReleaseItem.item_id == mine.item_id, ReleaseItem.revision_id == mine.revision_id,
+        Release.dataset_id.in_(of_rule), Release.status == "ready",
+    ).exists()  # fmt: skip
+    db.execute(insert(MixFix).from_select(FIX_COLUMNS, changed.where(mine.revision_id != was, ~theirs_too)))
 
 
 FIX_COLUMNS = ["release_id", "item_id", "revision_id", "was_id"]

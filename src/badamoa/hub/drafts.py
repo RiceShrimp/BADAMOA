@@ -766,7 +766,7 @@ def fresh_stats(db: Session, release: Release) -> None:
 
 def item_edit_view(db: Session, release: Release, item_id: int) -> dict[str, Any]:
     """For the item view: may this image be fixed here, and which labels a fix starts from."""
-    from . import mixes  # noqa: PLC0415
+    from . import mixes, origins  # noqa: PLC0415
 
     draft, why = edit_place(db, release)
     latest = latest_ready(db, release.dataset_id)
@@ -779,6 +779,7 @@ def item_edit_view(db: Session, release: Release, item_id: int) -> dict[str, Any
         "allowed": not why,
         "reason": why,
         "home": mixes.home_of(db, release, item_id),  # of a version picked by a rule: the dataset the image is from
+        "own": None if why else origins.own_here(db, release, item_id),  # fixed here, not in its original
         "latest": {"id": latest.id, "version": latest.version} if latest else None,
         "draft_id": draft.id if draft is not None else None,
         "classes": space.classes if space else [],  # to label with: the work in progress may have more than this version

@@ -53,6 +53,7 @@ import {
   type PredictionRun,
   runName,
 } from "./catalogTypes";
+import { OriginsNotice } from "./Origins";
 import { StarButton } from "./Star";
 import { Badge, Icon, Modal, timeAgo, usePolling, openRow } from "./ui";
 
@@ -409,6 +410,7 @@ function ReleaseView({
         )}
       </div>
       <DraftNotice release={release} />
+      <OriginsNotice release={release} onTaken={() => void refresh()} />
       <NoClasses release={release} onAdd={() => setAddingClasses(true)} />
       {addingClasses && <AddClassesDialog release={release} onClose={() => setAddingClasses(false)} />}
       {isDraft && fixing && fixing.edited > 0 && (

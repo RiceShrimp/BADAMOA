@@ -323,3 +323,42 @@
 .mix-notice {
   font-weight: 400;
 }
+
+/* 원본에서 라벨 가져오기 */
+.origins-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+.origins-card summary .badge {
+  margin-left: 8px;
+}
+.origins-list,
+.origins-pick {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+.origins-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.origins-pick {
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.origins-pick .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.origins-pick .num {
+  margin-left: auto;
+  white-space: nowrap;
+}

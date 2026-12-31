@@ -1411,9 +1411,8 @@ def _begin(
         same = seen["against"]
         newest = newest_release(db, dataset_id)
         if newest.id == base.id and not (same["added"] or same["removed"] or same["relabelled"]):
-            # nothing new to train on: the steps after go on with it. Labels fixed in it go into their datasets
-            fixed = mixes.put_back(db, owner, base.id, via=via)
-            refs = {"release_out": base.id, "same": True, "fixes": fixed["words"]}
+            # nothing new to train on: the steps after go on with it. Labels fixed in it stay its own
+            refs = {"release_out": base.id, "same": True, "fixes": []}
         else:
             version = _version_name(db, dataset_id, c.get("version", ""))
             note = c.get("note", "")

@@ -4,6 +4,7 @@ import { EmbedHistory } from "./Explore";
 import { HiddenRecord, hiddenProblems } from "./HiddenList";
 import { InfoRecord, infoProblems } from "./ImageInfo";
 import { MixNotice, RecipeCard } from "./Mixes";
+import { OriginsCard } from "./Origins";
 import { Fingerprint, ReleaseCopies } from "./NodeCopies";
 import { ReviewRecordCard } from "./ReviewRecord";
 import { VideoRecord } from "./VideoImport";
@@ -143,6 +144,7 @@ export function VersionInfo({
       )}
       {ready && <ReviewRecordCard releaseId={release.id} />}
       {release.status === "draft" && <MixNotice release={release} />}
+      <OriginsCard release={release} onTaken={onChanged} />
       <RecipeCard release={release} />
       {ready && <ReleaseCopies releaseId={release.id} />}
       <VideoRecord stats={stats} picked={picked} onPick={onCamera} />

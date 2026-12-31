@@ -31,6 +31,7 @@ _ADDED_COLUMNS = [
     ("users", "disabled_at", "DATETIME"),
     ("users", "orders", "JSON DEFAULT '{}'"),
     ("datasets", "task", "VARCHAR(32) DEFAULT ''"),
+    ("datasets", "origins", "JSON DEFAULT '[]'"),
     ("nodes", "cache_dir", "VARCHAR(512) DEFAULT ''"),
     ("nodes", "work_dir", "VARCHAR(512) DEFAULT ''"),
     ("join_tokens", "name", "VARCHAR(128) DEFAULT ''"),
