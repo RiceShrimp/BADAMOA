@@ -45,7 +45,8 @@ def test_a_run_the_hub_gave_up_ends_on_the_node(hub, release, tmp_path, quiet): 
     until(lambda: _alive(family), lambda left: not left, timeout=15)
     run = call(hub, "runs.get", id=run_id)
     assert run["state"] == "failed" and "연결이 끊겨" in run["error"]
-    assert not list((hub.node_home / modules.STARTED).glob("*.json"))
+    # its note goes once both have ended: a moment after they have
+    until(lambda: list((hub.node_home / modules.STARTED).glob("*.json")), lambda left: not left, timeout=15)
     assert ended(hub, start(hub, release["id"]))["state"] == "done"  # the server is free again
 
 
