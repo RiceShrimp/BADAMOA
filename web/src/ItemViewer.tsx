@@ -1784,11 +1784,11 @@ export function ItemViewer({
                     {(showPlaces || editing) && r && task !== "classify" && drawPlaces(r)}
                     {(showLabels || editing) && r && task !== "classify" && drawBoxes(r)}
                     {showPred && !both && n === 0 && task !== "classify" && overlays.map(({ run, style }) => drawPredictions(run.labels ?? [], run.scores ?? [], style))}
-                    {anyFound && showFlagged && !editing && n === 0 && item && drawChecks(r?.boxes ?? null)}
+                    {anyFound && showFlagged && !both && n === 0 && item && drawChecks(r?.boxes ?? null)}
                     {run && showFlagged && !both && n === 0 && shapes && drawFrames(found.frames(editing || revision?.id === found.revision), found.hot || null)}
                     {n === 0 && !both && drawBeside()}
                     {hoverMissing &&
-                      !editing &&
+                      !both &&
                       n === 0 &&
                       task !== "classify" &&
                       drawFrames([{ key: "hover", box: hoverMissing.box, tag: hoverMissing.tag }], "hover")}
