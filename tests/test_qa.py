@@ -986,6 +986,10 @@ def test_what_is_fixed_leaves_a_model_checks_list_by_itself(hub, settings, tmp_p
         found = hub.get(f"/api/releases/{release}/qa").json()["evaluations"][0]
         return {kind: found[kind] for kind in ("shifted", "missed", "extra")}
 
+    def board():  # the first screen's numbers, kept while nothing changed: of the work in progress, or the newest version
+        (card,) = hub.get("/api/boards/review").json()["datasets"]
+        return {kind: card["evaluation"][kind] for kind in ("shifted", "missed", "extra")}
+
     def fix(release, item, boxes):
         at = hub.get(f"/api/releases/{release}/items/{item}").json()["edit"]["revision_id"]
         body = {"boxes": boxes, "hidden": [], "parent_revision_id": at}
@@ -994,13 +998,14 @@ def test_what_is_fixed_leaves_a_model_checks_list_by_itself(hub, settings, tmp_p
         return res.json()["release_id"]
 
     kinds = {"shifted": off, "missed": stray, "extra": bare}
-    assert counts(v1) == {"shifted": 1, "missed": 1, "extra": 1}
+    assert counts(v1) == board() == board() == {"shifted": 1, "missed": 1, "extra": 1}
     draft = fix(v1, off, [[0, 0.61, 0.5, 0.3, 0.3]])
     assert counts(draft) == {"shifted": 0, "missed": 1, "extra": 1} and listed(draft, mistake="shifted") == set()
     assert listed(draft, picks="model:shifted,model:missed") == {stray}  # several checks at once
     fix(draft, stray, [drawn])
+    assert counts(draft) == board() == {"shifted": 0, "missed": 0, "extra": 1}
     fix(draft, bare, [drawn, [1, 0.1, 0.1, 0.1, 0.1]])
-    assert counts(draft) == {"shifted": 0, "missed": 0, "extra": 0}
+    assert counts(draft) == board() == {"shifted": 0, "missed": 0, "extra": 0}
     for kind, item in kinds.items():
         assert listed(draft, mistake=kind) == listed(draft, mistake=kind, classes="0,1") == set()
         assert listed(v1, mistake=kind) == {item}  # its labels are as they were
@@ -1008,12 +1013,17 @@ def test_what_is_fixed_leaves_a_model_checks_list_by_itself(hub, settings, tmp_p
 
     # a label made wrong since is found, and handed out; put right again it is gone
     fix(draft, fine, [[0, 0.62, 0.5, 0.3, 0.3]])
-    assert counts(draft)["shifted"] == 1 and listed(draft, mistake="shifted") == {fine}
+    assert counts(draft)["shifted"] == board()["shifted"] == 1 and listed(draft, mistake="shifted") == {fine}
     assert listed(draft, mistake="shifted", classes="0") == {fine} and listed(draft, mistake="shifted", classes="1") == set()
     body = {"release_id": draft, "name": "묶음", "filter": {"suspect": op_id, "mistake": "shifted"}}
     assert hub.post("/api/label-sets", json=body).json()["items"] == 1
     hub.put(f"/api/releases/{draft}/items/{fine}/let-be", json={"check": "shifted"})  # judged right: of these labels only
-    assert counts(draft)["shifted"] == 0 and listed(draft, mistake="shifted", let_be=True) == {fine}
+    assert counts(draft)["shifted"] == board()["shifted"] == 0
+    assert listed(draft, mistake="shifted", let_be=True) == {fine}
+    hub.delete(f"/api/releases/{draft}/items/{fine}/let-be", params={"check": "shifted"})  # taken back
+    assert counts(draft)["shifted"] == board()["shifted"] == 1
+    hub.put(f"/api/releases/{draft}/items/{fine}/let-be", json={"check": "shifted"})
+    assert board()["shifted"] == 0
     fix(draft, fine, [[0, 0.61, 0.5, 0.3, 0.3]])
     assert counts(draft)["shifted"] == 1
 
@@ -1037,6 +1047,12 @@ def test_what_is_fixed_leaves_a_model_checks_list_by_itself(hub, settings, tmp_p
             db.commit()
             assert checks.ready(db, db.get(Release, draft)) is None
     assert counts(draft) == {"shifted": 1, "missed": 0, "extra": 0} and listed(draft, mistake="missed") == set()
+    # the same images predicted otherwise: as many of them, the numbers new all the same
+    assert board()["extra"] == 0
+    images[3]["labels"], images[3]["scores"] = [*images[3]["labels"], [1, 0.9, 0.9, 0.1, 0.1]], [0.97, 0.97]
+    with database.session() as db:
+        checks.ingest(db, db.get(ModelJob, op_id), json.dumps({"images": images}).encode())
+    assert counts(draft)["extra"] == board()["extra"] == 1
     # the evaluation deleted, nothing of it is left
     assert hub.delete(f"/api/model-ops/{op_id}").status_code in (200, 204)
     with database.session() as db:

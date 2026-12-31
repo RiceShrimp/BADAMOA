@@ -18,6 +18,7 @@ from . import (
     agent_api,
     api,
     autolabel_api,
+    boards,
     boards_api,
     catalog,
     catalog_api,
@@ -110,10 +111,19 @@ async def _sweeper(hub: Hub) -> None:
         with hub.db.session() as db:
             return versions.fill(db)
 
+    def boards_once() -> None:
+        with hub.db.session() as db:
+            boards.review_board(db, hub.settings)
+
     ticks = 0
     while True:
         await anyio.sleep(_SWEEP_INTERVAL_S)
         ticks += 1
+        if ticks == 1:  # 검수's first screen counts a lot the first time, and keeps it (``memo``)
+            try:
+                await anyio.to_thread.run_sync(boards_once)
+            except Exception:
+                log.exception("counting for the boards failed")
         try:  # versions made before fingerprints: a few each round until none is left
             await anyio.to_thread.run_sync(fingerprint)
         except Exception:

@@ -1,6 +1,6 @@
 """BADAMOA — Build · Annotate · Develop · Automate / MLOps Orchestration & Agents."""
 
-__version__ = "0.133.1"
+__version__ = "0.133.2"
 
 import sys as _sys
 

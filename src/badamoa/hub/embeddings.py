@@ -858,21 +858,45 @@ def start_alone(
 
 
 def project_versions(db: Session, project_id: str, model: str = "") -> list[dict[str, Any]]:
-    """Every version of a project with how far its images have vectors (이미지 탐색's 버전별 임베딩)."""
+    """Every version of a project with how far its images have vectors (이미지 탐색's 데이터셋별 임베딩), a dataset's
+    newest version first. Counted for all of them at once, by the images that have one or by those that have none,
+    whichever are fewer: mostly all or nothing of a project has."""
     catalog.get_project(db, project_id)
+    model = model or DEFAULT_MODEL
+    model_of(model)
     rows = db.execute(
         select(Release, Dataset.name)
         .join(Dataset, Dataset.id == Release.dataset_id)
         .where(Dataset.project_id == project_id, Release.status == "ready", Release.deleted_at.is_(None))
         .order_by(Dataset.name, Release.created_at.desc())
     ).all()
+    images = select(func.count()).select_from(Item).where(Item.project_id == project_id)
+    every, have = db.scalar(images) or 0, db.scalar(images.where(_done(model))) or 0
+    fewer = _done(model) if have * 2 < every else ~_done(model)
+    counted: dict[str, int] = {}
+    if 0 < have < every:
+        of_versions = (
+            select(ReleaseItem.release_id, func.count())
+            .join(Item, Item.id == ReleaseItem.item_id)
+            .where(Item.project_id == project_id, fewer)
+            .group_by(ReleaseItem.release_id)
+        )
+        counted = dict(db.execute(of_versions).all())
+    going = {
+        str((job.params or {}).get("release_id") or ""): job.id
+        for job in db.scalars(select(Job).where(Job.type == "model.embed", Job.status.in_(("queued", "running"))))
+        if (job.params or {}).get("model") == model
+    }
     out = []
     for release, dataset in rows:
-        known = coverage(db, release.id, model)
+        total = int((release.stats or {}).get("items") or 0)  # (an image is in a version, and in a project, once)
+        some = counted.get(release.id, 0)
+        done = min(total, some if have * 2 < every else total - some)
         out.append(
             {
                 "release": {"id": release.id, "version": release.version, "dataset": dataset},
-                **{k: known[k] for k in ("total", "done", "todo", "going")},
+                "dataset_id": release.dataset_id,
+                **{"total": total, "done": done, "todo": total - done, "going": going.get(release.id)},
             }
         )
     return out

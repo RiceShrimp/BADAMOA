@@ -166,6 +166,7 @@ def test_vectors_without_a_training_and_as_a_pipeline_step(hub, release, tmp_pat
     assert again.status_code == 409 and "모두 임베딩이 있습니다" in again.json()["detail"]
     rows = hub.get(f"/api/projects/{release['project_id']}/explore/versions").json()
     assert [(r["release"]["id"], r["done"], r["todo"]) for r in rows] == [(release["id"], 8, 0)]
+    assert rows[0]["total"] == 8 and rows[0]["dataset_id"] and rows[0]["going"] is None
     # 임베딩 작업 기록: the project's and the version's, its page, and 이미지 탐색's board
     records = hub.get("/api/embeddings/jobs", params={"project_id": release["project_id"]}).json()
     assert [r["id"] for r in records] == [job["id"]]

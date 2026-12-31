@@ -80,7 +80,7 @@ form.explore-bar input[type="search"] {
 }
 .explore-version-row {
   display: grid;
-  grid-template-columns: minmax(140px, 1fr) minmax(80px, 160px) 9.5em 12em;
+  grid-template-columns: minmax(160px, 1fr) minmax(48px, 7em) minmax(60px, 140px) 11em 8.5em;
   align-items: center;
   gap: 12px;
 }
@@ -97,6 +97,39 @@ form.explore-bar input[type="search"] {
 }
 .explore-version-row > :last-child {
   justify-self: end;
+}
+.explore-version-row > .num {
+  text-align: right;
+}
+.explore-version-list > li + li {
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.explore-dataset {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.explore-older {
+  margin-top: 4px;
+}
+.explore-versions > .link {
+  margin-top: 8px;
+}
+@media (max-width: 720px) {
+  .explore-version-row {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .explore-version-row > .explore-meter,
+  .explore-older .explore-version-row > :first-child {
+    display: none;
+  }
+  .explore-version-row > .num {
+    grid-row: 2;
+    grid-column: 1 / span 2;
+    text-align: left;
+  }
 }
 
 /* the board: a project's images that can be found */

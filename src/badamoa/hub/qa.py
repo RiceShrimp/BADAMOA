@@ -25,7 +25,7 @@ from typing import Any
 from sqlalchemy import and_, case, delete, func, insert, select, text
 from sqlalchemy.orm import Session
 
-from . import catalog, checks
+from . import catalog, checks, memo
 from .catalog_models import (
     ItemPrediction,
     ItemRecheck,
@@ -186,9 +186,13 @@ def _measure(boxes: list[list[float]], width: int, height: int, task: str) -> di
 
 
 def _fingerprint(db: Session, release: Release) -> str:
-    count, total = db.execute(
-        select(func.count(), func.coalesce(func.sum(ReleaseItem.revision_id), 0)).where(ReleaseItem.release_id == release.id)
-    ).one()
+    def read() -> tuple[int, int]:
+        rows = select(func.count(), func.coalesce(func.sum(ReleaseItem.revision_id), 0))
+        return tuple(db.execute(rows.where(ReleaseItem.release_id == release.id)).one())
+
+    # a finished version's labels do not change: read once (a project's list asks for every version's)
+    ready = release.status == "ready" and release.digest
+    count, total = memo.kept(("labels", release.id), release.digest, read) if ready else read()
     return hashlib.sha1(f"{count}:{total}:{release.label_space_id}:{RULES}".encode()).hexdigest()
 
 

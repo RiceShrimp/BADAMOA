@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session, aliased
 
 from badamoa.core import tasks as task_names
 
+from . import memo
 from .catalog_models import (
     CheckCurve,
     Dataset,
@@ -1287,38 +1288,50 @@ def release_checks(db: Session, release: Release) -> list[dict[str, Any]]:
     return out
 
 
+def labels_stamp(db: Session, release: Release) -> tuple[Any, ...]:
+    """What the numbers of a version's labels change with (``memo``): the labels themselves (a finished version's never
+    do), its classes, and what someone judged right (kept by image and labels, so of any dataset)."""
+    labels: tuple[Any, ...] = ()
+    if release.status != "ready":
+        of = select(func.count(), func.sum(ReleaseItem.revision_id)).where(ReleaseItem.release_id == release.id)
+        labels = tuple(db.execute(of).one())
+    judged = db.execute(select(func.count(), func.max(QaDismissal.created_at)).select_from(QaDismissal)).one()
+    return (release.label_space_id, labels, tuple(judged))
+
+
+def _found_now(db: Session, release: Release, op_id: str) -> dict[str, int]:
+    """The version's images an evaluation measured, and by kind those it finds something on that nobody judged right."""
+    rows = [
+        func.sum(case((and_(now(kind) > 0, ~let_be(kind, ItemPrediction.item_id, ReleaseItem.revision_id)), 1), else_=0))
+        for kind in MISTAKES
+    ]
+    images, *found = db.execute(
+        select(func.count(), *rows)
+        .select_from(ItemPrediction)
+        .join(ReleaseItem, ReleaseItem.item_id == ItemPrediction.item_id)
+        .outerjoin(ItemRecheck, SINCE)
+        .where(ItemPrediction.op_id == op_id, ReleaseItem.release_id == release.id)
+    ).one()
+    return {"images": images, **{kind: int(n or 0) for kind, n in zip(MISTAKES, found, strict=True)}}
+
+
 def newest(db: Session, release: Release) -> dict[str, Any] | None:
     """The newest evaluation that measured this release's images: how many it found objects no label
     has on (``extra``) and labels it did not find on (``missed``)."""
+    labels = None
     for op in _offered(db, release):
-        mine = (ItemPrediction.op_id == op.id, ReleaseItem.release_id == release.id)
-        base = (
-            select(func.count())
-            .select_from(ItemPrediction)
-            .join(ReleaseItem, ReleaseItem.item_id == ItemPrediction.item_id)
-            .outerjoin(ItemRecheck, SINCE)
-        )
-        images = db.scalar(base.where(*mine)) or 0
-        if not images:
+        labels = labels or labels_stamp(db, release)
+        rows = [
+            db.scalar(select(func.count()).select_from(table).where(table.op_id == op.id))
+            for table in (ItemPrediction, ItemRecheck)
+        ]
+        curve = db.get(CheckCurve, op.id)  # (predictions sent again: as many of them, others)
+        stamp = (labels, rows, json.dumps(curve.data, sort_keys=True) if curve is not None else "")
+        found = memo.kept(("newest", release.id, op.id), stamp, lambda op=op: _found_now(db, release, op.id))
+        if not found["images"]:
             continue
         model = db.get(ModelVersion, op.model_id)
-        return {
-            "id": op.id,
-            "model": model_ref(model),
-            "created_at": iso(op.created_at),
-            "images": images,
-            **{
-                kind: db.scalar(
-                    base.where(
-                        *mine,
-                        now(kind) > 0,
-                        ~let_be(kind, ItemPrediction.item_id, ReleaseItem.revision_id),
-                    )
-                )
-                or 0
-                for kind in MISTAKES
-            },
-        }
+        return {"id": op.id, "model": model_ref(model), "created_at": iso(op.created_at), **found}
     return None
 
 

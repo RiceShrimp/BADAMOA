@@ -80,6 +80,7 @@ function keptScore(kind: ScoreKind): number {
 /** A version and how far its images have vectors (``/projects/{id}/explore/versions``). */
 interface VersionRow {
   release: { id: string; version: string; dataset: string };
+  dataset_id?: string;
   total: number;
   done: number;
   todo: number;
@@ -470,11 +471,16 @@ export function NewEmbedding({
           ) : (
             <select value={releaseId} onChange={(e) => setReleaseId(e.target.value)} aria-label="데이터셋 버전" disabled={Boolean(fixedRelease) || !rows}>
               {!rows && <option value="">불러오는 중…</option>}
-              {rows?.map((r) => (
-                <option key={r.release.id} value={r.release.id} disabled={!startable(r)}>
-                  {r.release.dataset} {r.release.version} · 임베딩 {n(r.done)}/{n(r.total)}장
-                  {r.going ? " · 만드는 중" : r.todo === 0 ? " · 모두 있음" : ` · 만들 이미지 ${n(r.todo)}장`}
-                </option>
+              {byDataset(rows ?? []).map((d) => (
+                <optgroup key={d.id} label={d.name}>
+                  {d.rows.map((r, at) => (
+                    <option key={r.release.id} value={r.release.id} disabled={!startable(r)}>
+                      {r.release.dataset} {r.release.version}
+                      {at === 0 && d.rows.length > 1 ? " (최신)" : ""}
+                      {r.going ? " · 만드는 중" : r.todo === 0 ? " · 모두 있음" : ` · 만들 이미지 ${n(r.todo)}장`}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
             </select>
           )}
@@ -557,59 +563,68 @@ export function EmbedHistory({ projectId, releaseId, nudge, fold = false }: { pr
     void refresh(); // a job may have started
   }, [nudge]); // eslint-disable-line react-hooks/exhaustive-deps
   const [log, setLog] = useState<string | null>(null); // the job whose log is shown
+  const [every, setEvery] = useState(false);
   if (!rows || rows.length === 0) return null;
+  const shown = every ? rows : rows.filter((r, at) => at < FEW_JOBS || GOING.includes(r.status));
   const list = (
-    <ul className="check-history-list embed-history-list">
-      {rows.map((r) => (
-        <li key={r.id}>
-          <div className="embed-row">
-            <StatusBadge status={r.status} />
-            <div className="embed-row-main">
-              <a href={`#/explore/job/${r.id}`}>
-                <strong>{versionName(r)}</strong>
-              </a>
-              <div className="muted small">
-                {[
-                  r.images != null || r.made ? `임베딩 ${madeText(r)}` : "",
-                  r.missing ? `못 읽은 이미지 ${n(r.missing)}장` : "",
-                  r.text ? "글로 찾는 모델" : "",
-                  r.vision ? "이미지로 찾는 모델" : "",
-                  r.node_name ? `${r.node_name} · ${r.gpus ? "GPU" : "CPU"}` : "",
-                  r.duration_s != null && r.status !== "queued" ? duration(r.duration_s) : "",
-                  VIA_LABEL[r.via] ?? r.via,
-                  r.by,
-                  timeAgo(r.created_at),
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </div>
-              {r.sent && (
-                <div className={`small ${r.sent.status === "failed" ? "bad-text" : "muted"}`}>
-                  이미지를 {r.sent.node_name || "그 서버"}에 먼저 보냄: {STATUS_LABEL[r.sent.status] ?? r.sent.status}
-                  {r.sent.duration_s != null ? ` · ${duration(r.sent.duration_s)}` : ""}
-                  {r.sent.error ? ` · ${r.sent.error}` : ""}
+    <>
+      <ul className="check-history-list embed-history-list">
+        {shown.map((r) => (
+          <li key={r.id}>
+            <div className="embed-row">
+              <StatusBadge status={r.status} />
+              <div className="embed-row-main">
+                <a href={`#/explore/job/${r.id}`}>
+                  <strong>{versionName(r)}</strong>
+                </a>
+                <div className="muted small">
+                  {[
+                    r.images != null || r.made ? `임베딩 ${madeText(r)}` : "",
+                    r.missing ? `못 읽은 이미지 ${n(r.missing)}장` : "",
+                    r.text ? "글로 찾는 모델" : "",
+                    r.vision ? "이미지로 찾는 모델" : "",
+                    r.node_name ? `${r.node_name} · ${r.gpus ? "GPU" : "CPU"}` : "",
+                    r.duration_s != null && r.status !== "queued" ? duration(r.duration_s) : "",
+                    VIA_LABEL[r.via] ?? r.via,
+                    r.by,
+                    timeAgo(r.created_at),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </div>
-              )}
-              {r.status === "queued" && r.wait_reason && <div className="muted small">{r.wait_reason}</div>}
-              {r.error && <div className="bad-text small">{r.error}</div>}
+                {r.sent && (
+                  <div className={`small ${r.sent.status === "failed" ? "bad-text" : "muted"}`}>
+                    이미지를 {r.sent.node_name || "그 서버"}에 먼저 보냄: {STATUS_LABEL[r.sent.status] ?? r.sent.status}
+                    {r.sent.duration_s != null ? ` · ${duration(r.sent.duration_s)}` : ""}
+                    {r.sent.error ? ` · ${r.sent.error}` : ""}
+                  </div>
+                )}
+                {r.status === "queued" && r.wait_reason && <div className="muted small">{r.wait_reason}</div>}
+                {r.error && <div className="bad-text small">{r.error}</div>}
+              </div>
+              <div className="embed-row-actions">
+                <button type="button" className="link small" onClick={() => setLog(log === r.id ? null : r.id)} aria-expanded={log === r.id}>
+                  {log === r.id ? "로그 닫기" : "로그"}
+                </button>
+                <a className="small" href={`#/explore/job/${r.id}`}>
+                  기록
+                </a>
+              </div>
             </div>
-            <div className="embed-row-actions">
-              <button type="button" className="link small" onClick={() => setLog(log === r.id ? null : r.id)} aria-expanded={log === r.id}>
-                {log === r.id ? "로그 닫기" : "로그"}
-              </button>
-              <a className="small" href={`#/explore/job/${r.id}`}>
-                기록
-              </a>
-            </div>
-          </div>
-          {log === r.id && (
-            <div className="check-history-log">
-              <LogTail jobId={r.id} live={GOING.includes(r.status)} open />
-            </div>
-          )}
-        </li>
-      ))}
-    </ul>
+            {log === r.id && (
+              <div className="check-history-log">
+                <LogTail jobId={r.id} live={GOING.includes(r.status)} open />
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      {rows.length > FEW_JOBS && (
+        <button type="button" className="link small" onClick={() => setEvery(!every)}>
+          {every ? "줄여 보기" : `이전 기록 ${rows.length - shown.length}개 더 보기`}
+        </button>
+      )}
+    </>
   );
   const going = rows.filter((r) => GOING.includes(r.status)).length;
   if (fold)
@@ -771,50 +786,118 @@ function EmbedJobPage({ jobId }: { jobId: string }) {
 
 // ---- a project: finding its images -------------------------------------------------------
 
-/** 버전별 임베딩: each version's vectors; 임베딩 만들기 opens 새 임베딩 on that version. */
+const FEW_JOBS = 5; // of the records of jobs, likewise
+const FEW_DATASETS = 8; // shown at once; the rest a click away
+
+/** Rows of versions by dataset, each dataset's newest first (as the Hub gives them). */
+function byDataset(rows: VersionRow[]): { id: string; name: string; rows: VersionRow[] }[] {
+  const found = new Map<string, { id: string; name: string; rows: VersionRow[] }>();
+  for (const r of rows) {
+    const id = r.dataset_id ?? r.release.dataset;
+    const has = found.get(id);
+    if (has) has.rows.push(r);
+    else found.set(id, { id, name: r.release.dataset, rows: [r] });
+  }
+  return [...found.values()];
+}
+
+/** 데이터셋별 임베딩: a line for each dataset, its newest version's vectors; older versions open under it. Those with
+ * images still to embed come first. 임베딩 만들기 opens 새 임베딩 on that version. */
 function VersionEmbeddings({ projectId, nudge, onStart }: { projectId: string; nudge: unknown; onStart: (releaseId: string) => void }) {
   const [rows, setRows] = useState<VersionRow[] | null>(null);
   const load = () => void api<VersionRow[]>(`/projects/${projectId}/explore/versions`).then(setRows).catch(() => setRows([]));
   useEffect(load, [projectId, nudge]); // eslint-disable-line react-hooks/exhaustive-deps
-  const going = rows?.some((r) => r.going) ?? false;
+  const going = rows?.filter((r) => r.going).length ?? 0;
   useEffect(() => {
     if (!going) return;
     const timer = window.setInterval(load, 10000);
     return () => window.clearInterval(timer);
-  }, [going]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!rows) return null;
+  }, [going > 0]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [opened, setOpened] = useState<Set<string>>(new Set()); // datasets whose older versions are shown
+  const [every, setEvery] = useState(false);
+  if (!rows || rows.length === 0) return null;
+  const datasets = byDataset(rows);
+  const rank = (d: { rows: VersionRow[] }) => (d.rows.some((r) => r.going) ? 0 : d.rows[0].todo > 0 ? 1 : 2);
+  const sorted = [...datasets].sort((a, b) => rank(a) - rank(b));
+  const left = datasets.filter((d) => d.rows[0].todo > 0).length;
+  const shown = every ? sorted : sorted.slice(0, FEW_DATASETS);
+  const line = (r: VersionRow, name: React.ReactNode) => (
+    <div className="explore-version-row">
+      {name}
+      <a className="small nowrap ellipsis" href={`#/datasets/${r.release.id}`} title={`${r.release.dataset} ${r.release.version} 열기`}>
+        {r.release.version}
+      </a>
+      <Meter done={r.done} total={r.total} />
+      <span className="muted small nowrap num">
+        {n(r.done)} / {n(r.total)}장
+      </span>
+      {r.going ? (
+        <a className="tag" href={`#/explore/job/${r.going}`}>
+          만드는 중
+        </a>
+      ) : r.todo === 0 ? (
+        <span className="muted small nowrap">
+          <Icon name="check" size={12} /> 모두 있음
+        </span>
+      ) : (
+        <button type="button" className="ghost-btn" onClick={() => onStart(r.release.id)} title={`임베딩이 없는 ${n(r.todo)}장을 만듭니다`}>
+          임베딩 만들기
+        </button>
+      )}
+    </div>
+  );
   return (
-    <details className="card explore-versions" open={rows.some((r) => r.done === 0) || going}>
+    <details className="card explore-versions" open={going > 0 || undefined}>
       <summary>
-        버전별 임베딩 <span className="muted small">— 임베딩이 없는 이미지만 임베딩용 서버가 만듭니다</span>
+        데이터셋별 임베딩{" "}
+        <span className="muted small">
+          · 데이터셋 {datasets.length}개 중 {left === 0 ? "모두 있음" : `${n(datasets.length - left)}개 모두 있음 · ${n(left)}개는 만들 이미지가 있음`}
+        </span>{" "}
+        {going > 0 && <Badge kind="running">만드는 중 {going}</Badge>}
       </summary>
-      {rows.length === 0 && <p className="muted small">이 프로젝트에는 등록이 끝난 버전이 없습니다.</p>}
+      <p className="muted small">
+        줄마다 데이터셋의 최신 버전입니다. 같은 이미지는 한 번만 만들므로, 최신 버전의 것을 만들면 이전 버전의 같은 이미지도 함께 찾을 수 있습니다.
+      </p>
       <ul className="explore-version-list">
-        {rows.map((r) => (
-          <li key={r.release.id}>
-            <div className="explore-version-row">
-              <a href={`#/datasets/${r.release.id}`}>
-                {r.release.dataset} {r.release.version}
-              </a>
-              <Meter done={r.done} total={r.total} />
-              <span className="muted small nowrap">
-                임베딩 {n(r.done)}/{n(r.total)}장
-              </span>
-              {r.going ? (
-                <a className="tag" href={`#/explore/job/${r.going}`}>
-                  만드는 중
-                </a>
-              ) : r.todo === 0 ? (
-                <span className="muted small">모두 있음</span>
-              ) : (
-                <button type="button" className="ghost-btn" onClick={() => onStart(r.release.id)}>
-                  임베딩 만들기 ({n(r.todo)}장)
-                </button>
+        {shown.map((d) => {
+          const open = opened.has(d.id);
+          const older = d.rows.slice(1);
+          return (
+            <li key={d.id}>
+              {line(
+                d.rows[0],
+                <span className="explore-dataset">
+                  <strong className="ellipsis" title={d.name}>
+                    {d.name}
+                  </strong>
+                  {older.length > 0 && (
+                    <button
+                      type="button"
+                      className="link small nowrap"
+                      aria-expanded={open}
+                      onClick={() =>
+                        setOpened((was) => {
+                          const next = new Set(was);
+                          if (!next.delete(d.id)) next.add(d.id);
+                          return next;
+                        })
+                      }
+                    >
+                      {open ? "이전 버전 닫기" : `이전 버전 ${older.length}개`}
+                    </button>
+                  )}
+                </span>,
               )}
-            </div>
-          </li>
-        ))}
+              {open && older.map((r) => <div key={r.release.id} className="explore-older">{line(r, <span />)}</div>)}
+            </li>
+          );
+        })}
       </ul>
+      {sorted.length > FEW_DATASETS && (
+        <button type="button" className="link small" onClick={() => setEvery(!every)}>
+          {every ? "줄여 보기" : `데이터셋 ${sorted.length - FEW_DATASETS}개 더 보기`}
+        </button>
+      )}
     </details>
   );
 }
@@ -943,9 +1026,9 @@ function ExploreProject({ projectId, like = 0 }: { projectId: string; like?: num
     window.addEventListener("paste", pasted);
     return () => window.removeEventListener("paste", pasted);
   }); // the newest putImage (it reads the newest status)
-  const versions = tree.flatMap((d) =>
-    d.releases.filter((r) => r.status === "ready" && !r.deleted_at).map((r) => ({ id: r.id, label: `${d.name} ${r.version}` })),
-  );
+  const versions = tree
+    .map((d) => ({ id: d.id, name: d.name, versions: d.releases.filter((r) => r.status === "ready" && !r.deleted_at) }))
+    .filter((d) => d.versions.length > 0);
 
   return (
     <>
@@ -968,7 +1051,7 @@ function ExploreProject({ projectId, like = 0 }: { projectId: string; like?: num
         </div>
       </div>
 
-      {status && (
+      {status && (status.embedded > 0 || status.text.problem || status.image?.problem) && (
         <div className="card explore-status">
           <span>
             이미지 <strong>{n(status.images)}</strong>장 중 <strong>{n(status.embedded)}</strong>장을 찾을 수 있습니다
@@ -995,7 +1078,7 @@ function ExploreProject({ projectId, like = 0 }: { projectId: string; like?: num
       {status && status.embedded === 0 && (
         <div className="card empty-state">
           <Icon name="images" size={26} />
-          <strong>아직 찾을 수 있는 이미지가 없습니다</strong>
+          <strong>아직 찾을 수 있는 이미지가 없습니다 (이미지 {n(status.images)}장)</strong>
           <p className="muted">
             &quot;새 임베딩&quot;으로 데이터셋 버전의 임베딩을 만들거나, 새 학습에서 &quot;학습하면서 이미지 임베딩도 만들기&quot;를 켜고 학습하세요(만드는
             서버에 역할 &quot;임베딩용&quot;이 있어야 함).
@@ -1061,10 +1144,14 @@ function ExploreProject({ projectId, like = 0 }: { projectId: string; like?: num
             )}
             <select value={release} onChange={(e) => setRelease(e.target.value)} aria-label="찾을 버전">
               <option value="">프로젝트의 모든 버전</option>
-              {versions.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.label}
-                </option>
+              {versions.map((d) => (
+                <optgroup key={d.id} label={d.name}>
+                  {d.versions.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {d.name} {v.version}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
             </select>
             <label

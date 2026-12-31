@@ -35,9 +35,10 @@ from sqlalchemy.orm import Session, aliased
 
 from badamoa.core import tasks as task_names
 
-from . import checks
+from . import checks, memo
 from .catalog_models import BoxFit, BoxFitImage, BoxFitLook, ItemPrediction, LabelSpace, QaDismissal, Release, ReleaseItem
 from .db import insert_new, iso, utcnow, write_lock
+from .models import Job
 from .module_models import ModuleDescription, ModuleRun, ModuleRunItem
 from .services import ServiceError
 from .train_models import ModelJob, ModelVersion
@@ -722,11 +723,31 @@ def kept(db: Session, release: Release, op_id: str) -> int | None:
     datasets wait for nothing."""
     if not offered(db, release):
         return None
-    asked = ask(db, release, op_id)
-    left = db.scalar(text(f"SELECT COUNT(*) FROM (SELECT 1 {_TODO} LIMIT {FEW + 1})"), _todo(asked)) or 0
-    if left > FEW or ready(db, asked):
-        return None
-    return counts(db, asked)["images"]
+
+    def work() -> int | None:
+        asked = ask(db, release, op_id)
+        left = db.scalar(text(f"SELECT COUNT(*) FROM (SELECT 1 {_TODO} LIMIT {FEW + 1})"), _todo(asked)) or 0
+        if left > FEW or ready(db, asked):
+            return None
+        return counts(db, asked)["images"]
+
+    stamp = (checks.labels_stamp(db, release), _opinions_stamp(db, release))
+    return memo.kept(("fit", release.id, op_id), stamp, work)
+
+
+def _opinions_stamp(db: Session, release: Release) -> tuple[Any, ...]:
+    """What the opinions there are on a version's images change with (``memo``): which there are, and of those that can
+    still grow (no job that ended made them) how many images each has."""
+    runs = db.execute(select(ModuleRun.id, ModuleRun.job_id).where(ModuleRun.dataset_id == release.dataset_id)).all()
+    found = [(op.id, op.job_id, ItemPrediction.op_id) for op in checks.prediction_runs(db, release)]
+    found += [(run, job, ModuleRunItem.run_id) for run, job in runs]
+    jobs = [job for _, job, _ in found if job]
+    done = select(Job.id, Job.finished_at).where(Job.id.in_(jobs), Job.finished_at.is_not(None))
+    ended = {i: at for i, at in db.execute(done)}
+    says = ModuleDescription  # the models of a labeler
+    told = db.execute(select(says.module, says.node_id, says.blob, says.job_id).order_by(says.module, says.node_id)).all()
+    count = lambda column, i: db.scalar(select(func.count()).where(column == i))  # noqa: E731
+    return (*map(tuple, told), *((i, ended.get(job) or count(column, i)) for i, job, column in found))
 
 
 def _told(one: Opinion) -> dict[str, Any]:
