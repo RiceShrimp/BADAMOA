@@ -39,7 +39,7 @@ import { type Trust, TrustTag } from "./TrustTag";
 import { FIT, FitBar, FitCard, FitSettings, useFit } from "./FitCheck";
 import { ConfirmDraft } from "./DraftBar";
 import { RUN_CHECKS, RUN_ORDER, type RunBasis } from "./RunFound";
-import type { RunCheck } from "./runFound";
+import type { RunCheck } from "./runFindings";
 import { Badge, Icon, Modal, STATUS_LABEL, Stat, duration, timeAgo, usePolling } from "./ui";
 
 /** One label check (rules on the labels) as the Hub counts it. */

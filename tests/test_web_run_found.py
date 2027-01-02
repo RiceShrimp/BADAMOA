@@ -1,5 +1,5 @@
-"""검수 in the image view: a run's findings answered one by one or together (``web/src/runFound.ts``), and labels that take
-a model's box (``modelBox.ts``), run by node itself."""
+"""검수 in the image view: a run's findings answered one by one or together (``web/src/runFindings.ts``), and labels that
+take a model's box (``modelBox.ts``), run by node itself."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ const after = (x, answer) => {
 
 def test_every_answer_is_a_change_of_the_labels_or_a_word(node):  # noqa: F811
     said = node(
-        "runFound.ts",
+        "runFindings.ts",
         NOW
         + """
         return {
@@ -83,7 +83,7 @@ def test_every_answer_is_a_change_of_the_labels_or_a_word(node):  # noqa: F811
 
 def test_all_at_once_and_what_lies_under_the_pointer(node):  # noqa: F811
     said = node(
-        "runFound.ts",
+        "runFindings.ts",
         NOW
         + """
         const list = Object.values(all), keys = (x) => x.map((y) => y.key);

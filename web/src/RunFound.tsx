@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { LabelClass } from "./catalogTypes";
-import { type Answer, type RunCheck, type RunFinding, doubt } from "./runFound";
+import { type Answer, type RunCheck, type RunFinding, doubt } from "./runFindings";
 import { Icon } from "./ui";
 import "./runFound.css";
 

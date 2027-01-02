@@ -5,7 +5,7 @@ import { followLabels } from "./foundLabels";
 import { isPlace, toPlace, together } from "./Hidden";
 import type { Offer } from "./modelBox";
 import { type FoundRow, RUN_ORDER, type RunBasis } from "./RunFound";
-import { type Answer, type Now, type RunFinding, answered, isOpen, labelAt, overlap, placeAt, together as inOneGo, under } from "./runFound";
+import { type Answer, type Now, type RunFinding, answered, isOpen, labelAt, overlap, placeAt, together as inOneGo, under } from "./runFindings";
 
 type Box = number[];
 type On = { at: [number, number]; near: [number, number] } | null;
