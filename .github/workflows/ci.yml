@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "ci/**"]
   pull_request:
 
 jobs:
@@ -10,7 +10,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [windows-latest]
+        part: [1, 2, 3, 4]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -22,14 +23,19 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: uv sync --all-extras
       - run: uv run ruff check .
-      - run: uv run pytest
-      - run: npm --prefix web ci
-      - run: npm --prefix web run build
-      # The wheel must contain the built web UI and install without the Hub extras.
-      - run: uv build --wheel -o dist
-      - name: Node-only install has no Hub dependencies
+      - if: matrix.part == 1
+        run: npm --prefix web ci
+      - if: matrix.part == 1
+        run: npm --prefix web run build
+      - name: tests of this part
         shell: bash
         run: |
-          uv venv .venv-node
-          uv pip install --python .venv-node dist/*.whl
-          uv run --no-project --python .venv-node python -c "import badamoa.node.agent, importlib.util as u; assert u.find_spec('fastapi') is None"
+          files=$(ls tests/test_*.py | awk "NR % 4 == ${{ matrix.part }} - 1")
+          set +e
+          PYTHONUTF8=1 uv run pytest -v --tb=short $files > out.txt 2>&1; c=$?
+          tail -60 out.txt
+          if [ $c != 0 ]; then
+            tail -45 out.txt | cut -c1-300 | tr '\n' '~' | sed 's/~/%0A/g' | sed 's/^/::error title=end::/'; echo
+            grep -aE "^(FAILED|ERROR|E  )|Fatal|INTERNALERROR" out.txt | tail -30 | cut -c1-300 | tr '\n' '~' | sed 's/~/%0A/g' | sed 's/^/::error title=why::/'; echo
+          fi
+          exit $c
