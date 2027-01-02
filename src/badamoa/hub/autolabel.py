@@ -191,9 +191,9 @@ def start(
     if why:
         raise ServiceError(400, f"이 모델로는 오토라벨을 돌릴 수 없습니다: {why}.")
     if not 0 < keep <= 1:
-        raise ServiceError(400, "최소 확신도는 0보다 크고 1 이하여야 합니다.")
+        raise ServiceError(400, "최소 신뢰도는 0보다 크고 1 이하여야 합니다.")
     if accept is not None and not keep <= accept <= 1:
-        raise ServiceError(400, "자동 승인 확신도는 최소 확신도와 1 사이여야 합니다.")
+        raise ServiceError(400, "자동 승인 신뢰도는 최소 신뢰도와 1 사이여야 합니다.")
     todo = _todo(db, found, release)
     if not todo:
         raise ServiceError(400, "이 묶음에는 라벨 안 한 이미지가 없습니다.")

@@ -327,7 +327,7 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
     offer && fitting.length > 0 && !server && "서버를 고르세요.",
     offer && !servers?.problem && fitting.length === 0 && "돌릴 수 있는 서버가 없습니다.",
     ...(server ? run.filter((m) => m.needs_gpu && gpus.length === 0).map((m) => `${m.name}은(는) GPU가 있어야 합니다.`) : []),
-    accepting && way === "model" && accept < keep && "자동 승인 확신도는 최소 확신도보다 높아야 합니다.",
+    accepting && way === "model" && accept < keep && "자동 승인 신뢰도는 최소 신뢰도보다 높아야 합니다.",
   ].filter((p): p is string => Boolean(p));
   const short = spaceShort(server, sendBytes);
   const tips =
@@ -571,7 +571,7 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
         <Step n={++n} title="설정" hint="바꾸지 않아도 됩니다">
           <div className="al-settings">
             <label>
-              최소 확신도
+              최소 신뢰도
               <input type="number" min={0.05} max={0.95} step={0.05} value={keep} onChange={(e) => setKeep(Number(e.target.value) || 0.25)} />
               <span className="muted small">이보다 낮은 예측은 버립니다</span>
             </label>
@@ -579,11 +579,11 @@ export function AutolabelNew({ isAdmin }: { isAdmin: boolean }) {
               <label className="check">
                 <input type="checkbox" checked={accepting} onChange={(e) => setAccepting(e.target.checked)} /> 자동 승인
               </label>
-              {accepting && <input type="number" min={keep} max={1} step={0.05} value={accept} aria-label="자동 승인 확신도" onChange={(e) => setAccept(Number(e.target.value) || 0.8)} />}
+              {accepting && <input type="number" min={keep} max={1} step={0.05} value={accept} aria-label="자동 승인 신뢰도" onChange={(e) => setAccept(Number(e.target.value) || 0.8)} />}
               <span className="muted small">
                 {accepting
-                  ? `예측이 모두 이 확신도 이상인 이미지는 바로 저장해 ${(set ? set.review : review) ? "확인으로" : "완료로"} 보냅니다`
-                  : "켜면 확신도가 높은 이미지는 사람이 보지 않고 바로 저장합니다"}
+                  ? `예측이 모두 이 신뢰도 이상인 이미지는 바로 저장해 ${(set ? set.review : review) ? "확인으로" : "완료로"} 보냅니다`
+                  : "켜면 신뢰도가 높은 이미지는 사람이 보지 않고 바로 저장합니다"}
               </span>
             </div>
             {dataset && (

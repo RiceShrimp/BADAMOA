@@ -235,7 +235,7 @@ def download(db: Session, settings: HubSettings, task: InferTask, kind: str, con
         return out
 
     if kind == "csv":
-        cells = ["화면", "시각(초)", "클래스", "확신도", "x", "y", "폭", "높이"]
+        cells = ["화면", "시각(초)", "클래스", "신뢰도", "x", "y", "폭", "높이"]
         yield "\ufeff" + ",".join(cells) + "\r\n"
         for row in every_row(settings, task):
             line = io.StringIO()

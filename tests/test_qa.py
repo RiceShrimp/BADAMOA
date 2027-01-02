@@ -427,12 +427,13 @@ def test_a_model_checks_counts_move_with_the_thresholds(hub, settings, tmp_path)
     fiftyone = hub.get(f"/api/releases/{v1}/qa").json()
     # FiftyOne's: no size cut for a label the model did not find (0.95.0)
     defaults = {"conf": 0.95, "reclass_conf": 0.95, "missed_iou": 0.01, "min_area": 0.0, "box_iou": 0.7, "box_inside": 1.0}
+    defaults |= {"class_iou": 0.95}
     defaults["box_conf"] = 0.5
     assert fiftyone["rule"] == {**defaults, "defaults": defaults}
     first = fiftyone["evaluations"][0]
     assert (first["extra"], first["reclass"], first["missed"]) == (0, 0, 0)
-    # beside the chosen threshold, the count at each level: the corner box (0.9) counts below 0.9, not from it
-    assert dict(map(tuple, first["levels"]["extra"])) == {0.5: 1, 0.7: 1, 0.8: 1, 0.9: 0, 0.95: 0, 0.99: 0}
+    # beside the chosen threshold, the count at each level: the corner box (0.9) counts up to 0.9
+    assert dict(map(tuple, first["levels"]["extra"])) == {0.5: 1, 0.7: 1, 0.8: 1, 0.9: 1, 0.95: 0, 0.99: 0}
     lower = hub.get(f"/api/releases/{v1}/qa", params={"conf": 0.8}).json()
     assert lower["rule"]["conf"] == 0.8 and lower["evaluations"][0]["extra"] == 1
     # each card its own threshold: another class's confidence and the IoU a label must be overlapped by
@@ -538,7 +539,7 @@ def test_boxes_that_are_off_are_listed_let_be_and_handed_out(hub, settings, tmp_
     marks = listed[1]["qa"]
     assert marks["boxes"] == [0] and marks["predicted"] == [[0, 0.62, 0.5, 0.3, 0.3]] and marks["scores"] == [0.8]
     assert (marks["covers"], marks["inside"]) == ([False], [0])
-    assert 0.4 < marks["ious"][0] < 0.5 and marks["note"].startswith("모델 0.80 겹침 0.4")
+    assert 0.4 < marks["ious"][0] < 0.5 and marks["note"].startswith("신뢰도 0.80 IoU 0.4")
     assert listed[0]["qa"]["inside"] == [1] and "모델 박스가 라벨 안" in listed[0]["qa"]["note"]
     assert listed[1]["check"]["shifted"] == 1
     # by class, and picked together with another check
@@ -647,16 +648,15 @@ def test_boxes_that_are_off_come_by_how_sure_the_model_is(hub, settings, tmp_pat
     assert strict["shifted"] == 2 and dict(map(tuple, strict["levels"]["shifted"]))[0.5] == 0
     two = hub.get(f"/api/releases/{v1}/items", params={"suspect": op_id, "mistake": "shifted", "q": "train_0004"}).json()
     marks = two["items"][0]["qa"]
-    assert marks["boxes"] == [1, 0] and marks["scores"] == [0.85, 0.62] and marks["note"].startswith("모델 0.85 겹침 0.5")
+    assert marks["boxes"] == [1, 0] and marks["scores"] == [0.85, 0.62] and marks["note"].startswith("신뢰도 0.85 IoU 0.5")
     body = {"release_id": v1, "name": "확실한 것", "filter": {"suspect": op_id, "mistake": "shifted", "box_conf": 0.8}}
     assert hub.post("/api/label-sets", json=body).json()["items"] == 2
 
     def before():  # as an evaluation of an older version left it
         with database.session() as db:
-            blank = {f"box_{which}_{sure}": None for which in ("near", "inside") for sure in (60, 70, 80, 90)}
-            db.execute(update(ItemPrediction).values(**blank))
+            db.execute(update(ItemPrediction).values(box_near_by=None, box_inside_by=None, class_by=None))
             curve = db.get(CheckCurve, op_id)
-            curve.data = {k: v for k, v in curve.data.items() if k != "by_conf"}
+            curve.data = {k: v for k, v in curve.data.items() if k != checks.MARK}
 
     before()
     assert listed() == order  # few images: filled in as they are listed
@@ -666,7 +666,7 @@ def test_boxes_that_are_off_come_by_how_sure_the_model_is(hub, settings, tmp_pat
     assert told() == (first, None) and listed() == order  # few images: at once
     before()
     monkeypatch.setattr(checks, "AT_ONCE", 1)
-    assert told()[1] == {"done": 0, "total": 6}
+    assert told()[1] == {"done": 0, "total": 5}  # the images with a box off
     with database.session() as db:
         assert checks.ready(db, db.get(Release, v1), wait=True) is None
     assert told() == (first, None) and listed() == order
@@ -1057,4 +1057,77 @@ def test_what_is_fixed_leaves_a_model_checks_list_by_itself(hub, settings, tmp_p
     assert hub.delete(f"/api/model-ops/{op_id}").status_code in (200, 204)
     with database.session() as db:
         assert db.scalar(select(func.count()).select_from(ItemRecheck)) == 0
+    database.engine.dispose()
+
+
+def test_every_setting_lists_what_judging_each_image_finds(hub, settings, tmp_path):  # noqa: F811
+    """The stored values answer any setting, by the hundredth: what SQL lists is what looking at each image finds."""
+    import json
+    import random
+
+    from sqlalchemy import select
+
+    from badamoa.hub import checks
+    from badamoa.hub.catalog_models import Item, ItemPrediction, ReleaseItem
+    from badamoa.hub.db import Database
+    from badamoa.hub.train_models import ModelJob, ModelVersion
+
+    chance = random.Random(7)
+    root = make_yolo(tmp_path / "ds", train=40)
+    drawn = {}
+    for n in range(40):
+        labels, said = [], []
+        for at in (0.2, 0.5, 0.8):
+            size = chance.choice((0.1, 0.2))
+            labels.append([chance.randrange(2), at, 0.5, size, size])
+            off = chance.choice((0.0, 0.01, 0.02, 0.05)) * size * 5
+            wide = size * chance.choice((1, 1, 1.05, 0.5))
+            said.append(([chance.randrange(2), at + off, 0.5, wide, size], round(chance.uniform(0.3, 1), 4)))
+        text = "\n".join(" ".join(map(str, b)) for b in labels)
+        (root / "labels" / "train" / f"train_{n:04d}.txt").write_text(text + "\n", encoding="utf-8")
+        drawn[f"train_{n:04d}.jpg"] = said
+    project = hub.post("/api/projects", json={"name": "모든 기준"}).json()
+    v1 = _import(hub, project["id"], root, "v1")
+    database = Database(settings.database_url)
+    with database.session() as db:
+        of_version = select(Item).join(ReleaseItem, ReleaseItem.item_id == Item.id).where(ReleaseItem.release_id == v1)
+        shas = {i.file_name: i.sha256 for i in db.scalars(of_version)}
+        model = ModelVersion(project_id=project["id"], name="m", version=1, blob="0" * 64, trainer="yolo", task="detect")
+        db.add(model)
+        db.flush()
+        op = ModelJob(model_id=model.id, kind="eval", release_id=v1, params={"split": "train"})
+        db.add(op)
+        db.flush()
+        images = [
+            {"image": shas[name], "labels": [b for b, _ in said], "scores": [s for _, s in said]}
+            for name, said in drawn.items()
+        ]
+        assert checks.ingest(db, op, json.dumps({"images": images}).encode()) == 40
+        db.commit()
+        rows = db.scalars(select(ItemPrediction).where(ItemPrediction.op_id == op.id)).all()
+        ids = [row.item_id for row in rows]
+        truths, sizes = checks._truths(db, v1, ids), checks._sizes(db, ids)
+        seen = set()
+        for _ in range(150):
+            asked = {
+                "conf": chance.randint(25, 99) / 100, "reclass_conf": chance.randint(25, 99) / 100,
+                "class_iou": chance.randint(50, 99) / 100, "box_iou": chance.randint(10, 95) / 100,
+                "box_conf": chance.randint(50, 99) / 100, "box_inside": chance.random() < 0.5,
+            }  # fmt: skip
+            counting = checks.rule(**asked)
+            assert all(counting[k] == v for k, v in asked.items() if k != "box_inside")
+            each = {
+                r.item_id: checks.judge(r.labels, r.scores, truths[r.item_id], counting, None, None, sizes[r.item_id])
+                for r in rows
+            }
+            for kind in ("extra", "reclass", "shifted"):
+                listed = set(db.scalars(checks.found_on(v1, op.id, checks.over(kind, counting))))
+                assert listed == {i for i, found in each.items() if found[kind]}, (kind, asked)
+                seen.add((kind, bool(listed)))
+            inside = set(db.scalars(checks.found_on(v1, op.id, checks.only_inside({**counting, "box_inside": 1.0}))))
+            wide = checks.rule(**{**asked, "box_inside": True})
+            for r in rows:
+                found = checks.judge(r.labels, r.scores, truths[r.item_id], wide, None, None, sizes[r.item_id])["pairs"]
+                assert (r.item_id in inside) == bool(found and all(within for *_, within in found)), asked
+        assert {("reclass", True), ("shifted", True), ("shifted", False)} <= seen
     database.engine.dispose()

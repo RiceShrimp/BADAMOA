@@ -1170,7 +1170,7 @@ function ExploreProject({ projectId, like = 0 }: { projectId: string; like?: num
                 step={SCORE_RANGE[kind].step}
                 value={lowest}
                 onChange={(e) => setLowest(Number(e.target.value))}
-                aria-label="점수 임계값"
+                aria-label="점수 기준"
               />
               <span className="num">{lowest > 0 ? lowest.toFixed(SCORE_RANGE[kind].digits) : "끔"}</span>
             </label>

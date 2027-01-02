@@ -1973,7 +1973,7 @@ def list_items(
             order = [found_here.c.rank.desc(), ReleaseItem.item_id]
         elif mistake in checks.MISTAKES:  # at the thresholds asked for: the surest (or biggest) first
             query = query.where(checks.over(mistake, counting or checks.rule()))
-            order = [checks.order_of(mistake, counting).desc(), ReleaseItem.item_id]
+            order = [*checks.order_of(mistake, counting), ReleaseItem.item_id]
     picked = {int(c) for c in classes or []}
     of_class: dict[int, list[int]] = {}
     chosen = parse_picks(picks or [])

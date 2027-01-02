@@ -889,7 +889,7 @@ function describe(s: Draft, steps: Draft[], index: number, data: ComposeData): s
     case "embed":
       return `임베딩이 없는 이미지만${where || " · 이미지가 있는 임베딩용 서버에서"}`;
     case "autolabel":
-      return `${who} · 라벨 안 한 이미지${c.accept != null && c.accept !== "" ? ` · 확신도 ${c.accept} 이상 자동 승인` : ""}${where}`;
+      return `${who} · 라벨 안 한 이미지${c.accept != null && c.accept !== "" ? ` · 신뢰도 ${c.accept} 이상 자동 승인` : ""}${where}`;
     case "label": {
       if (setMaker(steps, index) === "autolabel") return "오토라벨 묶음을 사람이 끝낼 때까지 기다림";
       const parts = c.divide === "one" ? "한 사람에게 모두" : `일감 하나에 ${Number(c.part_size ?? 50)}장`;
@@ -1143,7 +1143,7 @@ function StepEditor({
         <>
           <p className="muted small">
             검수의 "모델로 검사하기"와 같습니다. 모델이 고른 부분의 이미지를 예측하고, 검수가 그것으로 라벨이 없는 물체 · 클래스가 다를 수 있는 라벨 ·
-            물체가 없을 수 있는 라벨을 찾습니다. 파이프라인은 멈추지 않고 다음 단계로 갑니다.
+            물체가 없거나 아닐 수 있는 라벨을 찾습니다. 파이프라인은 멈추지 않고 다음 단계로 갑니다.
           </p>
           <div className="form-row">
             {modelPick(!modelBefore)}
@@ -1258,7 +1258,7 @@ function StepEditor({
           {placeHint}
           <div className="form-row">
             <label>
-              최소 확신도
+              최소 신뢰도
               <input type="number" min={0.05} max={0.95} step={0.05} value={keep} onChange={(e) => set({ keep: Number(e.target.value) || 0.25 })} />
               <span className="muted small">이보다 낮은 예측은 버립니다</span>
             </label>
@@ -1275,7 +1275,7 @@ function StepEditor({
                 disabled={!accepting}
                 onChange={(e) => set({ accept: Number(e.target.value) || 0.8 })}
               />
-              <span className="muted small">예측이 모두 이 확신도 이상인 이미지는 바로 저장해 {c.review ? "확인으로" : "완료로"} 보냅니다</span>
+              <span className="muted small">예측이 모두 이 신뢰도 이상인 이미지는 바로 저장해 {c.review ? "확인으로" : "완료로"} 보냅니다</span>
             </label>
           </div>
         </>

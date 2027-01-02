@@ -1,3 +1,4 @@
+import { CheckPicture } from "./CheckPicture";
 import { useEffect, useRef, useState } from "react";
 import { TrustTag } from "./TrustTag";
 import { api } from "./api";
@@ -116,7 +117,6 @@ export function FitCard({ fit, active, waiting, going, onPick, onGear }: { fit: 
         <span className="check-title">{FIT.title}</span>
         <span className="muted small">{words}</span>
         <span className="check-meta">
-          <span className="tag model-tag">모델</span>
           {view && !waiting && <TrustTag {...trust(view)} />}
           {view?.sure?.map((s) =>
             s.images > 0 ? (
@@ -259,6 +259,7 @@ export function FitSettings({ fit, onClose }: { fit: Fit; onClose: () => void })
         )}
       </p>
       <h4 className="fit-head">기준</h4>
+      <CheckPicture check="fit" value={now.fit_off} />
       <Threshold label="변이 이만큼 넘게 어긋나면 셈" about="물체의 가로나 세로에 대한 비율입니다. 3픽셀까지는 봐줍니다" value={now.fit_off} min={0.04} max={0.3} step={0.01} shown={percent(now.fit_off)} onChange={(v) => setNow({ ...now, fit_off: v })} />
       {view.levels && (
         <table className="threshold-levels small">
@@ -278,7 +279,7 @@ export function FitSettings({ fit, onClose }: { fit: Fit; onClose: () => void })
         </table>
       )}
       <Threshold label="모델들이 이만큼 안에서 그리면 같은 박스" about="물체의 가로나 세로에 대한 비율입니다. 2픽셀까지는 봐줍니다" value={now.fit_same} min={0.01} max={0.1} step={0.01} shown={percent(now.fit_same)} onChange={(v) => setNow({ ...now, fit_same: v })} />
-      <Threshold label="모델이 확신한다고 보는 확신도" about="한 종류의 모델만 있을 때 씁니다" value={now.fit_conf} min={0.5} max={0.99} step={0.01} shown={`${now.fit_conf.toFixed(2)} 이상`} onChange={(v) => setNow({ ...now, fit_conf: v })} />
+      <Threshold label="모델 하나만 있을 때 이 신뢰도 이상만 셈" about="한 종류의 모델만 있을 때 씁니다" value={now.fit_conf} min={0.5} max={0.99} step={0.01} shown={`${now.fit_conf.toFixed(2)} 이상`} onChange={(v) => setNow({ ...now, fit_conf: v })} />
       {view.judging && (
         <p className="muted small num">
           맞춰 보는 중 {view.judging.done.toLocaleString()} / {view.judging.total.toLocaleString()}장

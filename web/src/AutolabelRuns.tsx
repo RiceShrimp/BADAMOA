@@ -195,7 +195,7 @@ export function RunsTable({ runs, onChanged }: { runs: AutolabelRun[] | null; on
                   </>
                 ) : (
                   <>
-                    확신도 {r.keep ?? "–"}
+                    신뢰도 {r.keep ?? "–"}
                     {r.accept != null && <div className="muted">자동 승인 {r.accept}</div>}
                   </>
                 )}
@@ -311,7 +311,7 @@ export function RunPage({ opId }: { opId: string }) {
             </button>
           )}
           {!going && run.set && run.model && !run.model.deleted && (
-            <a className="btn primary" href={`#/autolabel/new/again/${run.id}`} title="같은 모델과 확신도로 이 묶음의 라벨 안 한 이미지에 다시 돌립니다">
+            <a className="btn primary" href={`#/autolabel/new/again/${run.id}`} title="같은 모델과 신뢰도로 이 묶음의 라벨 안 한 이미지에 다시 돌립니다">
               <Icon name="refresh" size={14} /> 다시 돌리기
             </a>
           )}
@@ -327,7 +327,7 @@ export function RunPage({ opId }: { opId: string }) {
       {run.status === "queued" && run.wait_reason && <div className="notice">{run.wait_reason}</div>}
       <div className="stats five">
         <Stat icon="images" label="예측한 이미지" value={r ? n(r.images) : "–"} sub={`맡긴 이미지 ${n(run.items)}장`} />
-        <Stat icon="box" label="라벨" value={r ? n(r.labels) : "–"} sub={`확신도 ${run.keep ?? "–"} 이상만 남김`} />
+        <Stat icon="box" label="라벨" value={r ? n(r.labels) : "–"} sub={`신뢰도 ${run.keep ?? "–"} 이상만 남김`} />
         <Stat
           icon="check"
           label="자동 승인"
@@ -359,8 +359,8 @@ export function RunPage({ opId }: { opId: string }) {
             )}
           </Fact>
           <Fact label="라벨링 묶음">{run.set ? <a href={`#/labeling/${run.set.id}`}>{run.set.name}</a> : "지운 묶음"}</Fact>
-          <Fact label="최소 확신도">{run.keep ?? "–"}</Fact>
-          <Fact label="자동 승인 확신도">{run.accept ?? "안 함"}</Fact>
+          <Fact label="최소 신뢰도">{run.keep ?? "–"}</Fact>
+          <Fact label="자동 승인 신뢰도">{run.accept ?? "안 함"}</Fact>
           <Fact label="서버">
             {run.node_name ?? "–"} · {run.gpus ? `GPU${run.gpu_indices.length ? ` ${run.gpu_indices.join(", ")}` : ""}` : "CPU"}
           </Fact>

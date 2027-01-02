@@ -1413,12 +1413,12 @@ export function ItemViewer({
             const b = labels?.[shownAt(p.i)];
             return [
               ...(b && b.length >= 5 ? [{ key: p.key, box: b, tag: `${p.n} 라벨` }] : []),
-              { key: p.key, box: p.b, tag: `${p.n} 모델 ${Math.round(p.score * 100)}%`, model: true },
+              { key: p.key, box: p.b, tag: `${p.n} 모델 ${p.score.toFixed(2)}`, model: true },
             ];
           }),
         ...predicted
           .filter((p) => p.b.length >= 5 && !framesOff.has(p.key))
-          .map((p) => ({ key: p.key, box: p.b, tag: `${p.n} ${className(p.b[0])} ${Math.round(p.score * 100)}%` })),
+          .map((p) => ({ key: p.key, box: p.b, tag: `${p.n} ${className(p.b[0])} ${p.score.toFixed(2)}` })),
         ...(labels
           ? ls.flatMap((l) => {
               const b = labels[shownAt(l.i)];
@@ -1633,7 +1633,7 @@ export function ItemViewer({
         const color = colorOf(cls);
         const outline = task === "segment" ? b.slice(5) : [];
         const box = { x: (cx - bw / 2) * w, y: (cy - bh / 2) * h, width: bw * w, height: bh * h };
-        const tag = `${style.letter} ${className(cls)} ${Math.round((scores[i] ?? 0) * 100)}%`;
+        const tag = `${style.letter} ${className(cls)} ${(scores[i] ?? 0).toFixed(2)}`;
         // White dashes on a dark edge: they stand apart from the labels, which are solid lines in the class colour.
         return (
           <g key={i}>
@@ -1768,7 +1768,7 @@ export function ItemViewer({
   const beside = offers.get(hoverBox ?? pickedLabel ?? -1);
   const drawBeside = () =>
     beside && !hasIt(beside)
-      ? drawFrames([{ key: "beside", box: beside.box, tag: `모델${beside.score != null ? ` ${Math.round(beside.score * 100)}%` : ""}`, model: true }], null)
+      ? drawFrames([{ key: "beside", box: beside.box, tag: `모델${beside.score != null ? ` ${beside.score.toFixed(2)}` : ""}`, model: true }], null)
       : null;
 
   const shown = editRevision ? [editRevision] : [revision, compare].filter((r): r is Revision => r !== null);
@@ -1892,7 +1892,7 @@ export function ItemViewer({
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={() => toggleBox(pickedLabel)}
                       disabled={hasIt(offered) && !oldBox(offered)}
-                      title={`${offered.who}이(가) 이 물체에 그린 박스 · 겹침 ${offered.over.toFixed(2)}${offered.covers ? " · 옆 물체까지 덮습니다" : ""}`}
+                      title={`${offered.who}이(가) 이 물체에 그린 박스 · IoU ${offered.over.toFixed(2)}${offered.covers ? " · 옆 물체까지 덮습니다" : ""}`}
                     >
                       {boxWords(offered, oldBox(offered) !== null)} <kbd>M</kbd>
                     </button>
@@ -1916,7 +1916,7 @@ export function ItemViewer({
                             className="class-badge predicted"
                             style={{ color: colorOf(run.labels[0][0]), top: `${46 + k * 30}px` }}
                           >
-                            {style.letter} {className(run.labels[0][0])} {Math.round((run.scores?.[0] ?? 0) * 100)}%
+                            {style.letter} {className(run.labels[0][0])} {(run.scores?.[0] ?? 0).toFixed(2)}
                           </span>
                         ),
                     )}
@@ -2046,7 +2046,7 @@ export function ItemViewer({
                             if (editing) select(at);
                             else setFocusBox(focusBox === at ? null : at);
                           }}
-                          title={`라벨 ${sized(b)} · 모델 ${sized(p.b)} (${Math.round(p.score * 100)}%)${p.fit ? `\n${p.fit.who.join(" · ")}` : ` · 겹침 ${p.iou.toFixed(2)}`}`}
+                          title={`라벨 ${sized(b)} · 모델 ${sized(p.b)} (신뢰도 ${p.score.toFixed(2)})${p.fit ? `\n${p.fit.who.join(" · ")}` : ` · IoU ${p.iou.toFixed(2)}`}`}
                         >
                           <span className="qa-number">{p.n}</span>
                           <i className="class-dot" style={{ background: colorOf(b[0]) }} />
@@ -2055,7 +2055,7 @@ export function ItemViewer({
                             <FitTag found={p.fit} />
                           ) : (
                             <span className="muted small">
-                              모델 {Math.round(p.score * 100)}% · 겹침 {p.iou.toFixed(2)}
+                              신뢰도 {p.score.toFixed(2)} · IoU {p.iou.toFixed(2)}
                             </span>
                           )}
                           {item.edit.allowed && (
@@ -2110,7 +2110,7 @@ export function ItemViewer({
                         <span className="qa-number">{p.n}</span>
                         <i className="class-dot" style={{ background: colorOf(p.b[0]) }} />
                         <strong>{className(p.b[0])}</strong>
-                        <span className="muted small">{Math.round(p.score * 100)}%</span>
+                        <span className="muted small">{p.score.toFixed(2)}</span>
                         {p.b.length >= 5 && (
                           <span className="muted small qa-where">
                             {placeOf(p.b[1], p.b[2])} · {Math.round(p.b[3] * w)}×{Math.round(p.b[4] * h)}
@@ -2302,7 +2302,7 @@ export function ItemViewer({
           <section className="model-labels">
             <div className="notice small">
               지금 라벨은 <strong>모델이 그린 것</strong>입니다 ({revision.source.slice(6)}
-              {/ v\d+$/.test(revision.source) ? ", 오토라벨에서 확신도가 높아 바로 넣음" : ", 오토라벨로 넣음"}). 아직 사람이
+              {/ v\d+$/.test(revision.source) ? ", 오토라벨에서 신뢰도가 높아 바로 넣음" : ", 오토라벨로 넣음"}). 아직 사람이
               확인하지 않았습니다. 고치면 사람이 고친 라벨이 됩니다.
             </div>
           </section>
@@ -2647,7 +2647,7 @@ export function ItemViewer({
                 </div>
                 <label className="pred-score">
                   <span className="small">
-                    확신도 <strong>{Math.round(minScore * 100)}%</strong> 이상만
+                    신뢰도 <strong>{minScore.toFixed(2)}</strong> 이상만
                   </span>
                   <input
                     type="range"
@@ -2656,7 +2656,7 @@ export function ItemViewer({
                     step={0.01}
                     value={minScore}
                     onChange={(e) => pickScore(Number(e.target.value))}
-                    aria-label="예측 확신도 하한"
+                    aria-label="예측 신뢰도 하한"
                   />
                 </label>
                 {overlays.map(({ run, style }) => {
@@ -2669,7 +2669,7 @@ export function ItemViewer({
                       </div>
                       {run.kind === "eval" && (
                         <p className="muted small">
-                          평가한 버전의 라벨과 맞은 것 {run.found ?? 0} · 물체가 없을 수 있는 라벨 {run.missed ?? 0} · 라벨이 없는 물체{" "}
+                          평가한 버전의 라벨과 맞은 것 {run.found ?? 0} · 물체가 없거나 아닐 수 있는 라벨 {run.missed ?? 0} · 라벨이 없는 물체{" "}
                           {run.extra ?? 0} · 클래스 다름 {run.reclass ?? 0} · 박스 어긋남 {run.shifted ?? 0}
                         </p>
                       )}
@@ -2685,13 +2685,13 @@ export function ItemViewer({
                                 key={i}
                                 className="prediction-row"
                                 onMouseEnter={() =>
-                                  label.length >= 5 && setHoverMissing({ box: label, tag: `${className(label[0])} ${Math.round(score * 100)}%` })
+                                  label.length >= 5 && setHoverMissing({ box: label, tag: `${className(label[0])} ${score.toFixed(2)}` })
                                 }
                                 title="마우스를 올리면 이미지에서 이 예측의 자리를 노란 테두리로 보입니다"
                               >
                                 <i style={{ borderColor: colorOf(label[0]) }} />
                                 <span>
-                                  {className(label[0])} · {Math.round(score * 100)}%
+                                  {className(label[0])} · {score.toFixed(2)}
                                   {label.length >= 5 && (
                                     <span className="muted">
                                       {" "}
@@ -2712,7 +2712,7 @@ export function ItemViewer({
                           )}
                         </>
                       ) : (
-                        <p className="muted small">{off > 0 ? "그 밖의" : "이 확신도 이상의"} 예측은 모두 지금 라벨에 있습니다.</p>
+                        <p className="muted small">{off > 0 ? "그 밖의" : "이 신뢰도 이상의"} 예측은 모두 지금 라벨에 있습니다.</p>
                       )}
                     </div>
                   );
@@ -3066,7 +3066,7 @@ function LabelList({
                   </button>
                   <span className="muted ellipsis" title={offer.who}>
                     {offer.who}
-                    {!hasIt(offer) && ` · 겹침 ${offer.over.toFixed(2)}`}
+                    {!hasIt(offer) && ` · IoU ${offer.over.toFixed(2)}`}
                     {offer.covers && !hasIt(offer) && " · 옆 물체까지 덮음"}
                   </span>
                 </div>

@@ -188,7 +188,7 @@ function AutolabelBoard({ isAdmin }: { isAdmin: boolean }) {
       <div className="stats five">
         <Stat icon="bot" label="오토라벨" value={t?.runs ?? "–"} sub={t?.going ? `도는 중 ${t.going}` : "도는 것 없음"} />
         <Stat icon="images" label="예측한 이미지" value={n(t?.images)} sub={`라벨 ${n(t?.labels)}개`} />
-        <Stat icon="check" label="자동 승인" value={n(t?.accepted)} sub="확신도가 높아 바로 저장한 이미지" />
+        <Stat icon="check" label="자동 승인" value={n(t?.accepted)} sub="신뢰도가 높아 바로 저장한 이미지" />
         <Stat icon="edit" label="라벨링 기다림" value={n(t?.todo)} sub={`묶음 ${t?.sets_waiting ?? 0}개의 라벨 안 한 이미지`} />
         <Stat icon="x" label="실패" value={t?.failed ?? "–"} sub="기록에서 로그를 봅니다" />
       </div>

@@ -1017,7 +1017,7 @@ function Side({
   });
   const csv = () => {
     const cell = (v: unknown) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v ?? ""));
-    const lines = [classify ? "파일,모델,순위,클래스,확률" : "파일,모델,클래스,확신도,x,y,폭,높이,이미지 폭,이미지 높이"];
+    const lines = [classify ? "파일,모델,순위,클래스,신뢰도" : "파일,모델,클래스,신뢰도,x,y,폭,높이,이미지 폭,이미지 높이"];
     for (const i of inputs.filter((i) => i.kind === "image")) {
       for (const m of models) {
         rowsOf(m, i, answers(m, i)?.result, shown).forEach((r, n) => {
@@ -1050,7 +1050,7 @@ function Side({
         <>
           <label className="infer-conf">
             <span>
-              확신도 <b>{Math.round(shown.conf * 100)}% 이상</b>
+              신뢰도 <b>{shown.conf.toFixed(2)} 이상</b>
             </span>
             <input type="range" min={5} max={95} value={Math.round(shown.conf * 100)} onChange={(e) => onShown({ conf: Number(e.target.value) / 100 })} />
           </label>
@@ -1130,10 +1130,10 @@ function Side({
           <button className="small" aria-pressed={json} onClick={() => setJson(!json)} disabled={!finished}>
             JSON
           </button>
-          <button className="small" onClick={picture} disabled={!finished || classify} title="지금 화면의 확신도와 클래스대로 그립니다">
+          <button className="small" onClick={picture} disabled={!finished || classify} title="지금 화면의 신뢰도와 클래스대로 그립니다">
             그림 받기
           </button>
-          <button className="small" onClick={csv} disabled={!finished} title={inputs.length > 1 ? "넣은 이미지 모두, 지금 화면의 확신도와 클래스대로" : "지금 화면의 확신도와 클래스대로"}>
+          <button className="small" onClick={csv} disabled={!finished} title={inputs.length > 1 ? "넣은 이미지 모두, 지금 화면의 신뢰도와 클래스대로" : "지금 화면의 신뢰도와 클래스대로"}>
             CSV 받기
           </button>
         </div>
@@ -1208,15 +1208,15 @@ function TakeVideo({
     <div className="infer-take-video">
       {several && <b className="small">{title(model)}</b>}
       <div className="infer-take">
-        <button className="small" onClick={() => take("json")} title="시각마다 찾은 것, 지금 화면의 확신도와 클래스대로">
+        <button className="small" onClick={() => take("json")} title="시각마다 찾은 것, 지금 화면의 신뢰도와 클래스대로">
           JSON 받기
         </button>
-        <button className="small" onClick={() => take("csv")} title="시각마다 찾은 것, 지금 화면의 확신도와 클래스대로">
+        <button className="small" onClick={() => take("csv")} title="시각마다 찾은 것, 지금 화면의 신뢰도와 클래스대로">
           CSV 받기
         </button>
       </div>
       <div className="infer-take">
-        <button className="small" onClick={make} disabled={now?.state === "making"} title="지금 화면의 확신도, 클래스, 이름표대로 그린 영상을 서버에서 만듭니다">
+        <button className="small" onClick={make} disabled={now?.state === "making"} title="지금 화면의 신뢰도, 클래스, 이름표대로 그린 영상을 서버에서 만듭니다">
           {now?.state === "making" ? `그리는 중 ${Math.round(now.done * 100)}%` : "그린 영상 만들기"}
         </button>
         <select value={format} onChange={(e) => setFormat(e.target.value as "webm" | "mp4")} aria-label="영상 형식" title="webm은 브라우저와 VLC에서, mp4(MPEG-4)는 문서 프로그램과 플레이어에서 열립니다">

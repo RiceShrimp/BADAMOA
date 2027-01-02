@@ -20,7 +20,7 @@ const HEADS: Record<string, string> = {
   found: "맞음",
   missed: "놓침",
   extra: "잘못 찾음",
-  confidence: "확신도",
+  confidence: "신뢰도",
   correct: "맞음",
 };
 const headsOf = (columns: string[]) => (columns.includes("truth") && columns.includes("predicted") ? columns.map((c) => HEADS[c] ?? c) : columns);
@@ -455,7 +455,7 @@ function TableView({
               정답 함께 보기 <span className="muted">(점선)</span>
             </label>
             <label className="inline">
-              확신도 ≥ {minScore.toFixed(2)}
+              신뢰도 ≥ {minScore.toFixed(2)}
               <input
                 type="range"
                 min={0}
@@ -463,7 +463,7 @@ function TableView({
                 step={0.01}
                 value={minScore}
                 onChange={(e) => onView({ minScore: Number(e.target.value) })}
-                aria-label="예측 확신도 하한"
+                aria-label="예측 신뢰도 하한"
               />
             </label>
           </>

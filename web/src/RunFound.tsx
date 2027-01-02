@@ -18,7 +18,7 @@ export const RUN_CHECKS: Record<RunCheck, { title: string; short: string; hint: 
   unsure: { title: "애매한 박스", short: "애매", hint: "확신이 낮아 라벨로 넣지 않은 박스와 이름을 정하지 못한 라벨" },
   extra: { title: "라벨이 없는 물체", short: "라벨 없는 물체", hint: "오토라벨이 찾았는데 라벨이 없는 곳" },
   reclass: { title: "클래스가 다를 수 있는 라벨", short: "클래스 다름", hint: "오토라벨은 다른 클래스로 봄" },
-  missed: { title: "물체가 없을 수 있는 라벨", short: "못 찾은 라벨", hint: "라벨은 있는데 오토라벨은 그 자리에서 물체를 찾지 못함" },
+  missed: { title: "물체가 없거나 아닐 수 있는 라벨", short: "못 찾은 라벨", hint: "라벨은 있는데 오토라벨은 그 자리에서 물체를 찾지 못함" },
   shifted: { title: "박스가 어긋난 라벨", short: "박스 어긋남", hint: "여러 모델이 똑같이 그린 박스와 크게 다름" },
   boxes: { title: "겹치거나 크기가 이상한 라벨", short: "박스 이상", hint: "같은 물체에 라벨 둘이거나 점처럼 작거나 화면을 덮음. 규칙 검사가 이미 센 것은 빼고 셈" },
 };
@@ -35,7 +35,7 @@ const percent = (v: number) => `${Math.round(v * 100)}%`;
 
 /** What was found, in a line. */
 function about({ f, hidden }: FoundRow): string {
-  const sure = f.p != null ? `확신 ${percent(f.p)}` : "";
+  const sure = f.p != null ? `신뢰도 ${f.p.toFixed(2)}` : "";
   switch (f.kind) {
     case "fresh":
       return sure;

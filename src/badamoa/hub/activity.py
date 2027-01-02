@@ -85,6 +85,8 @@ SENTENCES: dict[str, tuple[str, str]] = {
     "label.to_origins": ("고친 라벨을 원본에도 넣었습니다", "release"),
     "label.tidy": ("겹친 박스를 한 번에 정리했습니다", "release"),
     "label.tidy_undo": ("겹친 박스를 정리한 것을 되돌렸습니다", "release"),
+    "label.bulk": ("검사에 걸린 라벨을 한 번에 고쳤습니다", "release"),
+    "label.bulk_undo": ("한 번에 고친 라벨을 되돌렸습니다", "release"),
     "label.refit": ("라벨의 박스를 모델 박스로 한 번에 바꿨습니다", "release"),
     "label.refit_undo": ("모델 박스로 바꾼 것을 되돌렸습니다", "release"),
     "qa.let_be": ("검수에서 문제 없음으로 두었습니다", "release"),

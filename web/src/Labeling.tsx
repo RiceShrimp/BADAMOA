@@ -501,7 +501,7 @@ function AutolabelLine({ status, review }: { status: AutolabelStatus; review: bo
             · 예측한 이미지 {r.images.toLocaleString()}장 · 라벨 {r.labels.toLocaleString()}개
             {status.accept != null && ` · 자동 승인 ${r.accepted.toLocaleString()}장(${review ? "확인으로" : "완료로"})`}
             {r.empty > 0 && ` · 예측 없음 ${r.empty.toLocaleString()}장`}
-            <span className="muted"> — 라벨링할 때 이미지마다 모델이 그린 것에서 시작합니다 (확신도 {status.keep} 이상)</span>
+            <span className="muted"> — 라벨링할 때 이미지마다 모델이 그린 것에서 시작합니다 (신뢰도 {status.keep} 이상)</span>
           </>
         ) : status.status === "failed" ? (
           <> · {status.error || "실패"}</>

@@ -511,6 +511,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
             )  # fmt: skip
 
     @mcp.tool(title="원본에서 라벨 가져오기", annotations=WRITE)
+    @guarded
     def take_origin_labels(
         ctx: Context,
         release_id: str,
@@ -653,6 +654,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         box_iou: float | None = None,
         box_inside: bool = True,
         box_conf: float | None = None,
+        class_iou: float | None = None,
         fit_levels: str = "",
         fit_apart: bool = False,
         others: str = "",
@@ -668,9 +670,9 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         이미지는 빠지고, let_be=true면 그것만 나옵니다. hidden: yes면 가릴 곳(학습에서 회색으로 칠할 자리)이 있는 이미지만,
         no면 없는 이미지만. 이미지의 hidden이 그 자리입니다. versus: 다른 버전의 id — 그 버전과 다른 이미지만(changed:
         added · removed · moved · reclassed · hidden 라벨이 그렇게 바뀐 것, in 그 버전에 없는 이미지, split 나눔이 다른 것).
-        edited와 함께 쓰는 changed도 같습니다. mistake로 볼 때의 기준: conf(extra) · reclass_conf(reclass) ·
+        edited와 함께 쓰는 changed도 같습니다. mistake로 볼 때의 기준: conf(extra) · reclass_conf · class_iou(reclass) ·
         missed_iou(missed) · box_iou · box_conf(shifted), 안 주면 기본값. shifted는 모델이 확신한 것부터 나오고, qa에는 라벨
-        번호(boxes)마다 같은 물체의 예측 박스(predicted)와 겹친 정도(ious), 한쪽이 다른 쪽 안에 있는지(inside: 1 예측이
+        번호(boxes)마다 같은 물체의 예측 박스(predicted)와 IoU(ious), 한쪽이 다른 쪽 안에 있는지(inside: 1 예측이
         라벨 안, 2 라벨이 예측 안)가
         있습니다. inside는 가려진 물체를 그리는 기준이 다른 것일 수 있고, box_inside=false면 빼고 봅니다.
         mistake=fit(모델 박스가 더 맞는 라벨)은 여러 모델이 같게 그린 박스와 변이 어긋난 라벨이고, 확실한 것부터 나옵니다.
@@ -690,6 +692,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
                 counting=checks.rule(
                     conf, None, reclass_conf, missed_iou, box_iou, box_inside,
                     fit_levels=fit_levels, fit_apart=fit_apart, others=others, box_conf=box_conf,
+                    class_iou=class_iou,
                 ),
                 least=findings.floors(least), only_run=only_run,
             )
@@ -705,19 +708,22 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         box_iou: float | None = None,
         box_inside: bool = True,
         box_conf: float | None = None,
+        class_iou: float | None = None,
         basis: str = "",
         least: str = "",
         only_run: bool = False,
     ) -> dict[str, Any]:
         """릴리스의 라벨 검사 결과: 규칙 검사(unlabelled 라벨 안 한 이미지, duplicate 같은 물체에 박스 둘, class_overlap 한
         물체에 클래스 둘, rare_class 드문 클래스, tiny 아주 작은 박스, huge 이미지를 거의 덮는 박스)마다 이미지 수, 그리고
-        평가한 모델마다 extra(라벨이 없는 물체) · missed(물체가 없을 수 있는 라벨) · reclass(클래스가 다를 수 있는 라벨) ·
-        shifted(박스가 어긋난 라벨: 라벨과 예측이 같은 물체인데 위치나 크기가 다름) 이미지 수. 이미지는 list_release_items의
-        check=<검사 id>, 또는 suspect=<평가 id> + mistake=extra|missed|reclass|shifted로 봅니다. "문제 없음"으로 둔 이미지는
-        세지 않고 따로 let_be(규칙) · extra_let_be 등(모델)으로 셉니다. 기준은 conf(extra) · reclass_conf · missed_iou ·
-        box_iou(shifted: 두 박스가 이보다 덜 겹침) · box_conf(shifted: 모델이 제 박스를 이 이상 확신함, 0.5 · 0.6 · 0.7 ·
-        0.8 · 0.9. 높을수록 라벨이 틀렸을 가능성이 큼. 값마다의 수는 box_confs)로 바꿉니다. 점수의 뜻은 모델마다
-        다릅니다: 평가마다 precision.best가 이 모델에 맞는 확신도 추천값
+        평가한 모델마다 extra(라벨이 없는 물체) · missed(물체가 없거나 아닐 수 있는 라벨) · reclass(클래스가 다를 수 있는
+        라벨) · shifted(박스가 어긋난 라벨: 라벨과 예측이 같은 물체인데 위치나 크기가 다름) 이미지 수. 이미지는
+        list_release_items의 check=<검사 id>, 또는 suspect=<평가 id> + mistake=extra|missed|reclass|shifted로 봅니다.
+        "문제 없음"으로 둔 이미지는
+        세지 않고 따로 let_be(규칙) · extra_let_be 등(모델)으로 셉니다. 기준은 conf(extra) · reclass_conf · class_iou
+        (reclass: 라벨과 예측의 IoU가 이 값 이상이어야 같은 물체로 봄, 값마다의 수는 class_ious) · missed_iou ·
+        box_iou(shifted: 두 박스의 IoU가 이 값 미만) · box_conf(shifted: 모델 신뢰도가 이 값 이상. 높을수록 라벨이
+        틀렸을 가능성이 큼. 값마다의 수는 box_confs)로 바꿉니다. 모두 0.01 단위입니다. 신뢰도의 뜻은 모델마다
+        다릅니다: 평가마다 precision.best가 이 모델에 맞는 신뢰도 추천값
         {conf, precision(그 값 이상인 예측이 라벨과 맞은 비율), recall(찾은 라벨의 비율)}이니 conf · reclass_conf에 쓰세요.
         라벨이 덜 달린 데이터에서는 precision이 실제보다 낮게 나옵니다(sparse=true면 그럴 가능성이 큼).
         fit(모델 박스가 더 맞는 라벨)은 가장 최근 평가를 기준으로, 다른 모델의 평가 · 오토라벨(opinions)과 같게 그린 박스에
@@ -732,7 +738,9 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         잠시 뒤에 부르세요. 작업 중이면 draft에 바뀐 이미지 수(edited)와 아무도 안 본 이미지 수(left)가 있습니다."""
         user_of(ctx)
         with hub.db.session() as db:
-            counting = checks.rule(conf, None, reclass_conf, missed_iou, box_iou, box_inside, box_conf=box_conf)
+            counting = checks.rule(
+                conf, None, reclass_conf, missed_iou, box_iou, box_inside, box_conf=box_conf, class_iou=class_iou
+            )
             release = catalog.get_release(db, release_id)
             checks.ready(db, release, wait=counting["box_conf"] > checks.BOX_CONF)
             found = qa.summary(db, release, counting, None, basis, findings.floors(least), only_run)
@@ -859,6 +867,47 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
                 return tidy.preview(db, hub.settings, release_id, filters, **of)
             return tidy.run(db, hub.settings, user, release_id, filters, skip=skip, via="mcp", **of)
 
+    @mcp.tool(title="검수: 걸린 것 한 번에 고치기", annotations=WRITE)
+    @guarded
+    def fix_found(
+        release_id: str,
+        suspect: str,
+        picks: list[str],
+        ctx: Context,
+        conf: float | None = None,
+        reclass_conf: float | None = None,
+        class_iou: float | None = None,
+        missed_iou: float | None = None,
+        box_iou: float | None = None,
+        box_conf: float | None = None,
+        by_hand: bool = False,
+        hide: bool = True,
+        skip: list[int] | None = None,
+        dry_run: bool = True,
+        undo: str = "",
+    ) -> dict[str, Any]:
+        """검사에 걸린 라벨을 한 번에 고쳐 데이터셋의 작업 중에 넣습니다. picks에 하나 또는 여럿을 줍니다: model:extra(라벨이
+        없는 물체 → 모델 박스를 라벨로 넣음) · model:missed(물체가 없거나 아닐 수 있는 라벨 → 지움) · model:reclass(→ 모델의
+        클래스로) · model:shifted(박스가 어긋난 라벨 → 모델 박스로) · model:fit(여러 모델이 같게 그린 박스로) ·
+        rule:duplicate(겹친 박스 중 큰 것만 남김) · rule:tiny(아주 작은 박스를 지움). suspect: 기준 평가 id. 기준은
+        get_label_checks와 같습니다. 모델이 틀린 것도 섞여 있으니 신뢰도를 높게 잡으세요. 특히 model:missed는 모델이 놓친
+        진짜 물체가 많습니다. model:missed와 rule:tiny로 없앤 자리는 가릴 곳으로 둡니다(hide=false면 그냥 지움).
+        사람이 고친 이미지는 두고(fixed), by_hand=true면 그것도 고칩니다. 문제 없음으로 둔 것도 둡니다. 기본은
+        dry_run=true: 고치지 않고 이미지 · 라벨 수(by: 검사별)와 덜 확실한 것부터의 예(samples)만 보여 줍니다. 사용자에게
+        보여 주고 허락을 받은 뒤 dry_run=false로 하세요. undo: 결과의 run을 주면 그때 고친 이미지를 전으로 되돌립니다."""
+        user = user_of(ctx)
+        with hub.db.session() as db:
+            if undo:
+                return tidy.undo(db, user, release_id, undo, via="mcp")
+            counting = checks.rule(
+                conf, None, reclass_conf, missed_iou, box_iou, box_conf=box_conf, class_iou=class_iou
+            )
+            filters = {"suspect": suspect, "picks": picks, "counting": counting}
+            if dry_run:
+                return tidy.preview(db, hub.settings, release_id, filters, kind="checks", by_hand=by_hand, hide=hide)
+            of = {"kind": "checks", "by_hand": by_hand, "hide": hide}
+            return tidy.run(db, hub.settings, user, release_id, filters, skip=skip, via="mcp", **of)
+
     @mcp.tool(title="검수 기록", annotations=READ_ONLY)
     @guarded
     def get_release_review(release_id: str, ctx: Context) -> dict[str, Any]:
@@ -924,8 +973,8 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         node_id: str = "",
     ) -> dict[str, Any]:
         """등록한 모델로 라벨링 묶음의 "아직 안 함" 이미지에 라벨을 먼저 그립니다(오토라벨). model_id를 비우면 쓸 수 있는
-        모델 목록(problem이 비어 있는 것이 쓸 수 있는 것)을 돌려줍니다. keep: 이보다 낮은 확신도의 예측은 버림(기본 0.25).
-        accept: 주면 예측이 모두 이 확신도 이상인 이미지는 바로 작업 중에 저장하고 확인(확인 없는 묶음은 완료)으로 보냅니다.
+        모델 목록(problem이 비어 있는 것이 쓸 수 있는 것)을 돌려줍니다. keep: 이보다 낮은 신뢰도의 예측은 버림(기본 0.25).
+        accept: 주면 예측이 모두 이 신뢰도 이상인 이미지는 바로 작업 중에 저장하고 확인(확인 없는 묶음은 완료)으로 보냅니다.
         나머지는 라벨링하는 사람이 그 이미지를 열 때 모델이 그린 것에서 시작합니다. 사람이 라벨링한 이미지는 건드리지
         않습니다. node_id: 돌릴 서버(servers.nodes 중 fits인 것, 비우면 이미지가 있는 서버). 이미지가 없는 서버면 묶음의
         아직 안 한 이미지를 먼저 받은 뒤 돕니다. 진행은 get_label_set의 autolabel(status · result)로 봅니다."""
@@ -949,7 +998,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
     @mcp.tool(title="이미지의 모델 예측", annotations=READ_ONLY)
     @guarded
     def get_release_item_predictions(release_id: str, item_id: int, check_id: str, ctx: Context) -> dict[str, Any]:
-        """평가(check_id)의 모델이 이 이미지에 예측한 라벨(릴리스의 라벨 형식, 확신도와 함께)과 평가할 때의 맞춤 · 놓침 ·
+        """평가(check_id)의 모델이 이 이미지에 예측한 라벨(릴리스의 라벨 형식, 신뢰도와 함께)과 평가할 때의 맞춤 · 놓침 ·
         더 찾음. 예측을 라벨로 넣으려면 fix_labels에 지금 라벨과 합쳐서 줍니다."""
         user_of(ctx)
         with hub.db.session() as db:
@@ -1394,7 +1443,7 @@ def build_mcp(hub: Hub) -> tuple[MCPServer, ASGIApp]:
         waiting에 이유가 나옵니다. 기다리지 않으려면 device="cpu".
         wait_seconds 안에 다 끝나지 않으면 finished가 false입니다. 받은 look_id를 넣어 다시 부르면 이어서 기다립니다.
         images: 이미지마다 predictions(class, confidence, box = [가운데 x, 가운데 y, 폭, 높이] 0~1 비율)와 정답 라벨 수
-        labels. 분류 모델은 top(클래스와 확률 다섯 개). confidence보다 낮은 것은 빼고 돌려줍니다(5%까지 찾아 둠).
+        labels. 분류 모델은 top(클래스와 신뢰도 다섯 개). confidence보다 낮은 것은 빼고 돌려줍니다(5%까지 찾아 둠).
         """
         user = user_of(ctx)
         with hub.db.session() as db:

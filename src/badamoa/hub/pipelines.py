@@ -564,11 +564,11 @@ def _clean_autolabel(db: Session, dataset: Dataset | None, config: dict[str, Any
     split = str(config.get("split") or "")
     if split not in ("", "train", "val", "test"):
         raise ServiceError(400, "오토라벨 split은 train, val, test 중 하나입니다(비우면 모두).")
-    out: dict[str, Any] = {"split": split, "keep": _number(config.get("keep", autolabel.KEEP), "최소 확신도", 0, 1)}
+    out: dict[str, Any] = {"split": split, "keep": _number(config.get("keep", autolabel.KEEP), "최소 신뢰도", 0, 1)}
     if config.get("accept") not in (None, ""):
-        out["accept"] = _number(config["accept"], "자동 승인 확신도", 0, 1)
+        out["accept"] = _number(config["accept"], "자동 승인 신뢰도", 0, 1)
         if out["accept"] < out["keep"]:
-            raise ServiceError(400, "자동 승인 확신도는 최소 확신도 이상입니다.")
+            raise ServiceError(400, "자동 승인 신뢰도는 최소 신뢰도 이상입니다.")
     _set_of(config, out)
     _gpus_of(config, out)
     _place_of(db, config, out, "autolabel", dataset)
@@ -2038,7 +2038,7 @@ def _summary(db: Session, project: Project | None, dataset: Dataset | None, step
         return "임베딩이 없는 이미지만" + (where or " · 이미지가 있는 임베딩용 서버에서")
     if kind == "autolabel":
         said = f"{who} · {SPLIT_LABEL.get(c.get('split', ''), c.get('split'))}의 라벨 안 한 이미지{where}"
-        return said + (f" · 확신도 {c['accept']} 이상 자동 승인" if c.get("accept") is not None else "")
+        return said + (f" · 신뢰도 {c['accept']} 이상 자동 승인" if c.get("accept") is not None else "")
     if kind == "label":
         parts = "한 사람에게 모두" if c.get("divide") == "one" else f"일감 하나에 {c.get('part_size', 50)}장"
         return f"{parts}{' · 확인하기' if c.get('review') else ''} · 사람이 끝낼 때까지 기다림"

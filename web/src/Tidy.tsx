@@ -7,8 +7,20 @@ import { Icon, Modal, timeAgo, usePolling } from "./ui";
  * left out; saved into the work in progress; put back as a whole.
  * - ``duplicate`` 한 번에 정리: of the boxes lying on one object one stays and the rest are deleted.
  * - ``fit`` 한 번에 바꾸기: labels take the box several models draw alike.
+ * - ``checks`` 한 번에 고치기: what the checks picked found, one or several, each put right in its way.
  */
-export type TidyKind = "duplicate" | "fit";
+export type TidyKind = "duplicate" | "fit" | "checks";
+/** What each check's findings become when they are put right at once (the Hub's ``tidy.ACTS``): the others need someone to
+ * say which is right. */
+export const BULK: Record<string, { act: string; careful?: string; takes?: boolean }> = {
+  "model:extra": { act: "모델 박스를 라벨로 넣기" },
+  "model:reclass": { act: "모델의 클래스로 바꾸기" },
+  "model:missed": { act: "라벨 빼기", careful: "모델이 놓친 진짜 물체가 많이 섞입니다. 아래 그림을 꼭 확인하세요", takes: true },
+  "model:shifted": { act: "모델 박스로 바꾸기", careful: "라벨이 맞고 모델이 틀린 것도 섞입니다" },
+  "model:fit": { act: "여러 모델이 같게 그린 박스로 바꾸기" },
+  "rule:duplicate": { act: "겹친 박스 중 큰 것만 남기기" },
+  "rule:tiny": { act: "라벨 빼기", careful: "멀리 있는 진짜 물체도 섞입니다", takes: true },
+};
 interface Sample {
   id: number;
   file_name: string;
@@ -20,6 +32,8 @@ interface Sample {
   pairs?: { gone: number[]; kept: number[]; overlap: number }[];
   off?: number; // the furthest a side of its labels is off
   swaps?: { label: number[]; box: number[]; level: number; off: number }[];
+  sure?: number; // the least sure of its changes
+  changes?: { check: string; gone: number[] | null; kept: number[] | null; sure: number }[];
 }
 interface Plan {
   limit?: number;
@@ -28,6 +42,7 @@ interface Plan {
   solved: number; // found in this version, put right in the work in progress already
   fixed: number; // ... of those: a person fixed them there, they are left alone
   samples: Sample[];
+  by?: Record<string, number>; // several checks: the labels each is on
   why: string;
 }
 export interface TidyRun {
@@ -46,7 +61,8 @@ const percent = (v: number) => `${Math.floor(v * 1000) / 10}%`;
 
 /** What becomes of a sample's labels: the box each has now (gone) and the one there will be (kept), the least certain
  * first. */
-function becomes(s: Sample): { gone: number[]; kept: number[] }[] {
+function becomes(s: Sample): { gone: number[] | null; kept: number[] | null }[] {
+  if (s.changes) return s.changes;
   if (s.swaps) return s.swaps.map((x) => ({ gone: x.label, kept: x.box }));
   return [...(s.pairs ?? [])].sort((a, b) => a.overlap - b.overlap);
 }
@@ -55,7 +71,7 @@ function becomes(s: Sample): { gone: number[]; kept: number[] }[] {
 function Before({ sample }: { sample: Sample }) {
   const { width: w, height: h } = sample;
   const pairs = becomes(sample);
-  const all = [pairs[0].gone, pairs[0].kept];
+  const all = [pairs[0].gone, pairs[0].kept].filter((b): b is number[] => b !== null);
   const x1 = Math.min(...all.map((b) => (b[1] - b[3] / 2) * w));
   const y1 = Math.min(...all.map((b) => (b[2] - b[4] / 2) * h));
   const x2 = Math.max(...all.map((b) => (b[1] + b[3] / 2) * w));
@@ -80,14 +96,16 @@ function Before({ sample }: { sample: Sample }) {
     <svg className="tidy-shot" viewBox={view.join(" ")} preserveAspectRatio="xMidYMid slice" aria-hidden="true">
       {sample.thumb_url && <image href={sample.thumb_url} width={w} height={h} preserveAspectRatio="none" />}
       {sample.image_url && <image href={sample.image_url} width={w} height={h} preserveAspectRatio="none" />}
-      {pairs.map((p, i) => box(p.kept, `k${i}`, "kept"))}
-      {pairs.map((p, i) => box(p.gone, `g${i}`, "gone"))}
+      {pairs.map((p, i) => p.kept && box(p.kept, `k${i}`, "kept"))}
+      {pairs.map((p, i) => p.gone && box(p.gone, `g${i}`, "gone"))}
     </svg>
   );
 }
 
 export function TidyDialog({
   kind,
+  picks = [],
+  names = {},
   releaseId,
   query,
   inDraft,
@@ -95,6 +113,8 @@ export function TidyDialog({
   onDone,
 }: {
   kind: TidyKind;
+  picks?: string[]; // ``checks``: those that can be put right at once
+  names?: Record<string, string>; // … and what they are called
   releaseId: string;
   query: string; // the list's conditions
   inDraft: boolean;
@@ -105,7 +125,12 @@ export function TidyDialog({
   const [keep, setKeep] = useState<Keep>("large");
   const [level, setLevel] = useState<"3" | "32">("3"); // 확실 only, or 유력 as well
   const [apart, setApart] = useState(false); // also what the check sets apart
-  const how = fit ? { level, apart } : { keep };
+  const many = kind === "checks";
+  // ``checks``: these of them. Those that take labels away are not on by themselves beside others
+  const [only, setOnly] = useState<string[]>(() => (picks.length > 1 && picks.some((k) => !BULK[k].takes) ? picks.filter((k) => !BULK[k].takes) : picks));
+  const [hide, setHide] = useState(true); // … and leave a place to hide where they were
+  const [byHand, setByHand] = useState(false); // … and also in images a person fixed
+  const how = many ? { only, by_hand: byHand, hide, level, keep } : fit ? { level, apart } : { keep };
   const asked = new URLSearchParams({ kind, ...Object.fromEntries(Object.entries(how).map(([k, v]) => [k, String(v)])) }).toString();
   const [plan, setPlan] = useState<Plan | null>(null);
   const [skip, setSkip] = useState<Set<number>>(new Set());
@@ -114,6 +139,7 @@ export function TidyDialog({
   useEffect(() => {
     let live = true;
     setError(null);
+    if (many && only.length === 0) return setPlan(null);
     api<Plan>(`/releases/${releaseId}/tidy?${query}&${asked}`)
       .then((p) => live && setPlan(p))
       .catch((e) => live && setError(e instanceof Error ? e.message : String(e)));
@@ -143,9 +169,53 @@ export function TidyDialog({
       return next;
     });
   return (
-    <Modal title={fit ? "모델 박스로 한 번에 바꾸기" : "겹친 박스 한 번에 정리"} onClose={onClose}>
-      {!plan && !error && <p className="muted">{fit ? "바꿀 라벨을 세는 중…" : "겹친 박스를 세는 중…"}</p>}
-      {plan && plan.images === 0 && (
+    <Modal title={many ? "걸린 것 한 번에 고치기" : fit ? "모델 박스로 한 번에 바꾸기" : "겹친 박스 한 번에 정리"} onClose={onClose}>
+      {!plan && !error && (!many || only.length > 0) && <p className="muted">{many ? "고칠 라벨을 세는 중…" : fit ? "바꿀 라벨을 세는 중…" : "겹친 박스를 세는 중…"}</p>}
+      {many && (
+        <>
+          <ul className="bulk-picks">
+            {picks.map((key) => (
+              <li key={key}>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={only.includes(key)}
+                    disabled={picks.length === 1}
+                    onChange={() => setOnly(only.includes(key) ? only.filter((k) => k !== key) : [...only, key])}
+                  />
+                  <span>
+                    {names[key] ?? key} <span className="muted">→ {BULK[key].act}</span>
+                    {BULK[key].careful && only.includes(key) && <span className="bulk-careful small"> {BULK[key].careful}</span>}
+                  </span>
+                  <span className="num muted small">{plan?.by?.[key] != null && only.includes(key) ? `라벨 ${plan.by[key].toLocaleString()}개` : ""}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          {only.some((k) => BULK[k].takes) && (
+            <div className="tidy-options">
+              <span className="small">뺀 자리는</span>
+              <span className="segmented">
+                {[true, false].map((v) => (
+                  <button key={String(v)} type="button" className={hide === v ? "active" : ""} aria-pressed={hide === v} onClick={() => setHide(v)}>
+                    {v ? "가릴 곳으로 두기" : "그냥 지우기"}
+                  </button>
+                ))}
+              </span>
+              <span className="muted small">{hide ? "학습할 때 회색으로 칠해, 진짜 물체였어도 배경으로 배우지 않습니다" : "학습할 때 그 자리를 배경으로 배웁니다"}</span>
+            </div>
+          )}
+          <label className="check small" title="사람이 고친 라벨은 모델과 달라도 사람의 판단입니다">
+            <input type="checkbox" checked={byHand} onChange={(e) => setByHand(e.target.checked)} />
+            <span>
+              사람이 직접 고친 이미지도 고치기
+              {!byHand && (plan?.fixed ?? 0) > 0 && <span className="muted"> · 지금은 {plan!.fixed.toLocaleString()}장을 그대로 둡니다</span>}
+            </span>
+          </label>
+        </>
+      )}
+      {many && plan && plan.images === 0 && only.length > 0 && <p>한 번에 고칠 것이 없습니다.</p>}
+      {!many && plan && plan.images === 0 && (
         <p>
           {fit ? `${level === "3" ? "확실한" : "확실하거나 유력한"} 것 가운데 바꿀 라벨이 없습니다.` : "지울 겹친 박스가 없습니다."}
           {plan.solved > 0 && ` 이 버전에서 찾은 ${plan.solved.toLocaleString()}장은 모두 작업 중에서 ${fit ? "바꿨거나 사람이 고쳤습니다" : "정리됐습니다"}.`}
@@ -180,7 +250,11 @@ export function TidyDialog({
       )}
       {plan && plan.images > 0 && (
         <>
-          {fit ? (
+          {many ? (
+            <p>
+              이미지 <strong>{images.toLocaleString()}장</strong>에서 라벨 <strong>{boxes.toLocaleString()}개</strong>를 고칩니다. 문제 없음으로 둔 것은 건드리지 않습니다.
+            </p>
+          ) : fit ? (
             <p>
               이미지 <strong>{images.toLocaleString()}장</strong>에서 라벨 <strong>{boxes.toLocaleString()}개</strong>의 박스를 여러 모델이 같게
               그린 박스로 바꿉니다. 클래스는 그대로입니다.
@@ -194,7 +268,7 @@ export function TidyDialog({
             {plan.solved > 0 && <span className="muted"> 이미 정리된 {plan.solved.toLocaleString()}장은 그대로 둡니다.</span>}
           </p>
           )}
-          {!fit && (
+          {!fit && !many && (
           <div className="tidy-options">
             <span className="small">남길 박스</span>
             <span className="segmented">
@@ -214,8 +288,8 @@ export function TidyDialog({
             </p>
           )}
           <p className="muted small">
-            {fit ? "덜 확실한" : "덜 겹친"} 것부터 {plan.samples.length}장입니다. <span className="tidy-key kept">{fit ? "바뀔 박스" : "남길 박스"}</span>{" "}
-            <span className="tidy-key gone">{fit ? "지금 라벨" : "지울 박스"}</span> {fit ? "지금 라벨이 맞다면" : "서로 다른 물체라면"} 그림을 눌러 빼세요.
+            {fit || many ? "덜 확실한" : "덜 겹친"} 것부터 {plan.samples.length}장입니다. <span className="tidy-key kept">{many ? "고친 뒤" : fit ? "바뀔 박스" : "남길 박스"}</span>{" "}
+            <span className="tidy-key gone">{fit || many ? "지금 라벨" : "지울 박스"}</span> {fit || many ? "지금 라벨이 맞다면" : "서로 다른 물체라면"} 그림을 눌러 빼세요.
           </p>
           <div className="tidy-samples">
             {plan.samples.map((s) => (
@@ -230,14 +304,14 @@ export function TidyDialog({
                 <Before sample={s} />
                 <span className="small">
                   <span className="ellipsis">{s.file_name}</span>
-                  <span className="muted num">{skip.has(s.id) ? "뺌" : fit ? `${Math.round((s.off ?? 0) * 100)}% 어긋남` : percent(s.overlap ?? 0)}</span>
+                  <span className="muted num">{skip.has(s.id) ? "뺌" : many ? `${becomes(s).length}개` : fit ? `${Math.round((s.off ?? 0) * 100)}% 어긋남` : percent(s.overlap ?? 0)}</span>
                 </span>
               </button>
             ))}
           </div>
           {!plan.why && (
             <p className="muted small">
-              {inDraft ? "작업 중에 저장합니다." : "작업 중에 저장합니다. 이 버전은 그대로입니다."} {fit ? "바꾼" : "정리한"} 뒤에도 버전으로 확정하기 전까지 한 번에 되돌릴
+              {inDraft ? "작업 중에 저장합니다." : "작업 중에 저장합니다. 이 버전은 그대로입니다."} {many ? "고친" : fit ? "바꾼" : "정리한"} 뒤에도 버전으로 확정하기 전까지 한 번에 되돌릴
               수 있습니다.
             </p>
           )}
@@ -250,8 +324,8 @@ export function TidyDialog({
           {plan?.images ? "취소" : "닫기"}
         </button>
         {plan && plan.images > 0 && (
-          <button type="button" className="primary" onClick={() => void run()} disabled={busy || boxes <= 0 || !!plan.why}>
-            {busy ? (fit ? "바꾸는 중…" : "정리하는 중…") : `${boxes.toLocaleString()}개 ${fit ? "바꾸기" : "지우기"}`}
+          <button type="button" className="primary" onClick={() => void run()} disabled={busy || boxes <= 0 || !!plan.why || (many && only.length === 0)}>
+            {busy ? (many ? "고치는 중…" : fit ? "바꾸는 중…" : "정리하는 중…") : `${boxes.toLocaleString()}개 ${many ? "고치기" : fit ? "바꾸기" : "지우기"}`}
           </button>
         )}
       </div>
@@ -263,7 +337,7 @@ export function TidyDialog({
 export function TidyRuns({ kind, releaseId, inDraft, nudge, onUndone }: { kind: TidyKind; releaseId: string; inDraft: boolean; nudge: unknown; onUndone: () => void }) {
   const { data: all, refresh } = usePolling(() => api<TidyRun[]>(`/releases/${releaseId}/tidied`), 0, [releaseId, nudge]);
   const runs = all?.filter((r) => r.kind === kind);
-  const word = kind === "fit" ? "바꾸기" : "정리";
+  const word = kind === "checks" ? "고치기" : kind === "fit" ? "바꾸기" : "정리";
   const [busy, setBusy] = useState("");
   const [said, setSaid] = useState<string | null>(null);
   useEffect(() => setSaid(null), [releaseId, nudge, kind]);
@@ -289,8 +363,8 @@ export function TidyRuns({ kind, releaseId, inDraft, nudge, onUndone }: { kind: 
         <div key={r.run}>
           <Icon name="check" size={13} />
           <span>
-            {kind === "fit" ? "모델 박스로 한 번에 바꿈" : "한 번에 정리함"}: 이미지 {r.images.toLocaleString()}장에서{" "}
-            {kind === "fit" ? "라벨" : "겹친 박스"} {r.boxes.toLocaleString()}개{" "}
+            {kind === "checks" ? "한 번에 고침" : kind === "fit" ? "모델 박스로 한 번에 바꿈" : "한 번에 정리함"}: 이미지 {r.images.toLocaleString()}장에서{" "}
+            {kind === "duplicate" ? "겹친 박스" : "라벨"} {r.boxes.toLocaleString()}개{" "}
             <span className="muted">
               · {r.by} · {timeAgo(r.at)}
             </span>

@@ -484,6 +484,7 @@ def item_filters(
     box_iou: float | None = None,  # 박스가 어긋난 라벨: a label and a prediction of one object overlapping less
     box_inside: bool = True,  # ... also where one box lies nearly inside the other (the whole against its visible part)
     box_conf: float | None = None,  # ... the model at least this sure of its box (``checks.BOX_CONFS``)
+    class_iou: float | None = None,  # another class: the boxes overlap at least this much (``checks.CLASS_IOUS``)
     fit_conf: float | None = None,  # 모델 박스가 더 맞는 라벨: how sure one model must be (``checks.FIT_RULE``)
     fit_same: float | None = None,  # ... how near the sides opinions draw must be
     fit_off: float | None = None,  # ... how far a label's side must be from them
@@ -519,7 +520,7 @@ def item_filters(
         "classes": [int(c) for c in classes.split(",") if c.strip().lstrip("-").isdigit()],
         "counting": checks.rule(
             conf, min_area, reclass_conf, missed_iou, box_iou, box_inside,
-            fit_conf, fit_same, fit_off, fit_levels, fit_apart, others, box_conf,
+            fit_conf, fit_same, fit_off, fit_levels, fit_apart, others, box_conf, class_iou,
         ),
         "at": qa.limits(rules),
         "picks": [p for p in picks.split(",") if p.strip()],
@@ -1036,10 +1037,13 @@ def take_back(
 
 
 class Tidy(BaseModel):
-    kind: str = "duplicate"  # what is put right: duplicate | fit
+    kind: str = "duplicate"  # what is put right: duplicate | fit | checks (what the list's checks found)
     keep: str = "large"  # duplicate: which of the boxes on one object stays: large | small
     level: str = "3"  # fit: 3 (확실), 32 (유력 as well)
     apart: bool = False  # fit: also what the check sets apart
+    only: list[str] | None = None  # checks: of those the list is of, these ("model:extra" …)
+    by_hand: bool = False  # checks: also images a person fixed
+    hide: bool = True  # checks: a label with nothing there becomes a place to hide (False: it is only deleted)
     skip: list[int] = Field(default_factory=list)  # images to leave as they are
 
 
@@ -1050,6 +1054,9 @@ def preview_tidy(
     keep: str = "large",
     level: str = "3",
     apart: bool = False,
+    only: str = "",
+    by_hand: bool = False,
+    hide: bool = True,
     filters: dict[str, Any] = Depends(item_filters),
     _: User = Depends(current_user),
     db: Session = Depends(db_session),
@@ -1057,8 +1064,10 @@ def preview_tidy(
 ) -> dict[str, Any]:
     """검수's 한 번에 정리, before it is done: of the boxes on one object (the check ``duplicate`` at the threshold and
     filters of the list) all but one deleted: how many, and the images to look at first. ``kind=fit``: 한 번에 바꾸기,
-    the labels ``suspect`` and the other opinions draw another box for take that box."""
-    return tidy.preview(db, hub.settings, release_id, filters, keep, kind=kind, level=level, apart=apart)
+    the labels ``suspect`` and the other opinions draw another box for take that box. ``kind=checks``: 한 번에 고치기, what
+    the list's checks found, each in its way (``only``: these of them, with commas)."""
+    of = {"kind": kind, "level": level, "apart": apart, "only": only.split(",") if only else None}
+    return tidy.preview(db, hub.settings, release_id, filters, keep, by_hand=by_hand, hide=hide, **of)
 
 
 @router.post("/releases/{release_id}/tidy")
@@ -1071,7 +1080,8 @@ def run_tidy(
     hub: Hub = Depends(get_hub),
 ) -> dict[str, Any]:
     """Do it, into the dataset's work in progress."""
-    of = {"kind": body.kind, "level": body.level, "apart": body.apart}
+    of = {"kind": body.kind, "level": body.level, "apart": body.apart, "only": body.only}
+    of |= {"by_hand": body.by_hand, "hide": body.hide}
     return tidy.run(db, hub.settings, user, release_id, filters, body.keep, body.skip, **of)
 
 
@@ -1127,6 +1137,7 @@ def label_checks(
     box_iou: float | None = None,
     box_inside: bool = True,
     box_conf: float | None = None,
+    class_iou: float | None = None,
     rules: str = "",
     basis: str = "",
     least: str = "",
@@ -1140,7 +1151,9 @@ def label_checks(
     also says how often its model is right by threshold and which one suits it (``precision``: ``checks.recommend``).
     ``basis``: an 오토라벨 run of ``runs`` instead: what it found is in ``run`` (at ``least``, e.g. ``extra:0.5``), its
     images ``items?suspect=<run>&mistake=<check>``; ``only_run``: the rule checks on its images only."""
-    counting = checks.rule(conf, min_area, reclass_conf, missed_iou, box_iou, box_inside, box_conf=box_conf)
+    counting = checks.rule(
+        conf, min_area, reclass_conf, missed_iou, box_iou, box_inside, box_conf=box_conf, class_iou=class_iou
+    )
     release = catalog.get_release(db, release_id)
     result = qa.summary(db, release, counting, qa.limits(rules), basis, findings.floors(least), only_run)
     db.commit()

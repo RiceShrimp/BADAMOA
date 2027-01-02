@@ -500,6 +500,8 @@ def _model_counts(db: Session, release_id: str, op_id: str, counting: dict[str, 
     wanted.append(("shifted", checks.only_inside(counting)))  # its boxes all one in the other: often no mistake
     # the same check by how sure the model must be, at the overlap asked for
     wanted += [("shifted", checks.over("shifted", {**counting, "box_conf": c})) for c in checks.BOX_CONFS]
+    # another class, by how far the two boxes must overlap, at the confidence asked for
+    wanted += [("reclass", checks.over("reclass", {**counting, "class_iou": n})) for n in checks.CLASS_IOUS]
     base = (
         select(*[func.coalesce(func.sum(case((cond, 1), else_=0)), 0) for _, cond in wanted])
         .select_from(ItemPrediction)
@@ -519,7 +521,9 @@ def _model_counts(db: Session, release_id: str, op_id: str, counting: dict[str, 
         kept = [int(n) if of == kind else was for n, was, (of, _) in zip(judged, kept, wanted, strict=True)]
     left = [n - gone for n, gone in zip(every, kept, strict=True)]
     found: dict[str, Any] = {"levels": {}, "shifted_inside": left[inside]}
-    found["box_confs"] = [[c, n] for c, n in zip(checks.BOX_CONFS, left[inside + 1 :], strict=True)]
+    more = inside + 1 + len(checks.BOX_CONFS)
+    found["box_confs"] = [[c, n] for c, n in zip(checks.BOX_CONFS, left[inside + 1 : more], strict=True)]
+    found["class_ious"] = [[o, n] for o, n in zip(checks.CLASS_IOUS, left[more:], strict=True)]
     at = 0
     for kind in checks.MISTAKES:
         steps = checks.levels(kind)

@@ -349,27 +349,23 @@ class Compared:
     wrong: Mapped[int] = mapped_column(Integer, default=0)  # missed + extra + reclass + shifted
     # The same before any threshold (``checks.judge``): the surest prediction no label has, the surest of another
     # class than its label, the biggest label nothing touches (a share of the image); 0 when none. Counting at any
-    # threshold is then one query (검수's 확신도 · 최소 크기)
+    # threshold is then one query (검수's 신뢰도 · 최소 크기)
     extra_top: Mapped[float] = mapped_column(Float, default=0.0)
     reclass_top: Mapped[float] = mapped_column(Float, default=0.0)
     missed_area: Mapped[float] = mapped_column(Float, default=0.0)
     # the least the nearest prediction overlapped any label paired with none (IoU; 1 when every label is paired):
-    # 물체가 없을 수 있는 라벨 at any IoU threshold is one query
+    # 물체가 없거나 아닐 수 있는 라벨 at any IoU threshold is one query
     missed_near: Mapped[float] = mapped_column(Float, default=1.0)
     # the least a label's box overlapped the model's of the same object (1 when none is off), and apart from those,
     # the least where one box lies in the other: 박스가 어긋난 라벨 at any threshold is one query
     box_near: Mapped[float] = mapped_column(Float, default=1.0)
     box_inside: Mapped[float] = mapped_column(Float, default=1.0)
-    # the same of the model's boxes it is at least this sure of (``checks.BOX_CONFS``; the two above: 0.5). None: an
-    # evaluation from before 0.133.0 nobody has looked at since (``checks.ready`` fills it in)
-    box_near_60: Mapped[float | None] = mapped_column(Float, nullable=True)
-    box_near_70: Mapped[float | None] = mapped_column(Float, nullable=True)
-    box_near_80: Mapped[float | None] = mapped_column(Float, nullable=True)
-    box_near_90: Mapped[float | None] = mapped_column(Float, nullable=True)
-    box_inside_60: Mapped[float | None] = mapped_column(Float, nullable=True)
-    box_inside_70: Mapped[float | None] = mapped_column(Float, nullable=True)
-    box_inside_80: Mapped[float | None] = mapped_column(Float, nullable=True)
-    box_inside_90: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # the same for the model at least so sure of its box, and the surest other class of pairs that overlap at least so
+    # much: a character for each hundredth from 0.50 to 0.99 (``checks._curve``), so any setting is one query. "": none
+    # at all. None: an evaluation from before 0.135.0 nobody has looked at since (``checks.ready`` fills it in)
+    box_near_by: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    box_inside_by: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    class_by: Mapped[str | None] = mapped_column(String(50), nullable=True)
 
 
 class ItemPrediction(Compared, Base):
